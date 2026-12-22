@@ -1,0 +1,163 @@
+"""Signed Diffie-Hellman key agreement (specification, section 6, step 1)."""
+
+import hashlib
+import warnings
+
+from cryptography.hazmat.primitives.asymmetric import dh, rsa
+from cryptography.utils import CryptographyDeprecationWarning
+
+from secagg.errors import ProtocolError
+from secagg.group15 import G, P
+from secagg.identity import Roster, sign, verify
+from secagg.params import CLIENT_IDS, DH_BYTES, LABEL_KEX, LABEL_KEYS, N_CLIENTS, SIG_BYTES
+
+ROUND_BYTES = 8
+ID_BYTES = 1
+ADVERT_BYTES = ROUND_BYTES + ID_BYTES + DH_BYTES + SIG_BYTES  # 777
+
+
+def encode_round(round_no: int) -> bytes:
+    """Encode a round number as 8 bytes, big-endian (DS-12)."""
+    if not 0 <= round_no < 1 << (8 * ROUND_BYTES):
+        raise ValueError("round number must fit in 8 bytes")
+    return round_no.to_bytes(ROUND_BYTES, "big")
+
+
+def encode_id(client_id: int) -> bytes:
+    """Encode a client id as 1 byte (DS-12)."""
+    if client_id not in CLIENT_IDS:
+        raise ValueError("client id must be 1 to 5")
+    return client_id.to_bytes(ID_BYTES, "big")
+
+
+def _dh_numbers() -> dh.DHParameterNumbers:
+    """Return the prime and generator of group 15 in the form the library needs."""
+    with warnings.catch_warnings():
+        # The library warns that finite-field DH is deprecated. The group is chosen on
+        # purpose and the library version is pinned (DS-2), so only this warning is silenced.
+        warnings.simplefilter("ignore", CryptographyDeprecationWarning)
+        return dh.DHParameterNumbers(P, G)
+
+
+def new_dh_key() -> dh.DHPrivateKey:
+    """Create a fresh DH key in group 15.
+
+    A new key in every round makes every mask key new (DS-9).
+    """
+    return _dh_numbers().parameters().generate_private_key()
+
+
+def dh_public_bytes(dh_private_key: dh.DHPrivateKey) -> bytes:
+    """Return the public value as 384 bytes, big-endian, left-padded with zeros."""
+    return dh_private_key.public_key().public_numbers().y.to_bytes(DH_BYTES, "big")
+
+
+def _decode_public_value(pub: bytes) -> int:
+    """Return the public value as an integer, after checking 2 <= pub <= p-2.
+
+    The values 0, 1 and p-1 would force a shared secret that anyone can guess.
+    """
+    if len(pub) != DH_BYTES:
+        raise ProtocolError("a DH public value has the wrong length")
+    y = int.from_bytes(pub, "big")
+    if not 2 <= y <= P - 2:
+        raise ProtocolError("a DH public value is out of range")
+    return y
+
+
+def advert_signed_bytes(round_no: int, client_id: int, pub: bytes) -> bytes:
+    """Return the bytes that a key advert signs.
+
+    The label separates this signature from fingerprint signatures. The round and the id
+    stop it from being reused in another round or for another client.
+    """
+    if len(pub) != DH_BYTES:
+        raise ValueError(f"a DH public value must have {DH_BYTES} bytes")
+    return LABEL_KEX + encode_round(round_no) + encode_id(client_id) + pub
+
+
+def make_advert(
+    round_no: int,
+    client_id: int,
+    dh_private_key: dh.DHPrivateKey,
+    signing_key: rsa.RSAPrivateKey,
+) -> bytes:
+    """Build the KEY_ADVERT body: round, id, DH public value, signature.
+
+    Plain DH does not say who sent a value, so the server could replace it with its own.
+    The signature prevents that.
+    """
+    pub = dh_public_bytes(dh_private_key)
+    signature = sign(signing_key, advert_signed_bytes(round_no, client_id, pub))
+    return encode_round(round_no) + encode_id(client_id) + pub + signature
+
+
+def check_key_list(
+    body: bytes, round_no: int, own_id: int, own_advert: bytes, roster: Roster
+) -> dict[int, bytes]:
+    """Check a KEY_LIST body and return the five public values by client id.
+
+    Position j must hold the advert of client j, so the server cannot repeat, reorder or
+    drop entries. Any failure raises ProtocolError and nothing is returned.
+    """
+    if own_id not in CLIENT_IDS:
+        raise ValueError("client id must be 1 to 5")
+    if len(body) != N_CLIENTS * ADVERT_BYTES:
+        raise ProtocolError("the key list has the wrong length")
+
+    pubs = {}
+    for index, j in enumerate(CLIENT_IDS):
+        entry = body[index * ADVERT_BYTES : (index + 1) * ADVERT_BYTES]
+        entry_round = entry[:ROUND_BYTES]
+        entry_id = entry[ROUND_BYTES : ROUND_BYTES + ID_BYTES]
+        pub = entry[ROUND_BYTES + ID_BYTES : -SIG_BYTES]
+        signature = entry[-SIG_BYTES:]
+
+        if entry_id != encode_id(j):
+            raise ProtocolError(f"key list position {j} holds another id")
+        if entry_round != encode_round(round_no):
+            raise ProtocolError(f"the key advert of client {j} is for another round")
+        _decode_public_value(pub)
+        # The signed bytes are rebuilt from our own round number and the position j, so
+        # the signature is checked against what we expect, not against what was claimed.
+        signed = advert_signed_bytes(round_no, j, pub)
+        if not verify(roster.public_key(j), signed, signature):
+            raise ProtocolError(f"the key advert of client {j} has an invalid signature")
+        if j == own_id and entry != own_advert:
+            raise ProtocolError("our own key advert was changed")
+        pubs[j] = pub
+    return pubs
+
+
+def shared_secret(dh_private_key: dh.DHPrivateKey, peer_pub: bytes) -> bytes:
+    """Compute the DH shared secret as exactly 384 bytes.
+
+    The range is checked again here, so this function is safe even if a caller forgot to.
+    The secret is a group element, not a uniform key: it must go through HKDF before use.
+    """
+    y = _decode_public_value(peer_pub)
+    with warnings.catch_warnings():
+        # Same deprecation warning and same reason as in _dh_numbers (DS-2).
+        warnings.simplefilter("ignore", CryptographyDeprecationWarning)
+        peer_key = dh.DHPublicNumbers(y, _dh_numbers()).public_key()
+        secret = dh_private_key.exchange(peer_key)
+    # A shorter secret would make the two sides derive different keys.
+    if len(secret) != DH_BYTES:
+        raise ProtocolError("the DH shared secret has the wrong length")
+    return secret
+
+
+def key_list_hash(round_no: int, pubs: dict[int, bytes]) -> bytes:
+    """Compute T, the SHA-256 hash of the round number and all five public values.
+
+    Signing T with the fingerprint ties the signature to the fresh keys of this round, so
+    it cannot be replayed in another run (section 6).
+    """
+    if set(pubs) != set(CLIENT_IDS):
+        raise ValueError("the public values of exactly the clients 1 to 5 are needed")
+    data = LABEL_KEYS + encode_round(round_no)
+    for j in CLIENT_IDS:
+        if len(pubs[j]) != DH_BYTES:
+            raise ValueError(f"a DH public value must have {DH_BYTES} bytes")
+        data += encode_id(j) + pubs[j]
+    return hashlib.sha256(data).digest()
