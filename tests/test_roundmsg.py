@@ -1,0 +1,290 @@
+"""Tests of the round message and its fingerprint (design specification, section 5)."""
+
+import hashlib
+import struct
+
+import numpy as np
+import pytest
+
+from secagg.errors import ProtocolError
+from secagg.roundmsg import RoundMessage, encode, fingerprint, parse
+
+ROUND = 0x0102030405060708
+RATE = 0.125
+TOTAL = 203_656
+
+# byte offset where each field starts, taken from the table in section 5
+MAGIC_AT = 0
+ROUND_AT = 12
+COUNT_AT = 20
+IDS_AT = 21
+INPUTS_AT = 26
+HIDDEN_AT = 30
+OUTPUTS_AT = 34
+ACTIVATION_AT = 38
+LOSS_AT = 39
+RATE_AT = 40
+STEPS_AT = 48
+BATCH_AT = 52
+W1_AT = 56
+B1_AT = W1_AT + 8 * 32 * 784
+W2_AT = B1_AT + 8 * 32
+B2_AT = W2_AT + 8 * 10 * 32
+
+REGIONS = [MAGIC_AT, ROUND_AT, COUNT_AT, IDS_AT, INPUTS_AT, HIDDEN_AT, OUTPUTS_AT,
+           ACTIVATION_AT, LOSS_AT, RATE_AT, STEPS_AT, BATCH_AT, W1_AT, B1_AT, W2_AT,
+           B2_AT, TOTAL]
+
+
+def make_message(round_no=ROUND, learning_rate=RATE):
+    """A valid message with random weights from a fixed seed."""
+    rng = np.random.default_rng(5)
+    return RoundMessage(
+        round_no=round_no,
+        learning_rate=learning_rate,
+        W1=rng.standard_normal((32, 784)),
+        b1=rng.standard_normal(32),
+        W2=rng.standard_normal((10, 32)),
+        b2=rng.standard_normal(10),
+    )
+
+
+def bytes_by_hand(msg):
+    """The message of section 5, built field by field without the module."""
+    out = b"SECAGG-RM-v1"
+    out += struct.pack(">Q", msg.round_no)
+    out += struct.pack(">B5B", 5, 1, 2, 3, 4, 5)
+    out += struct.pack(">III", 784, 32, 10)
+    out += struct.pack(">BB", 1, 1)
+    out += struct.pack(">d", msg.learning_rate)
+    out += struct.pack(">II", 1, 1)
+    for array in (msg.W1, msg.b1, msg.W2, msg.b2):
+        out += array.astype(">f8").tobytes(order="C")
+    return out
+
+
+def patched(offset, new_bytes):
+    """A valid message with some bytes overwritten at one place."""
+    data = bytearray(encode(make_message()))
+    data[offset:offset + len(new_bytes)] = new_bytes
+    return bytes(data)
+
+
+def assert_rejected(data):
+    """The message is refused when the expected round is the honest one."""
+    with pytest.raises(ProtocolError):
+        parse(data, ROUND)
+
+
+def test_encode_matches_the_layout_built_by_hand_byte_for_byte():
+    """Section 5 and DS-12: fixed layout, big-endian, row order."""
+    msg = make_message()
+    assert encode(msg) == bytes_by_hand(msg)
+
+
+def test_encoded_message_has_the_fixed_total_length():
+    """Section 5: 56 header bytes and 25,450 values of 8 bytes."""
+    assert len(encode(make_message())) == TOTAL == 56 + 8 * 25_450
+
+
+def test_header_fields_sit_at_their_documented_offsets():
+    """Section 5: magic at 0, round at 12, learning rate at 40, weights from 56."""
+    msg = make_message()
+    data = encode(msg)
+    assert data[0:12] == b"SECAGG-RM-v1"
+    assert data[12:20] == bytes([1, 2, 3, 4, 5, 6, 7, 8])
+    assert data[20:26] == bytes([5, 1, 2, 3, 4, 5])
+    assert data[40:48] == struct.pack(">d", RATE)
+    assert data[56:64] == struct.pack(">d", msg.W1[0, 0])
+    assert data[64:72] == struct.pack(">d", msg.W1[0, 1])
+    assert data[B1_AT:B1_AT + 8] == struct.pack(">d", msg.b1[0])
+    assert data[W2_AT:W2_AT + 8] == struct.pack(">d", msg.W2[0, 0])
+    assert data[B2_AT:B2_AT + 8] == struct.pack(">d", msg.b2[0])
+    assert data[-8:] == struct.pack(">d", msg.b2[9])
+
+
+def test_parse_reads_a_message_built_by_hand():
+    """Section 5: the parser follows the table, not only its own encoder."""
+    msg = make_message()
+    got = parse(bytes_by_hand(msg), ROUND)
+    assert got.round_no == ROUND
+    assert got.learning_rate == RATE
+    for name in ("W1", "b1", "W2", "b2"):
+        assert np.array_equal(getattr(got, name), getattr(msg, name))
+
+
+def test_parsed_arrays_are_native_writable_float64_copies():
+    """Section 5: the parsed values are independent of the received bytes."""
+    got = parse(encode(make_message()), ROUND)
+    for array, shape in ((got.W1, (32, 784)), (got.b1, (32,)), (got.W2, (10, 32)), (got.b2, (10,))):
+        assert array.shape == shape
+        assert array.dtype == np.float64
+        assert array.dtype.isnative
+        assert array.flags.writeable
+
+
+@pytest.mark.parametrize("round_no", [0, 1, 2**64 - 1])
+def test_the_smallest_and_largest_round_numbers_survive_a_round_trip(round_no):
+    """DS-12: the round number is an unsigned 8-byte integer."""
+    data = encode(make_message(round_no=round_no))
+    assert data[12:20] == round_no.to_bytes(8, "big")
+    assert parse(data, round_no).round_no == round_no
+
+
+@pytest.mark.parametrize("round_no", [-1, 2**64])
+def test_encode_rejects_a_round_number_out_of_range(round_no):
+    """DS-12: the round number must fit 8 bytes."""
+    with pytest.raises(ValueError):
+        encode(make_message(round_no=round_no))
+
+
+@pytest.mark.parametrize("name, bad", [
+    ("W1", np.zeros((784, 32))),
+    ("W1", np.zeros(32 * 784)),
+    ("b1", np.zeros(31)),
+    ("W2", np.zeros((32, 10))),
+    ("b2", np.zeros(11)),
+    ("W1", np.zeros((32, 784), dtype=np.float32)),
+    ("b2", np.zeros(10, dtype=np.int64)),
+])
+def test_encode_rejects_a_wrong_shape_or_dtype(name, bad):
+    """Section 5: the four arrays have fixed shapes and are float64."""
+    msg = make_message()
+    fields = {key: getattr(msg, key) for key in ("round_no", "learning_rate", "W1", "b1", "W2", "b2")}
+    fields[name] = bad
+    with pytest.raises(ValueError):
+        encode(RoundMessage(**fields))
+
+
+@pytest.mark.parametrize("change", [
+    lambda data: data[:-1],
+    lambda data: data + b"\x00",
+    lambda data: b"",
+    lambda data: data[:56],
+])
+def test_a_message_of_the_wrong_length_is_rejected(change):
+    """Section 5: no missing and no trailing bytes."""
+    assert_rejected(change(encode(make_message())))
+
+
+@pytest.mark.parametrize("offset", [MAGIC_AT, 11])
+def test_a_wrong_magic_is_rejected(offset):
+    """Section 5: the magic must be SECAGG-RM-v1."""
+    assert_rejected(patched(MAGIC_AT + offset, b"X"))
+
+
+@pytest.mark.parametrize("other", [ROUND - 1, ROUND + 1, 0])
+def test_a_message_for_another_round_is_rejected(other):
+    """Section 5: the round must equal the round of ROUND_START."""
+    assert_rejected(patched(ROUND_AT, struct.pack(">Q", other)))
+
+
+def test_a_valid_message_is_rejected_when_another_round_is_expected():
+    """Section 5: the caller's round number decides."""
+    with pytest.raises(ProtocolError):
+        parse(encode(make_message()), ROUND + 1)
+
+
+@pytest.mark.parametrize("count", [0, 4, 6, 255])
+def test_a_changed_participant_count_is_rejected(count):
+    """Section 5 and DS-5: the client count must be exactly 5."""
+    assert_rejected(patched(COUNT_AT, bytes([count])))
+
+
+@pytest.mark.parametrize("ids", [
+    (1, 2, 3, 4, 6),
+    (1, 2, 3, 4, 4),
+    (1, 1, 1, 1, 1),
+    (2, 1, 3, 4, 5),
+    (0, 1, 2, 3, 4),
+])
+def test_a_changed_id_list_is_rejected(ids):
+    """Section 5 and DS-5: the ids must be 1,2,3,4,5 in this order."""
+    assert_rejected(patched(IDS_AT, bytes(ids)))
+
+
+@pytest.mark.parametrize("offset, value", [
+    (INPUTS_AT, 783),
+    (INPUTS_AT, 0),
+    (HIDDEN_AT, 31),
+    (HIDDEN_AT, 33),
+    (OUTPUTS_AT, 9),
+    (OUTPUTS_AT, 11),
+])
+def test_wrong_structure_numbers_are_rejected(offset, value):
+    """Section 5: the structure must be 784, 32, 10."""
+    assert_rejected(patched(offset, struct.pack(">I", value)))
+
+
+@pytest.mark.parametrize("offset", [ACTIVATION_AT, LOSS_AT])
+@pytest.mark.parametrize("code", [0, 2, 255])
+def test_a_wrong_activation_or_loss_code_is_rejected(offset, code):
+    """Section 5: activation and loss must both be 1."""
+    assert_rejected(patched(offset, bytes([code])))
+
+
+@pytest.mark.parametrize("rate", [
+    np.nan, np.inf, -np.inf, -0.1, -5e-324, float(np.nextafter(1.0, 2.0)), 2.0,
+])
+def test_a_learning_rate_that_is_not_finite_or_out_of_range_is_rejected(rate):
+    """Section 5: the learning rate is finite and 0 <= lr <= 1."""
+    assert_rejected(patched(RATE_AT, struct.pack(">d", rate)))
+
+
+@pytest.mark.parametrize("rate", [0.0, 1.0])
+def test_a_learning_rate_at_either_end_of_the_range_is_accepted(rate):
+    """Sections 5 and 10: zero is accepted on purpose, and so is one."""
+    assert parse(patched(RATE_AT, struct.pack(">d", rate)), ROUND).learning_rate == rate
+
+
+@pytest.mark.parametrize("offset", [STEPS_AT, BATCH_AT])
+@pytest.mark.parametrize("value", [0, 2, 2**32 - 1])
+def test_wrong_local_steps_or_batch_size_are_rejected(offset, value):
+    """Section 5: one local step and a batch of one."""
+    assert_rejected(patched(offset, struct.pack(">I", value)))
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+@pytest.mark.parametrize("offset", [
+    W1_AT, W1_AT + 8 * 1000, B1_AT - 8,
+    B1_AT, W2_AT - 8,
+    W2_AT, B2_AT - 8,
+    B2_AT, TOTAL - 8,
+])
+def test_a_non_finite_weight_in_any_array_is_rejected(offset, bad):
+    """Section 5: every value of W1, b1, W2 and b2 must be finite."""
+    assert_rejected(patched(offset, struct.pack(">d", bad)))
+
+
+def test_very_large_finite_weights_are_accepted_by_the_parser():
+    """Section 5: the parser only asks for finite values."""
+    got = parse(patched(W1_AT, struct.pack(">d", 1e308)), ROUND)
+    assert got.W1[0, 0] == 1e308
+
+
+def test_fingerprint_is_sha256_of_the_exact_bytes():
+    """DS-6: h = SHA-256(the bytes received)."""
+    data = encode(make_message())
+    assert fingerprint(data) == hashlib.sha256(data).digest()
+    assert len(fingerprint(data)) == 32
+
+
+def test_fingerprint_does_not_parse_or_re_encode_its_input():
+    """DS-6: any byte string is hashed as it is."""
+    data = b"not a round message"
+    assert fingerprint(data) == hashlib.sha256(data).digest()
+
+
+@pytest.mark.parametrize("start, end", list(zip(REGIONS[:-1], REGIONS[1:])))
+def test_changing_one_byte_in_any_field_changes_the_fingerprint(start, end):
+    """Section 13 and DS-7: changing any single field changes h."""
+    data = encode(make_message())
+    for position in (start, end - 1):
+        changed = bytearray(data)
+        changed[position] ^= 1
+        assert fingerprint(bytes(changed)) != fingerprint(data)
+
+
+def test_a_different_learning_rate_gives_a_different_fingerprint():
+    """DS-7: the training settings are covered by h, not only the weights."""
+    assert fingerprint(encode(make_message(learning_rate=0.0))) != fingerprint(encode(make_message()))
