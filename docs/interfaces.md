@@ -179,7 +179,8 @@ roster_path(home) -> pathlib.Path                      # home / "roster.json"
 
 create_keys(home, passwords: dict[int, str], *, overwrite=False) -> Roster
     # Generates five RSA signing keys, writes one encrypted key file per client and the roster.
-    # `passwords` must hold exactly ids 1..5, each password at least 8 characters: ValueError otherwise.
+    # `passwords` must hold exactly ids 1..5 (or 0..5, which also creates the server's key: see the
+    # part on signed round messages), each password at least 8 characters: ValueError otherwise.
     # Creates `home` with mode 0700 if missing. FileExistsError if any target file exists and
     # overwrite is False (nothing is written in that case).
     # ValueError if `home` exists and is accessible by group or others (any of mode bits 0o077),
@@ -246,7 +247,7 @@ render_image(x) -> str              # the 28x28 image as 28 lines of text, '#' w
 - The scenario names are `honest`, `attack`, `attack-defence-a`, `attack-defence-b`, `attack-both`, `lr-attack`, `lr-attack-defence-a`, `lr-attack-defence-b`.
 - `run_scenario` starts SIX REAL PROCESSES: one server (`scripts/run_server.py`) and five clients (`scripts/run_client.py`), on a free local port. Each client gets its password through standard input, never through arguments or the environment (DS-4). The server process writes its sum, and each client process its encoded update, to files in a fresh temporary directory, which is the demonstration's stand-in for the test-only hook of design section 8; `run_scenario` reads them, makes the exact integer comparisons, and deletes the directory. `echo`, if given, receives each line the processes print.
 - `scripts/setup_keys.py [--home DIR] [--same-password] [--overwrite]`: asks for the five passwords with `getpass` (twice each, they must match), or once with `--same-password`; if standard input is not a terminal it reads them from it, one per line. Calls `create_keys`. Prints where the files were written, never a password or key.
-- `scripts/run_server.py --port N [--rounds 1] [--attack suppression|learning_rate] [--target N] [--no-fingerprints] [--seed 0] [--learning-rate 0.1] [--dump DIR]`: runs `net.serve`. With `--dump` it writes the raw sum of each completed round to `DIR/sum-round<R>.npy` (file mode 0600).
+- `scripts/run_server.py --port N [--home DIR] [--rounds 1] [--attack suppression|learning_rate] [--target N] [--no-fingerprints] [--seed 0] [--learning-rate 0.1] [--dump DIR]`: runs `net.serve`. With `--dump` it writes the raw sum of each completed round to `DIR/sum-round<R>.npy` (file mode 0600).
 - `scripts/run_client.py --id N --port N [--host 127.0.0.1] [--home DIR] [--no-defence-a] [--no-defence-b] [--dump DIR]`: reads the password (getpass on a terminal, else one line from standard input), calls `load_identity`, builds the client with `data.default_sample(N)`, runs `net.run_client`. With `--dump` it writes the encoded update of each upload to `DIR/update-client<N>-round<R>.npy` (file mode 0600, because the file holds an unmasked update). The script exits with status 1 if the connection broke in the middle of a round. The dump options are demonstration instrumentation and say so in their help text.
 - `scripts/run_demo.py [--home DIR] [--same-password] [--scenario NAME ...] [--target N]`: asks for the passwords once, runs the chosen scenarios (default: `honest`, `attack`, `attack-defence-a`, `attack-defence-b`, `lr-attack`), and prints for each one a short plain summary: what the server sent, how many clients uploaded, whether the sum equals the true sum, whether it equals the target's update, and for a successful attack the rebuilt image next to the target's real image using `render_image`. It ends with a table of all scenarios and exits with status 0 only if every scenario gave the result the design expects (section 11).
 - Exit status of every script: 0 on success, 1 on a handled error with a one-line message (wrong password, missing key file, connection refused). No traceback for these.
@@ -354,7 +355,7 @@ find_evidence(round_no, own_id, entries, server_public_key, roster) -> Evidence 
 ```
 
 - `verify_evidence` is `True` only if the two client ids differ, the two `h` differ, each client signature verifies with that client's roster key over `fingerprint_signed_bytes(r, id, h, T)`, and each server signature verifies over `model_signed_bytes(r, T, h)`. It never raises for an `Evidence` object whose fields are bytes and integers.
-- `find_evidence`: `entries` is a list of exactly five pairs `(fingerprint body of 457 bytes, server signature of 384 bytes)`, position `k` (from 0) belonging to client `k + 1`; `ValueError` otherwise. The entry at the caller's own position is trusted as its own statement (the caller made it). The function looks at the other positions in ascending order and returns the evidence built from the own statement (as `first`) and the first entry (as `second`) for which `verify_evidence` holds and whose round, id and `T` fields equal `round_no`, its position and the own `T`. `None` if there is none. It never raises because of the contents of the entries.
+- `find_evidence`: `entries` is a list of exactly five pairs `(fingerprint body of 457 bytes, server signature of 384 bytes)`, position `k` (from 0) belonging to client `k + 1`; `ValueError` otherwise. The entry at the caller's own position is taken as its own statement. The client does not pass the bytes it received at that position: it passes the fingerprint it made itself and the server signature it received with the round message, so a server that damages that entry in the list cannot spoil the record. The function looks at the other positions in ascending order and returns the evidence built from the own statement (as `first`) and the first entry (as `second`) for which `verify_evidence` holds and whose round, id and `T` fields equal `round_no`, its position and the own `T`. `None` if there is none. It never raises because of the contents of the entries.
 
 ## server.py and client.py (additions)
 
@@ -369,6 +370,7 @@ Client(client_id, signing_key, roster, sample, *, defence_a=True, defence_b=True
   - `ROUND_MSG` must be 204,040 bytes. The first 203,656 are the round message (hashed and parsed as before, in that order). The rest must satisfy `verify_model(r, T, h, signature, server_key)`. Any failure aborts the round as usual.
   - With defence B on, the `FINGERPRINT` it sends is `make_fingerprint(...) ‖ the server signature it received` (841 bytes).
   - `FINGERPRINT_LIST` must be `5 × 841` bytes. The client splits it into five entries, calls `find_evidence` and stores what it returns in the attribute `evidence`, and only then runs `check_fingerprint_list` on the five 457-byte parts joined together, exactly as before (DS-16: the result of `find_evidence` changes no decision).
+  - `find_evidence` is called inside a guard that catches every exception: whatever happens there, the decisions of the client stay the same (DS-16).
   - New attribute `evidence`: `None`, or the `Evidence` found in the current or most recent round. It is set to `None` when a round starts. It is not a round secret and is kept after an abort.
   - With defence B off the signature on the round message is still required and checked; there is no fingerprint step and so no evidence.
 - A client without `server_key` that receives a signed round message aborts (wrong length), and a client with `server_key` aborts on an unsigned one. The server never tells a client which mode to use (DS-1).
@@ -381,6 +383,7 @@ enrol.server_public_path(home) -> Path         # home / "server.pub"
 enrol.create_keys(home, passwords, *, overwrite=False) -> Roster
 enrol.load_server_key(home, password) -> RSAPrivateKey
 enrol.load_server_public_key(home) -> RSAPublicKey
+enrol.load_roster(home) -> Roster               # the roster alone, with the directory check; used where no private key is needed
 ```
 
 - `keystore.save_key_file` and `load_key_file` accept the id `SERVER_ID` (0) in addition to 1..5.
@@ -390,5 +393,38 @@ enrol.load_server_public_key(home) -> RSAPublicKey
 - `scripts/run_server.py --signed`: reads the server's password (getpass on a terminal, else one line from standard input), loads the key with `load_server_key` and passes it as `signing_key`.
 - `scripts/run_client.py --signed [--evidence DIR]`: loads `server.pub` and passes it as `server_key`. With `--evidence DIR`, when a round ends with `client.evidence` set it writes `evidence.encode()` to `DIR/evidence-client<N>-round<R>.bin`. `--evidence` without `--signed` is a usage error.
 - `scripts/verify_evidence.py FILE [--home DIR]`: reads the record, loads the roster and `server.pub` from the home directory (no password is needed: only public keys are used), and prints the round, the two clients, the first 16 hex digits of each fingerprint, and the verdict. Exit status 0 if `verify_evidence` holds, 1 if not or if the file cannot be read.
-- `demo.py`: `Scenario` gets a field `signed: bool` (default `False`) and `ScenarioResult` a field `evidence_records: int | None` (how many clients wrote a record that `verify_evidence` accepts; `None` for a scenario that is not signed). Two more scenarios: `honest-signed` (no attack, both defences, signed: completed, true sum, 0 records) and `attack-evidence` (suppression, both defences, signed: not completed, 0 uploads, 5 valid records). For a signed scenario `passwords` must also hold `passwords[0]`, the server's password (`ValueError` if it is missing), and the server process gets it through standard input. `run_demo.py` runs these two only when they are named with `--scenario`; it then prints how many records were written and verified.
+- `demo.py`: `Scenario` gets a field `signed: bool` (default `False`) and `ScenarioResult` a field `evidence_records: int | None` (how many clients wrote a record that `verify_evidence` accepts; `None` for a scenario that is not signed). Two more scenarios: `honest-signed` (no attack, both defences, signed: completed, true sum, 0 records) and `attack-evidence` (suppression, both defences, signed: not completed, 0 uploads, 5 valid records). For a signed scenario `passwords` must also hold `passwords[0]`, the server's password (`ValueError` if it is missing), and the server process gets it through standard input. `passwords[0]` is accepted and ignored by scenarios that are not signed. `run_demo.py` runs these two only when they are named with `--scenario`, and asks for the server's password (the sixth line on standard input) only then; it then prints how many records were written and verified.
 
+
+# Module Interfaces: a View of One Round
+
+A way to **see** the messages of a round: who sends what to whom, in which order, and how many bytes. It runs one round in one process (`local.run_round`) with signing keys made in memory, so it needs no key files and no password. It is a tool for looking, not part of the protocol.
+
+## trace.py
+
+```python
+@dataclass(frozen=True)
+class Step:
+    sender: str            # "server", "client1" .. "client5", or "clients" / "server" for a group
+    receiver: str          # the same names; "clients" when the server sent the same kind of message to all five
+    message: str           # the MsgType name, for example "KEY_ADVERT"
+    size: int              # body length in bytes of one message
+    count: int             # how many messages this step stands for (1 or 5)
+    same_bytes: bool | None   # for a server-to-all step: whether all five bodies were identical; None otherwise
+
+traced_round(scenario: str, *, target_id=1, seed=0) -> tuple[RoundOutcome, list[Step]]
+group_steps(transcript, bodies=None) -> list[Step]
+format_steps(steps) -> str
+steps_to_svg(steps, title: str) -> str
+```
+
+- `traced_round` takes a scenario name of `demo.SCENARIOS` (signed ones included), generates five client signing keys (and a server key for a signed scenario) in memory, builds the server (`Server` or `MaliciousServer`, weights `model.init_weights(seed)`, learning rate 0.1) and the five clients with `data.default_sample`, runs round 0 with `local.run_round`, and returns the outcome and the grouped steps. `ValueError` for an unknown scenario or a target outside 1..5.
+- `group_steps` turns the transcript of `run_round` (tuples of sender, receiver, type, body length) into steps: consecutive messages of the same type from the server to the five clients become one step with `count == 5` and receiver `"clients"`; consecutive messages of the same type from the five clients to the server become one step with sender `"clients"`. The server sends `KEY_LIST` and `ROUND_MSG` client by client, so these ten messages alternate in the transcript: within one unbroken run of server-to-client messages the function groups by type, in the order in which each type first appears, so the result is one `KEY_LIST` step and then one `ROUND_MSG` step. Everything else stays a step with `count == 1`. `same_bytes` is filled only when the bodies are known: `traced_round` records them with the `tamper` hook of `run_round` (it returns every body unchanged) and passes a list `bodies` aligned with the server-to-client messages; without `bodies` it is `None`. Of a `ROUND_MSG`, `traced_round` records only the round message itself (the first 203,656 bytes): the server's signature of a signed scenario differs for every client even when the server is honest, because RSA-PSS signatures are randomised.
+- `format_steps` gives a plain text table, one line per step: a running number, sender, an arrow, receiver, message name, size, and for a server-to-all step the note `same for all` or `DIFFERENT per client`. No colour codes.
+- `steps_to_svg` gives a complete SVG document (a string starting with `<svg` and containing `xmlns="http://www.w3.org/2000/svg"`): six vertical lifelines (server, client 1..5), one horizontal arrow per step from sender to receiver in order from top to bottom (a group step is drawn as arrows between the server and all five clients on one row), each row labelled with the message name and size, and a step with `same_bytes is False` drawn in a second colour with the label `different per client`. The title is at the top. Text is escaped for XML. The picture uses only plain SVG elements (`line`, `text`, `rect`, `polygon`/`path`), fixed fonts and sizes, and no script, so it shows on a web page as it is.
+
+## scripts/show_round.py
+
+`scripts/show_round.py [--scenario NAME] [--target N] [--svg FILE]`: runs `traced_round` (default scenario `honest`), prints the table of `format_steps` and one line with the outcome (completed or aborted, number of uploads), and with `--svg FILE` writes the picture. It reads no key file and asks for no password. Exit status 0; 1 with a one-line message for an unknown scenario or a file that cannot be written.
+
+The repository holds two pictures made with it, `docs/figures/honest-round.svg` and `docs/figures/attack-defence-b.svg`, shown in the README.

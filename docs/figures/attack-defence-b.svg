@@ -1,0 +1,152 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="452" viewBox="0 0 800 452" font-family="Helvetica, Arial, sans-serif">
+<rect x="0" y="0" width="800" height="452" fill="#ffffff"/>
+<text x="20" y="30" font-size="18" font-weight="bold" text-anchor="start" fill="#334155">Suppression attack, defence B</text>
+<text x="330" y="64" font-size="13" font-weight="bold" text-anchor="middle" fill="#334155">server</text>
+<line x1="330" y1="74" x2="330" y2="438" stroke="#cbd5e1" stroke-width="2"/>
+<text x="414" y="64" font-size="13" font-weight="bold" text-anchor="middle" fill="#334155">client 1</text>
+<line x1="414" y1="74" x2="414" y2="438" stroke="#cbd5e1" stroke-width="2"/>
+<text x="498" y="64" font-size="13" font-weight="bold" text-anchor="middle" fill="#334155">client 2</text>
+<line x1="498" y1="74" x2="498" y2="438" stroke="#cbd5e1" stroke-width="2"/>
+<text x="582" y="64" font-size="13" font-weight="bold" text-anchor="middle" fill="#334155">client 3</text>
+<line x1="582" y1="74" x2="582" y2="438" stroke="#cbd5e1" stroke-width="2"/>
+<text x="666" y="64" font-size="13" font-weight="bold" text-anchor="middle" fill="#334155">client 4</text>
+<line x1="666" y1="74" x2="666" y2="438" stroke="#cbd5e1" stroke-width="2"/>
+<text x="750" y="64" font-size="13" font-weight="bold" text-anchor="middle" fill="#334155">client 5</text>
+<line x1="750" y1="74" x2="750" y2="438" stroke="#cbd5e1" stroke-width="2"/>
+<text x="20" y="98" font-size="14" font-weight="bold" text-anchor="start" fill="#334155">1. ROUND_START</text>
+<text x="20" y="114" font-size="12" font-weight="normal" text-anchor="start" fill="#334155">8 bytes each</text>
+<line x1="330" y1="100" x2="404" y2="100" stroke="#334155" stroke-width="2"/>
+<rect x="326" y="96" width="8" height="8" fill="#334155"/>
+<polygon points="414,100 404,95 404,105" fill="#334155"/>
+<line x1="330" y1="100" x2="488" y2="100" stroke="#334155" stroke-width="2"/>
+<rect x="326" y="96" width="8" height="8" fill="#334155"/>
+<polygon points="498,100 488,95 488,105" fill="#334155"/>
+<line x1="330" y1="100" x2="572" y2="100" stroke="#334155" stroke-width="2"/>
+<rect x="326" y="96" width="8" height="8" fill="#334155"/>
+<polygon points="582,100 572,95 572,105" fill="#334155"/>
+<line x1="330" y1="100" x2="656" y2="100" stroke="#334155" stroke-width="2"/>
+<rect x="326" y="96" width="8" height="8" fill="#334155"/>
+<polygon points="666,100 656,95 656,105" fill="#334155"/>
+<line x1="330" y1="100" x2="740" y2="100" stroke="#334155" stroke-width="2"/>
+<rect x="326" y="96" width="8" height="8" fill="#334155"/>
+<polygon points="750,100 740,95 740,105" fill="#334155"/>
+<text x="20" y="142" font-size="14" font-weight="bold" text-anchor="start" fill="#334155">2. KEY_ADVERT</text>
+<text x="20" y="158" font-size="12" font-weight="normal" text-anchor="start" fill="#334155">777 bytes each</text>
+<line x1="414" y1="144" x2="340" y2="144" stroke="#334155" stroke-width="2"/>
+<rect x="410" y="140" width="8" height="8" fill="#334155"/>
+<polygon points="330,144 340,139 340,149" fill="#334155"/>
+<line x1="498" y1="144" x2="340" y2="144" stroke="#334155" stroke-width="2"/>
+<rect x="494" y="140" width="8" height="8" fill="#334155"/>
+<polygon points="330,144 340,139 340,149" fill="#334155"/>
+<line x1="582" y1="144" x2="340" y2="144" stroke="#334155" stroke-width="2"/>
+<rect x="578" y="140" width="8" height="8" fill="#334155"/>
+<polygon points="330,144 340,139 340,149" fill="#334155"/>
+<line x1="666" y1="144" x2="340" y2="144" stroke="#334155" stroke-width="2"/>
+<rect x="662" y="140" width="8" height="8" fill="#334155"/>
+<polygon points="330,144 340,139 340,149" fill="#334155"/>
+<line x1="750" y1="144" x2="340" y2="144" stroke="#334155" stroke-width="2"/>
+<rect x="746" y="140" width="8" height="8" fill="#334155"/>
+<polygon points="330,144 340,139 340,149" fill="#334155"/>
+<text x="20" y="186" font-size="14" font-weight="bold" text-anchor="start" fill="#334155">3. KEY_LIST</text>
+<text x="20" y="202" font-size="12" font-weight="normal" text-anchor="start" fill="#334155">3885 bytes each</text>
+<line x1="330" y1="188" x2="404" y2="188" stroke="#334155" stroke-width="2"/>
+<rect x="326" y="184" width="8" height="8" fill="#334155"/>
+<polygon points="414,188 404,183 404,193" fill="#334155"/>
+<line x1="330" y1="188" x2="488" y2="188" stroke="#334155" stroke-width="2"/>
+<rect x="326" y="184" width="8" height="8" fill="#334155"/>
+<polygon points="498,188 488,183 488,193" fill="#334155"/>
+<line x1="330" y1="188" x2="572" y2="188" stroke="#334155" stroke-width="2"/>
+<rect x="326" y="184" width="8" height="8" fill="#334155"/>
+<polygon points="582,188 572,183 572,193" fill="#334155"/>
+<line x1="330" y1="188" x2="656" y2="188" stroke="#334155" stroke-width="2"/>
+<rect x="326" y="184" width="8" height="8" fill="#334155"/>
+<polygon points="666,188 656,183 656,193" fill="#334155"/>
+<line x1="330" y1="188" x2="740" y2="188" stroke="#334155" stroke-width="2"/>
+<rect x="326" y="184" width="8" height="8" fill="#334155"/>
+<polygon points="750,188 740,183 740,193" fill="#334155"/>
+<text x="20" y="230" font-size="14" font-weight="bold" text-anchor="start" fill="#c2410c">4. ROUND_MSG</text>
+<text x="20" y="246" font-size="12" font-weight="normal" text-anchor="start" fill="#c2410c">203656 bytes each, different per client</text>
+<line x1="330" y1="232" x2="404" y2="232" stroke="#c2410c" stroke-width="2"/>
+<rect x="326" y="228" width="8" height="8" fill="#c2410c"/>
+<polygon points="414,232 404,227 404,237" fill="#c2410c"/>
+<line x1="330" y1="232" x2="488" y2="232" stroke="#c2410c" stroke-width="2"/>
+<rect x="326" y="228" width="8" height="8" fill="#c2410c"/>
+<polygon points="498,232 488,227 488,237" fill="#c2410c"/>
+<line x1="330" y1="232" x2="572" y2="232" stroke="#c2410c" stroke-width="2"/>
+<rect x="326" y="228" width="8" height="8" fill="#c2410c"/>
+<polygon points="582,232 572,227 572,237" fill="#c2410c"/>
+<line x1="330" y1="232" x2="656" y2="232" stroke="#c2410c" stroke-width="2"/>
+<rect x="326" y="228" width="8" height="8" fill="#c2410c"/>
+<polygon points="666,232 656,227 656,237" fill="#c2410c"/>
+<line x1="330" y1="232" x2="740" y2="232" stroke="#c2410c" stroke-width="2"/>
+<rect x="326" y="228" width="8" height="8" fill="#c2410c"/>
+<polygon points="750,232 740,227 740,237" fill="#c2410c"/>
+<text x="20" y="274" font-size="14" font-weight="bold" text-anchor="start" fill="#334155">5. FINGERPRINT</text>
+<text x="20" y="290" font-size="12" font-weight="normal" text-anchor="start" fill="#334155">457 bytes each</text>
+<line x1="414" y1="276" x2="340" y2="276" stroke="#334155" stroke-width="2"/>
+<rect x="410" y="272" width="8" height="8" fill="#334155"/>
+<polygon points="330,276 340,271 340,281" fill="#334155"/>
+<line x1="498" y1="276" x2="340" y2="276" stroke="#334155" stroke-width="2"/>
+<rect x="494" y="272" width="8" height="8" fill="#334155"/>
+<polygon points="330,276 340,271 340,281" fill="#334155"/>
+<line x1="582" y1="276" x2="340" y2="276" stroke="#334155" stroke-width="2"/>
+<rect x="578" y="272" width="8" height="8" fill="#334155"/>
+<polygon points="330,276 340,271 340,281" fill="#334155"/>
+<line x1="666" y1="276" x2="340" y2="276" stroke="#334155" stroke-width="2"/>
+<rect x="662" y="272" width="8" height="8" fill="#334155"/>
+<polygon points="330,276 340,271 340,281" fill="#334155"/>
+<line x1="750" y1="276" x2="340" y2="276" stroke="#334155" stroke-width="2"/>
+<rect x="746" y="272" width="8" height="8" fill="#334155"/>
+<polygon points="330,276 340,271 340,281" fill="#334155"/>
+<text x="20" y="318" font-size="14" font-weight="bold" text-anchor="start" fill="#334155">6. FINGERPRINT_LIST</text>
+<text x="20" y="334" font-size="12" font-weight="normal" text-anchor="start" fill="#334155">2285 bytes each</text>
+<line x1="330" y1="320" x2="404" y2="320" stroke="#334155" stroke-width="2"/>
+<rect x="326" y="316" width="8" height="8" fill="#334155"/>
+<polygon points="414,320 404,315 404,325" fill="#334155"/>
+<line x1="330" y1="320" x2="488" y2="320" stroke="#334155" stroke-width="2"/>
+<rect x="326" y="316" width="8" height="8" fill="#334155"/>
+<polygon points="498,320 488,315 488,325" fill="#334155"/>
+<line x1="330" y1="320" x2="572" y2="320" stroke="#334155" stroke-width="2"/>
+<rect x="326" y="316" width="8" height="8" fill="#334155"/>
+<polygon points="582,320 572,315 572,325" fill="#334155"/>
+<line x1="330" y1="320" x2="656" y2="320" stroke="#334155" stroke-width="2"/>
+<rect x="326" y="316" width="8" height="8" fill="#334155"/>
+<polygon points="666,320 656,315 656,325" fill="#334155"/>
+<line x1="330" y1="320" x2="740" y2="320" stroke="#334155" stroke-width="2"/>
+<rect x="326" y="316" width="8" height="8" fill="#334155"/>
+<polygon points="750,320 740,315 740,325" fill="#334155"/>
+<text x="20" y="362" font-size="14" font-weight="bold" text-anchor="start" fill="#334155">7. ABORT</text>
+<text x="20" y="378" font-size="12" font-weight="normal" text-anchor="start" fill="#334155">9 bytes each</text>
+<line x1="414" y1="364" x2="340" y2="364" stroke="#334155" stroke-width="2"/>
+<rect x="410" y="360" width="8" height="8" fill="#334155"/>
+<polygon points="330,364 340,359 340,369" fill="#334155"/>
+<line x1="498" y1="364" x2="340" y2="364" stroke="#334155" stroke-width="2"/>
+<rect x="494" y="360" width="8" height="8" fill="#334155"/>
+<polygon points="330,364 340,359 340,369" fill="#334155"/>
+<line x1="582" y1="364" x2="340" y2="364" stroke="#334155" stroke-width="2"/>
+<rect x="578" y="360" width="8" height="8" fill="#334155"/>
+<polygon points="330,364 340,359 340,369" fill="#334155"/>
+<line x1="666" y1="364" x2="340" y2="364" stroke="#334155" stroke-width="2"/>
+<rect x="662" y="360" width="8" height="8" fill="#334155"/>
+<polygon points="330,364 340,359 340,369" fill="#334155"/>
+<line x1="750" y1="364" x2="340" y2="364" stroke="#334155" stroke-width="2"/>
+<rect x="746" y="360" width="8" height="8" fill="#334155"/>
+<polygon points="330,364 340,359 340,369" fill="#334155"/>
+<text x="20" y="406" font-size="14" font-weight="bold" text-anchor="start" fill="#334155">8. ABORT</text>
+<text x="20" y="422" font-size="12" font-weight="normal" text-anchor="start" fill="#334155">9 bytes each</text>
+<line x1="330" y1="408" x2="404" y2="408" stroke="#334155" stroke-width="2"/>
+<rect x="326" y="404" width="8" height="8" fill="#334155"/>
+<polygon points="414,408 404,403 404,413" fill="#334155"/>
+<line x1="330" y1="408" x2="488" y2="408" stroke="#334155" stroke-width="2"/>
+<rect x="326" y="404" width="8" height="8" fill="#334155"/>
+<polygon points="498,408 488,403 488,413" fill="#334155"/>
+<line x1="330" y1="408" x2="572" y2="408" stroke="#334155" stroke-width="2"/>
+<rect x="326" y="404" width="8" height="8" fill="#334155"/>
+<polygon points="582,408 572,403 572,413" fill="#334155"/>
+<line x1="330" y1="408" x2="656" y2="408" stroke="#334155" stroke-width="2"/>
+<rect x="326" y="404" width="8" height="8" fill="#334155"/>
+<polygon points="666,408 656,403 656,413" fill="#334155"/>
+<line x1="330" y1="408" x2="740" y2="408" stroke="#334155" stroke-width="2"/>
+<rect x="326" y="404" width="8" height="8" fill="#334155"/>
+<polygon points="750,408 740,403 740,413" fill="#334155"/>
+</svg>

@@ -28,6 +28,18 @@ It is a hybrid cryptographic application:
 
 The full design, with every byte layout and the reason for each parameter, is in [docs/design-spec.md](docs/design-spec.md).
 
+## One round, message by message
+
+An honest round: every client gets the same round message, compares signed fingerprints, and uploads its masked update.
+
+![The eight steps of an honest round](docs/figures/honest-round.svg)
+
+An attacked round with defence B: the server sends different round messages, the fingerprints disagree, and nobody uploads.
+
+![An attacked round that the clients abort](docs/figures/attack-defence-b.svg)
+
+`scripts/show_round.py --scenario NAME` prints this flow for any scenario, and `--svg FILE` draws it. It runs one round in one process with keys made in memory, so it needs no setup.
+
 ## What it does not protect against
 
 The defences mitigate model inconsistency only. The authors of the paper call them heuristic and say they do not stop all attacks; this project claims the same. The system does not protect against a server that sends the same malicious model to every client, returns a false sum, or stops the protocol, or against what the sum itself reveals. A round stops if any client is missing.
@@ -87,6 +99,26 @@ The parties can also be started by hand, in six terminals:
 
 Add `--attack suppression --target 1` to the server for an attacked round, and `--no-defence-a` or `--no-defence-b` to the clients to switch a defence off (with `--no-defence-b` on the clients, start the server with `--no-fingerprints`).
 
+## Evidence against the server
+
+Defence B stops the attack, but a client that sees a different fingerprint cannot prove who caused it. With signing switched on, the server signs every round message, and a client that catches two different ones keeps a record that anyone can check with public keys alone.
+
+```bash
+.venv/bin/python scripts/setup_keys.py --server-key
+```
+
+```bash
+.venv/bin/python scripts/run_demo.py --scenario honest-signed attack-evidence
+```
+
+In the attacked round nobody uploads, and each of the five clients writes a record of 1,654 bytes. By hand, `run_server.py --signed` and `run_client.py --signed --evidence DIR` do the same, and this checks a record:
+
+```bash
+.venv/bin/python scripts/verify_evidence.py DIR/evidence-client1-round0.bin
+```
+
+The record is best effort: a server that withholds the fingerprints is still stopped, but leaves no proof. The design explains the limits.
+
 ## Train over several rounds
 
 ```bash
@@ -100,7 +132,8 @@ It runs the server and the five clients for 20 honest rounds with both defences 
 ```
 src/secagg/    the protocol code
 tests/         tests, one file per module
-scripts/       key setup, the server, the client, the demonstration, training
+scripts/       key setup, the server, the client, the demonstration, training,
+               the evidence check, the round view
 docs/          the protocol design and the module interfaces
 ```
 

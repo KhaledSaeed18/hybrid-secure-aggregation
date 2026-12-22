@@ -285,8 +285,9 @@ src/secagg/
   demo.py       run_scenario: six real processes and the numeric check   (section 11)
   training.py   several rounds, compared with unprotected averaging
   evidence.py   signed round messages and evidence records           (section 12a)
+  trace.py      the message flow of one round as a table and a picture
 scripts/        setup_keys.py, run_server.py, run_client.py, run_demo.py,
-                run_training.py, verify_evidence.py
+                run_training.py, verify_evidence.py, show_round.py
 tests/          one test file per module, plus test_rounds.py for section 11
 ```
 
