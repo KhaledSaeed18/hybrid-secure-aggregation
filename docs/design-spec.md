@@ -184,7 +184,7 @@ Scaling by a power of two and rounding are exact in float64. The gradient itself
 
 Gradient: `d2 = p - onehot(label)`; `gW2 = d2·a1ᵀ`; `gb2 = d2`; `d1 = (W2ᵀ·d2)` where `z1 > 0` and 0 elsewhere; `gW1 = d1·xᵀ`; `gb1 = d1`. The ReLU derivative at exactly 0 is defined as 0.
 
-Written by hand in NumPy with float64. A test compares the gradient with finite differences. Each client holds one sample: a 28×28 handwritten digit scaled to `[0, 1]` and its label.
+Written by hand in NumPy with float64. A test compares the gradient with finite differences. Each client holds one sample: a 28×28 image of a digit with values in `[0, 1]`, and its label. The built-in samples are drawn from a small bitmap font (`data.py`), so the project needs no download.
 
 ## 10. The attack (gradient suppression)
 
@@ -193,6 +193,8 @@ Written by hand in NumPy with float64. A test compares the gradient with finite 
 - To `t` it sends the honest round message.
 - To every other client it sends the same message with `W1 = 0` and `b1 = -1`. Then `z1 < 0` for every input, the hidden layer outputs zero, and `gW1`, `gb1` and `gW2` are exactly zero. `gb2` is not zero: the paper notes that the bias of the last layer cannot be suppressed.
 - After aggregation, the sum over the positions of `W1`, `b1` and `W2` (the "attacked positions") equals the target's encoded update exactly.
+
+With the recovered update the server can rebuild the target's image: for a hidden unit `k` with non-zero `gb1[k]`, the input is `gW1[k, :] / gb1[k]`, because `gW1 = d1·xᵀ` and `gb1 = d1` (section 9). `reconstruct_input` does this.
 
 Second variant, used to test DS-7: the same weights to everyone, with the learning rate set to 0 for the non-targets. Their whole update is then zero, so the sum equals the target's update at **all** `D` positions.
 
@@ -228,12 +230,17 @@ src/secagg/
   roundmsg.py   RoundMessage, encode, parse, fingerprint          (section 5)
   model.py      init_weights, gradient, flatten, unflatten        (section 9)
   wire.py       send_frame, recv_frame, message types             (section 4)
+  fingerprints.py  make_fingerprint, check_fingerprint_list       (section 6.3, defence B)
+  data.py       digit_image, default_sample                       (section 9)
   client.py     the client state machine                          (section 6)
   server.py     the honest server                                 (section 6)
-  attack.py     the malicious server, recover_target_update       (section 10)
+  attack.py     the malicious server, recover_target_update, reconstruct_input   (section 10)
+  local.py      run_round: a whole round in one process           (DS-11)
 scripts/        setup_keys.py, run_demo.py
 tests/          one test file per module, plus test_rounds.py for section 11
 ```
+
+The exact interface of the round modules is in [interfaces.md](interfaces.md).
 
 **DS-11: the protocol logic is separate from the sockets.** Client and server are state machines that take a message and return messages, so a whole round can be tested in one process as well as with six real processes.
 
