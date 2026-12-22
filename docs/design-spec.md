@@ -217,6 +217,45 @@ The single-defence rows are tested separately, since with both on B hides any fa
 
 **How this differs from the paper.** In section 7.1 the paper (Pasquini, Francati and Ateniese, ACM CCS 2022, arXiv 2111.07380) replaces the mask generator by a function of the shared secret and the parameters the client received. Here a SHA-256 fingerprint of the whole round message goes into the key derivation instead, which relies on the collision resistance of SHA-256 and covers the training settings as well as the weights. For the signature check the paper has clients send each other the parameters or their hash, signed, with public keys known in advance; this design is the same, with the round number and key-list hash added so a signature from another run cannot be reused. The paper calls these defences heuristic and says they do not stop all attacks. This project claims the same and no more.
 
+## 12a. Extension: signed round messages and evidence
+
+Defence B stops the attack, but it leaves the clients with nothing to show afterwards: a client that sees another fingerprint cannot prove to anyone that the **server** caused it. This extension adds that proof. It is optional and changes nothing in the rounds described above when it is off.
+
+**The server gets a signing key** (RSA-3072, PSS, the same parameters as the clients). The clients hold its public key on their own disk, next to the roster (DS-5).
+
+**The server signs every round message.** It appends to the `ROUND_MSG` body a signature over
+
+```
+"secagg/model/v1" ‖ r (8) ‖ T (32) ‖ h (32)
+```
+
+where `h` is the fingerprint of the round message it sends to that client and `T` is the hash of the key list of the round (section 6, step 1). A client with the extension on aborts unless this signature verifies with its own `h` and `T`. `T` is in the signed bytes because it holds five fresh Diffie-Hellman values: it ties the signature to this one run of this one round.
+
+**Each client passes the server's signature on.** Its `FINGERPRINT` body becomes the 457 bytes of section 6 followed by the server's signature it received (384 bytes), 841 bytes in all. The server relays them as before.
+
+**A client that sees a different fingerprint keeps evidence.** Before it checks the fingerprint list (and aborts), it looks at every other entry `j`. If the entry has the right round and position, the same `T`, a **different** `h`, a valid signature of client `j` and a valid signature of the server on that `h`, the client stores an evidence record:
+
+| Field | Bytes |
+|---|---|
+| magic `SECAGG-EV-v1` | 12 |
+| round number `r` | 8 |
+| key-list hash `T` | 32 |
+| statement 1: client id, `h`, client signature, server signature | 1 + 32 + 384 + 384 |
+| statement 2: the same four fields for the other client | 801 |
+
+1,654 bytes in all. Anyone who has the roster and the server's public key can check it without talking to anybody: two clients each signed which round message they received in the same round with the same key list, the two fingerprints differ, and the server signed both. An honest server signs one round message per round, so the record shows that the server sent different round messages.
+
+Rules:
+
+- **DS-16: evidence is never needed for privacy.** Whether a client uploads is decided by defence B alone, exactly as before. Finding evidence, or failing to find it, changes no decision. The evidence check uses only public data (DS-15).
+- **DS-17: a record needs all four signatures.** The two client signatures matter: without them, somebody who replays an old key list to a restarted honest server could collect two server signatures for the same `r` and `T`. No honest client signs a fingerprint in such a replayed run.
+
+Limits, stated plainly:
+
+- The evidence is **best effort**. A server that withholds or damages the fingerprint list, or gives the clients different key lists, is still stopped by defence B (nobody uploads), but leaves no record.
+- The record convinces a third party only under the threat model of section 1 (honest clients). Two clients that work together against an honest server that reuses round numbers after a restart could build a false record. A real deployment would make the server keep its round counter on disk.
+- The record names two clients and reveals the fingerprints of their round messages, nothing about their samples.
+
 ## 12. Code layout
 
 ```
@@ -240,7 +279,10 @@ src/secagg/
   enrol.py      create_keys, load_identity: keys on disk          (section 3)
   net.py        serve, run_client: the state machines over TCP    (sections 4 and 6)
   demo.py       run_scenario: six real processes and the numeric check   (section 11)
-scripts/        setup_keys.py, run_server.py, run_client.py, run_demo.py
+  training.py   several rounds, compared with unprotected averaging
+  evidence.py   signed round messages and evidence records           (section 12a)
+scripts/        setup_keys.py, run_server.py, run_client.py, run_demo.py,
+                run_training.py, verify_evidence.py
 tests/          one test file per module, plus test_rounds.py for section 11
 ```
 

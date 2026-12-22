@@ -305,3 +305,90 @@ demo.run_training(home, passwords, rounds, *, learning_rate=0.1, seed=0,
 - It starts one `run_server.py` (`--rounds`, `--seed`, `--learning-rate`, `--dump`) and five `run_client.py` processes, exactly as `run_scenario` does, with both defences on and no attack. Only the server dumps (the sums); **the clients are started without `--dump`, so no unmasked update is written anywhere**. It loads `sum-round<R>.npy` for `R = 0 .. rounds-1`, rebuilds the weights with `history_from_sums` starting from `model.init_weights(seed)`, and computes the plain run with `train_plain` on `data.default_sample(1..5)`.
 - `timeout=None` means `30 + 3 * rounds` seconds. Failures and cleanup are as for `run_scenario` (`DemoError`; child processes stopped; temporary directory removed).
 - `scripts/run_training.py [--home DIR] [--same-password] [--rounds 20] [--learning-rate 0.1] [--seed 0] [--plot FILE]`: asks for the passwords like `run_demo.py`, calls `run_training`, and prints a table with one line per round (round, loss of the protected run, loss of the plain run, samples classified correctly), then the largest difference between the two final models. With `--plot FILE` it also writes a picture of the two loss curves with matplotlib (imported only then); the file must not lie inside the repository. Exit status 0 if all rounds completed and the difference is below `1e-5`, else 1.
+
+# Module Interfaces: Signed Round Messages and Evidence
+
+Design section 12a. Everything here is off by default: a `Client` without `server_key` and a `Server` without `signing_key` behave exactly as described above, byte for byte.
+
+## params.py and kex.py (additions)
+
+```python
+SERVER_ID = 0                                  # the id field of the server's key file
+LABEL_MODEL = b"secagg/model/v1"               # signed round message
+EVIDENCE_MAGIC = b"SECAGG-EV-v1"               # 12 bytes
+
+kex.advert_public_value(body: bytes) -> bytes  # the 384 bytes of the DH public value in a KEY_ADVERT body;
+                                               # ProtocolError unless len(body) == 777. No signature check.
+```
+
+## evidence.py
+
+```python
+SIGNED_ROUNDMSG_BYTES = ROUNDMSG_BYTES + SIG_BYTES          # 204,040
+SIGNED_FINGERPRINT_BYTES = FINGERPRINT_BYTES + SIG_BYTES    # 841
+STATEMENT_BYTES = 1 + HASH_BYTES + SIG_BYTES + SIG_BYTES    # 801
+EVIDENCE_BYTES = 12 + 8 + HASH_BYTES + 2 * STATEMENT_BYTES  # 1,654
+
+model_signed_bytes(round_no, t, h) -> bytes        # LABEL_MODEL ‖ r (8) ‖ T ‖ h ; ValueError for a bad round or lengths
+sign_model(round_no, t, h, server_signing_key) -> bytes          # 384 bytes
+verify_model(round_no, t, h, signature, server_public_key) -> bool   # False for any invalid input, never raises for bytes of any length
+
+@dataclass(frozen=True)
+class Statement:
+    client_id: int
+    h: bytes
+    client_signature: bytes      # the client's signature of its FINGERPRINT (design section 6, step 3)
+    server_signature: bytes      # the server's signature on (r, T, h)
+
+@dataclass(frozen=True)
+class Evidence:
+    round_no: int
+    t: bytes
+    first: Statement
+    second: Statement
+    def encode(self) -> bytes    # the 1,654 bytes of design section 12a
+
+parse_evidence(data: bytes) -> Evidence     # ProtocolError: wrong length, wrong magic, a client id outside 1..5
+verify_evidence(evidence, server_public_key, roster) -> bool
+find_evidence(round_no, own_id, entries, server_public_key, roster) -> Evidence | None
+```
+
+- `verify_evidence` is `True` only if the two client ids differ, the two `h` differ, each client signature verifies with that client's roster key over `fingerprint_signed_bytes(r, id, h, T)`, and each server signature verifies over `model_signed_bytes(r, T, h)`. It never raises for an `Evidence` object whose fields are bytes and integers.
+- `find_evidence`: `entries` is a list of exactly five pairs `(fingerprint body of 457 bytes, server signature of 384 bytes)`, position `k` (from 0) belonging to client `k + 1`; `ValueError` otherwise. The entry at the caller's own position is trusted as its own statement (the caller made it). The function looks at the other positions in ascending order and returns the evidence built from the own statement (as `first`) and the first entry (as `second`) for which `verify_evidence` holds and whose round, id and `T` fields equal `round_no`, its position and the own `T`. `None` if there is none. It never raises because of the contents of the entries.
+
+## server.py and client.py (additions)
+
+```python
+Server(weights, learning_rate, *, expect_fingerprints=True, signing_key=None)
+MaliciousServer(weights, learning_rate, target_id, *, variant="suppression", expect_fingerprints=True, signing_key=None)
+Client(client_id, signing_key, roster, sample, *, defence_a=True, defence_b=True, server_key=None)
+```
+
+- **Server with `signing_key`** (an RSA private key): when all five adverts have arrived it computes `T = key_list_hash(r, {c: advert_public_value(advert of c)})`, and the `ROUND_MSG` body for client `c` is `m ‖ sign_model(r, T, SHA-256(m), signing_key)` with `m = round_message_for(c)`. In `WAIT_FINGERPRINTS` it expects `FINGERPRINT` bodies of 841 bytes (457 is then a failed check) and relays them unchanged; `FINGERPRINT_LIST` is their concatenation in id order. `MaliciousServer` inherits this, so it signs each of the different messages it sends.
+- **Client with `server_key`** (an RSA public key; `ValueError` if it is not one):
+  - `ROUND_MSG` must be 204,040 bytes. The first 203,656 are the round message (hashed and parsed as before, in that order). The rest must satisfy `verify_model(r, T, h, signature, server_key)`. Any failure aborts the round as usual.
+  - With defence B on, the `FINGERPRINT` it sends is `make_fingerprint(...) ‖ the server signature it received` (841 bytes).
+  - `FINGERPRINT_LIST` must be `5 × 841` bytes. The client splits it into five entries, calls `find_evidence` and stores what it returns in the attribute `evidence`, and only then runs `check_fingerprint_list` on the five 457-byte parts joined together, exactly as before (DS-16: the result of `find_evidence` changes no decision).
+  - New attribute `evidence`: `None`, or the `Evidence` found in the current or most recent round. It is set to `None` when a round starts. It is not a round secret and is kept after an abort.
+  - With defence B off the signature on the round message is still required and checked; there is no fingerprint step and so no evidence.
+- A client without `server_key` that receives a signed round message aborts (wrong length), and a client with `server_key` aborts on an unsigned one. The server never tells a client which mode to use (DS-1).
+
+## Keys on disk and scripts (additions)
+
+```python
+enrol.server_key_path(home) -> Path            # home / "server.key"
+enrol.server_public_path(home) -> Path         # home / "server.pub"
+enrol.create_keys(home, passwords, *, overwrite=False) -> Roster
+enrol.load_server_key(home, password) -> RSAPrivateKey
+enrol.load_server_public_key(home) -> RSAPublicKey
+```
+
+- `keystore.save_key_file` and `load_key_file` accept the id `SERVER_ID` (0) in addition to 1..5.
+- `create_keys`: if `passwords` also holds the key `SERVER_ID`, it creates the server's key as well: `server.key` (the key file format of design section 3 with id 0, mode 0600) and `server.pub` (the public key as DER `SubjectPublicKeyInfo`, the same encoding as a roster entry before base64). `passwords` must hold exactly the ids 1..5, or exactly 0..5. The existence check and the all-or-nothing preparation cover these two files too. The server's public key must differ from all five client keys.
+- `load_server_key`: `KeyFileError` on any failure, including a key that does not match `server.pub`. `load_server_public_key`: `KeyFileError` if the file is missing or is not an RSA-3072 public key. Both apply the directory check of `load_identity`.
+- `scripts/setup_keys.py --server-key`: also asks for the server's password (the sixth line on standard input; with `--same-password` the one password is used for it too) and passes it as `passwords[0]`.
+- `scripts/run_server.py --signed`: reads the server's password (getpass on a terminal, else one line from standard input), loads the key with `load_server_key` and passes it as `signing_key`.
+- `scripts/run_client.py --signed [--evidence DIR]`: loads `server.pub` and passes it as `server_key`. With `--evidence DIR`, when a round ends with `client.evidence` set it writes `evidence.encode()` to `DIR/evidence-client<N>-round<R>.bin`. `--evidence` without `--signed` is a usage error.
+- `scripts/verify_evidence.py FILE [--home DIR]`: reads the record, loads the roster and `server.pub` from the home directory (no password is needed: only public keys are used), and prints the round, the two clients, the first 16 hex digits of each fingerprint, and the verdict. Exit status 0 if `verify_evidence` holds, 1 if not or if the file cannot be read.
+- `demo.py`: `Scenario` gets a field `signed: bool` (default `False`) and `ScenarioResult` a field `evidence_records: int | None` (how many clients wrote a record that `verify_evidence` accepts; `None` for a scenario that is not signed). Two more scenarios: `honest-signed` (no attack, both defences, signed: completed, true sum, 0 records) and `attack-evidence` (suppression, both defences, signed: not completed, 0 uploads, 5 valid records). For a signed scenario `passwords` must also hold `passwords[0]`, the server's password (`ValueError` if it is missing), and the server process gets it through standard input. `run_demo.py` runs these two only when they are named with `--scenario`; it then prints how many records were written and verified.
+
