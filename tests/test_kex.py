@@ -377,3 +377,52 @@ def test_the_key_list_hash_changes_with_every_public_value(pubs, client_id):
     """Section 6, step 1: every public value is part of T."""
     changed = {**pubs, client_id: number(2)}
     assert key_list_hash(ROUND, changed) != key_list_hash(ROUND, pubs)
+
+
+# --- argument limits
+
+
+@pytest.mark.parametrize("value", [0, 1, P - 1, P], ids=["0", "1", "p-1", "p"])
+def test_shared_secret_refuses_a_peer_value_outside_the_range(value):
+    """Section 6, step 1: 2 <= pub <= p-2."""
+    with pytest.raises(ProtocolError):
+        shared_secret(new_dh_key(), number(value))
+
+
+@pytest.mark.parametrize("length", [383, 385])
+def test_shared_secret_refuses_a_peer_value_of_the_wrong_length(length):
+    """DS-12: a DH public value is 384 bytes."""
+    with pytest.raises((ProtocolError, ValueError)):
+        shared_secret(new_dh_key(), (2).to_bytes(length, "big"))
+
+
+@pytest.mark.parametrize("own_id", [0, 6])
+def test_check_key_list_refuses_an_own_id_that_is_no_client(honest, roster, own_id):
+    """Section 2: identifiers are 1 to 5."""
+    with pytest.raises((ValueError, ProtocolError)):
+        check(honest, own_id, honest[1], roster)
+
+
+@pytest.mark.parametrize("fault", ["missing id", "extra id", "short value"])
+def test_key_list_hash_refuses_anything_but_five_full_public_values(pubs, fault):
+    """Section 6, step 1: T covers ids 1 to 5, each with a 384-byte value."""
+    values = dict(pubs)
+    if fault == "missing id":
+        del values[5]
+    elif fault == "extra id":
+        values[6] = number(2)
+    else:
+        values[3] = values[3][1:]
+    with pytest.raises(ValueError):
+        key_list_hash(ROUND, values)
+
+
+@pytest.mark.parametrize("round_no, client_id", [(-1, 3), (2**64, 3), (ROUND, 0), (ROUND, 6)])
+def test_an_advert_cannot_be_made_for_a_round_or_id_out_of_range(
+    pubs, signing_keys, round_no, client_id
+):
+    """Section 2 and DS-12: ids are 1 to 5 and a round number is 8 unsigned bytes."""
+    with pytest.raises(ValueError):
+        make_advert(round_no, client_id, new_dh_key(), signing_keys[3])
+    with pytest.raises(ValueError):
+        advert_signed_bytes(round_no, client_id, pubs[3])

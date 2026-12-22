@@ -10,24 +10,22 @@ from secagg.errors import ProtocolError
 from secagg.group15 import G, P
 from secagg.identity import Roster, sign, verify
 from secagg.params import CLIENT_IDS, DH_BYTES, LABEL_KEX, LABEL_KEYS, N_CLIENTS, SIG_BYTES
+from secagg.wire import pack_id, pack_round
 
 ROUND_BYTES = 8
 ID_BYTES = 1
 ADVERT_BYTES = ROUND_BYTES + ID_BYTES + DH_BYTES + SIG_BYTES  # 777
 
 
-def encode_round(round_no: int) -> bytes:
-    """Encode a round number as 8 bytes, big-endian (DS-12)."""
-    if not 0 <= round_no < 1 << (8 * ROUND_BYTES):
-        raise ValueError("round number must fit in 8 bytes")
-    return round_no.to_bytes(ROUND_BYTES, "big")
-
-
 def encode_id(client_id: int) -> bytes:
-    """Encode a client id as 1 byte (DS-12)."""
+    """Encode the id of a client, 1 to 5, as 1 byte (DS-12).
+
+    wire.pack_id also accepts other values, because ABORT carries id 0 for the server.
+    Signed data and key derivation only ever name real clients, so the range is strict here.
+    """
     if client_id not in CLIENT_IDS:
         raise ValueError("client id must be 1 to 5")
-    return client_id.to_bytes(ID_BYTES, "big")
+    return pack_id(client_id)
 
 
 def _dh_numbers() -> dh.DHParameterNumbers:
@@ -73,7 +71,7 @@ def advert_signed_bytes(round_no: int, client_id: int, pub: bytes) -> bytes:
     """
     if len(pub) != DH_BYTES:
         raise ValueError(f"a DH public value must have {DH_BYTES} bytes")
-    return LABEL_KEX + encode_round(round_no) + encode_id(client_id) + pub
+    return LABEL_KEX + pack_round(round_no) + encode_id(client_id) + pub
 
 
 def make_advert(
@@ -89,7 +87,7 @@ def make_advert(
     """
     pub = dh_public_bytes(dh_private_key)
     signature = sign(signing_key, advert_signed_bytes(round_no, client_id, pub))
-    return encode_round(round_no) + encode_id(client_id) + pub + signature
+    return pack_round(round_no) + encode_id(client_id) + pub + signature
 
 
 def check_key_list(
@@ -115,7 +113,7 @@ def check_key_list(
 
         if entry_id != encode_id(j):
             raise ProtocolError(f"key list position {j} holds another id")
-        if entry_round != encode_round(round_no):
+        if entry_round != pack_round(round_no):
             raise ProtocolError(f"the key advert of client {j} is for another round")
         _decode_public_value(pub)
         # The signed bytes are rebuilt from our own round number and the position j, so
@@ -141,7 +139,8 @@ def shared_secret(dh_private_key: dh.DHPrivateKey, peer_pub: bytes) -> bytes:
         warnings.simplefilter("ignore", CryptographyDeprecationWarning)
         peer_key = dh.DHPublicNumbers(y, _dh_numbers()).public_key()
         secret = dh_private_key.exchange(peer_key)
-    # A shorter secret would make the two sides derive different keys.
+    # The specification fixes the secret at 384 bytes, left-padded, so that every
+    # implementation feeds the same bytes to the key derivation.
     if len(secret) != DH_BYTES:
         raise ProtocolError("the DH shared secret has the wrong length")
     return secret
@@ -155,7 +154,7 @@ def key_list_hash(round_no: int, pubs: dict[int, bytes]) -> bytes:
     """
     if set(pubs) != set(CLIENT_IDS):
         raise ValueError("the public values of exactly the clients 1 to 5 are needed")
-    data = LABEL_KEYS + encode_round(round_no)
+    data = LABEL_KEYS + pack_round(round_no)
     for j in CLIENT_IDS:
         if len(pubs[j]) != DH_BYTES:
             raise ValueError(f"a DH public value must have {DH_BYTES} bytes")
