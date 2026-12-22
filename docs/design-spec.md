@@ -145,7 +145,7 @@ The server answers with `FINGERPRINT_LIST`. For each position `j` = 1..5 the cli
 | `WAIT_FP_LIST` | `FINGERPRINT_LIST` | check, step 4, go to `WAIT_RESULT` |
 | `WAIT_RESULT` | `RESULT` | decode, go to `IDLE` |
 
-Any other message (a duplicate, an early one, a second `ROUND_MSG`, a `ROUND_START` in the middle of a round), any failed check and any timeout abort the round. On abort the client erases its DH private key and mask keys, sends `ABORT`, uploads nothing, and returns to `IDLE`, where only a greater round number is accepted. DH private keys and mask keys are also erased at the end of every completed round.
+While a round is running, any other message (a duplicate, an early one, a second `ROUND_MSG`, a `ROUND_START` in the middle of a round), any failed check and any timeout abort the round. In `IDLE` there is no round to abort: a `ROUND_START` with a round number that is not greater is refused with `ABORT`, and every other message is ignored. On abort the client erases its DH private key and mask keys, sends `ABORT`, uploads nothing, and returns to `IDLE`, where only a greater round number is accepted. DH private keys and mask keys are also erased at the end of every completed round.
 
 **Defence switches.** Both default to on. They are set when the client is started, from its local configuration. All five clients of a run must use the same setting; a mixed setting makes honest masks fail to cancel. The server has its own start-up setting that says whether to expect the fingerprint step. It never tells clients their switches.
 
