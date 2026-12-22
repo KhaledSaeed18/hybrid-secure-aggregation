@@ -1,5 +1,6 @@
 """Tests of the round message and its fingerprint (design specification, section 5)."""
 
+import dataclasses
 import hashlib
 import struct
 
@@ -288,3 +289,13 @@ def test_changing_one_byte_in_any_field_changes_the_fingerprint(start, end):
 def test_a_different_learning_rate_gives_a_different_fingerprint():
     """DS-7: the training settings are covered by h, not only the weights."""
     assert fingerprint(encode(make_message(learning_rate=0.0))) != fingerprint(encode(make_message()))
+
+
+def test_a_round_message_is_frozen_and_can_be_compared():
+    """DS-6: a received message is not changed; comparing two messages must not raise."""
+    first = make_message()
+    second = make_message()
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        first.learning_rate = 0.0
+    assert first == first
+    assert isinstance(first == second, bool)

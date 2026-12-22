@@ -31,9 +31,13 @@ assert HEADER.size == ROUNDMSG_HEADER_BYTES
 SHAPES = ((N_HIDDEN, N_IN), (N_HIDDEN,), (N_OUT, N_HIDDEN), (N_OUT,))
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class RoundMessage:
-    """Everything the server sends that influences what a client computes (DS-7)."""
+    """Everything the server sends that influences what a client computes (DS-7).
+
+    eq=False: a generated == would compare whole arrays and raise. Two messages are
+    compared by their bytes or fingerprints instead.
+    """
 
     round_no: int
     learning_rate: float
@@ -116,7 +120,8 @@ def parse(data: bytes, expected_round: int) -> RoundMessage:
 def fingerprint(data: bytes) -> bytes:
     """Return SHA-256 of the exact bytes received (DS-6).
 
-    It never re-encodes a parsed message: two different byte strings must never
-    get the same fingerprint.
+    Re-encoding a parsed message could map two different received strings to the
+    same bytes, and hashing the received bytes avoids that. Collisions in SHA-256
+    exist in principle, but finding one is infeasible.
     """
     return hashlib.sha256(data).digest()
