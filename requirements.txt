@@ -1,0 +1,7 @@
+# Exact versions are pinned on purpose (design specification, rule DS-2):
+# finite-field Diffie-Hellman is deprecated in the cryptography library
+# and a later release may remove it.
+cryptography==51.0.1
+numpy==2.5.5
+pytest==9.2.0
+matplotlib==3.11.2

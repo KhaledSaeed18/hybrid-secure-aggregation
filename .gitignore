@@ -1,0 +1,18 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Secrets: never commit keys, key files, rosters made at setup, or passwords
+*.pem
+*.key
+*.kf
+roster.json
+.env
+
+# Data downloaded at setup
+data/
+
+# Operating system
+.DS_Store
