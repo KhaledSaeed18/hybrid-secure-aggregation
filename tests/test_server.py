@@ -251,7 +251,7 @@ def wrong_length_long(server, msg_type, build):
     return server.handle(1, msg_type, build(1) + b"\x00")
 
 
-def wrong_round_field(server, msg_type, build):
+def later_round_field(server, msg_type, build):
     return server.handle(1, msg_type, build(1, round_no=ROUND + 1))
 
 
@@ -281,7 +281,7 @@ def timeout(server, msg_type, build):
 ABORT_CASES = [
     wrong_length_short,
     wrong_length_long,
-    wrong_round_field,
+    later_round_field,
     id_field_of_another_client,
     second_message_from_the_same_client,
     message_type_of_another_state,
@@ -339,3 +339,82 @@ def test_handle_never_raises_on_random_bodies(step):
             # The same length with a correct round and id reaches the later checks.
             body = (header(ROUND, client_id) + rng.bytes(length))[:length]
             assert isinstance(server.handle(client_id, msg_type, body), dict)
+
+
+# --- late frames (interfaces, server.py)
+
+# The four message types a client sends, and how to build one for a given round.
+CLIENT_MESSAGES = {
+    MsgType.KEY_ADVERT: advert,
+    MsgType.FINGERPRINT: fingerprint_entry,
+    MsgType.MASKED_UPDATE: masked,
+    MsgType.ABORT: lambda client_id, round_no: header(round_no, client_id),
+}
+
+
+@pytest.mark.parametrize("msg_type", list(CLIENT_MESSAGES), ids=lambda t: t.name)
+@pytest.mark.parametrize("step", list(STEPS))
+def test_a_message_of_an_earlier_round_is_ignored(step, msg_type):
+    """Interface, "Late frames": it returns {} and does not disturb the round."""
+    server = server_at(step)
+    state = server.state
+    received = set(server.received_updates)
+    for client_id in IDS:
+        body = CLIENT_MESSAGES[msg_type](client_id, round_no=ROUND - 1)
+        assert server.handle(client_id, msg_type, body) == {}
+    assert server.state == state
+    assert server.aborted is False
+    assert set(server.received_updates) == received
+
+
+@pytest.mark.parametrize("msg_type", list(CLIENT_MESSAGES), ids=lambda t: t.name)
+def test_an_earlier_round_number_alone_is_enough_to_be_late(msg_type):
+    """Interface, "Late frames": a body of 8 bytes already holds the round field."""
+    server = server_at("adverts")
+    assert server.handle(1, msg_type, (ROUND - 1).to_bytes(8, "big")) == {}
+    assert server.state == ServerState.WAIT_ADVERTS
+    assert server.aborted is False
+
+
+@pytest.mark.parametrize("msg_type", list(CLIENT_MESSAGES), ids=lambda t: t.name)
+@pytest.mark.parametrize("step", list(STEPS))
+def test_a_round_completes_normally_after_late_frames(step, msg_type):
+    """Interface, "Late frames": what was collected before and after them stays as it was."""
+    server = server_at(step)
+    _, step_type, build = STEPS[step]
+    first, others = ARRIVAL_ORDER[0], ARRIVAL_ORDER[1:]
+    assert server.handle(first, step_type, build(first)) == {}
+    for client_id in IDS:
+        late = CLIENT_MESSAGES[msg_type](client_id, round_no=ROUND - 1)
+        assert server.handle(client_id, msg_type, late) == {}
+    for client_id in others:
+        sent = server.handle(client_id, step_type, build(client_id))
+
+    if step != "updates":
+        # The list that is relayed holds the five genuine bodies.
+        assert sent[1][0][1] == b"".join(build(client_id) for client_id in IDS)
+        names = list(STEPS)
+        for name in names[names.index(step) + 1:]:
+            send_all(server, STEPS[name][1], STEPS[name][2])
+    assert server.aborted is False
+    assert server.state == ServerState.IDLE
+    assert np.array_equal(server.raw_sum, add_mod([vector(i) for i in IDS]))
+
+
+@pytest.mark.parametrize("msg_type", list(CLIENT_MESSAGES), ids=lambda t: t.name)
+@pytest.mark.parametrize("step", list(STEPS))
+def test_a_message_of_a_later_round_aborts_the_round(step, msg_type):
+    """Interface, "Late frames": a greater round field is a failed check."""
+    server = server_at(step)
+    body = CLIENT_MESSAGES[msg_type](1, round_no=ROUND + 1)
+    assert_aborted(server, server.handle(1, msg_type, body))
+
+
+@pytest.mark.parametrize("length", [0, 7])
+@pytest.mark.parametrize("msg_type", list(CLIENT_MESSAGES), ids=lambda t: t.name)
+@pytest.mark.parametrize("step", list(STEPS))
+def test_a_body_shorter_than_a_round_number_aborts_the_round(step, msg_type, length):
+    """Interface, "Late frames": under 8 bytes there is no round field."""
+    server = server_at(step)
+    body = (ROUND - 1).to_bytes(8, "big")[:length]
+    assert_aborted(server, server.handle(1, msg_type, body))

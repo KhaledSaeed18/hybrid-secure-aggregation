@@ -91,6 +91,11 @@ class Server:
         """
         if self.state is ServerState.IDLE or client_id not in CLIENT_IDS:
             return {}
+        # A late frame of an earlier round, ABORT included, must not disturb this round. A
+        # greater round number or a body without a full one fails a check below.
+        if len(body) >= ROUND_BYTES:
+            if int.from_bytes(body[:ROUND_BYTES], "big") < self.round_no:
+                return {}
         if msg_type == MsgType.ABORT:
             return self._abort(f"client {client_id} aborted")
 
