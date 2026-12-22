@@ -23,6 +23,7 @@ CTR_INITIAL_BLOCK = bytes(16)  # safe only because every mask key is used once (
 # --- key file (section 3)
 KEYFILE_MAGIC = b"SECAGG-KF-v1"
 PBKDF2_ITERATIONS = 600_000
+PBKDF2_MAX_ITERATIONS = 6_000_000  # needed because the count is used before the tag can be checked
 PBKDF2_SALT_BYTES = 16
 GCM_NONCE_BYTES = 12
 GCM_TAG_BYTES = 16

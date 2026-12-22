@@ -4,10 +4,11 @@ DS-3: a private key exists on disk only inside the file written here. Layout:
 magic(12) | client id(1) | iterations(4) | salt(16) | nonce(12) | ciphertext and tag
 """
 
+import contextlib
 import os
 import struct
 
-from cryptography.exceptions import InvalidTag
+from cryptography.exceptions import InvalidTag, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -21,6 +22,7 @@ from secagg.params import (
     GCM_TAG_BYTES,
     KEYFILE_MAGIC,
     PBKDF2_ITERATIONS,
+    PBKDF2_MAX_ITERATIONS,
     PBKDF2_SALT_BYTES,
 )
 
@@ -28,12 +30,23 @@ from secagg.params import (
 _HEADER = struct.Struct(f">{len(KEYFILE_MAGIC)}sBI{PBKDF2_SALT_BYTES}s")
 _MIN_FILE_BYTES = _HEADER.size + GCM_NONCE_BYTES + GCM_TAG_BYTES
 
-# The iteration count is read before the tag can be checked. Without an upper limit, a
-# changed count could keep the program busy for minutes or crash the library (from 2^31).
-_MAX_ITERATIONS = 10 * PBKDF2_ITERATIONS
-
 # One message for a wrong password and for a changed file, so the error does not say which.
 _AUTH_FAILED = "authentication failed"
+
+
+def _encode_password(password: str) -> bytes:
+    """Encode the password as UTF-8, or raise KeyFileError if that is not possible.
+
+    A UnicodeEncodeError holds the whole password. Python attaches the error being handled
+    to any new one, even with "from None", so ours is raised after the except block ends.
+    """
+    try:
+        encoded = password.encode("utf-8")
+    except UnicodeEncodeError:
+        encoded = None
+    if encoded is None:
+        raise KeyFileError("the password cannot be encoded as UTF-8")
+    return encoded
 
 
 def _derive_file_key(password: str, salt: bytes, iterations: int) -> bytes:
@@ -45,7 +58,29 @@ def _derive_file_key(password: str, salt: bytes, iterations: int) -> bytes:
     kdf = PBKDF2HMAC(
         algorithm=hashes.SHA256(), length=AES_KEY_BYTES, salt=salt, iterations=iterations
     )
-    return kdf.derive(password.encode("utf-8"))
+    return kdf.derive(_encode_password(password))
+
+
+def _write_private_file(path, content: bytes) -> None:
+    """Write the file completely with mode 0600, or leave the old file as it was.
+
+    The content goes to a temporary file in the same directory, because os.replace is
+    atomic only inside one file system.
+    """
+    temporary = os.path.join(os.path.dirname(path), f".keyfile-{os.urandom(8).hex()}.tmp")
+    # O_EXCL makes sure the file is new, so it has mode 0600 from the start.
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(descriptor, "wb") as file:
+            os.fchmod(file.fileno(), 0o600)  # second guard for the mode
+            file.write(content)
+            file.flush()
+            os.fsync(file.fileno())  # the content must be on disk before the old file goes
+        os.replace(temporary, path)
+    except BaseException:  # also on Ctrl-C, so no temporary file stays behind
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
 
 
 def save_key_file(path, private_key: rsa.RSAPrivateKey, client_id: int, password: str) -> None:
@@ -69,11 +104,7 @@ def save_key_file(path, private_key: rsa.RSAPrivateKey, client_id: int, password
     file_key = _derive_file_key(password, salt, PBKDF2_ITERATIONS)
     ciphertext = AESGCM(file_key).encrypt(nonce, der, header)
 
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(descriptor, "wb") as file:
-        # The mode given to os.open is ignored if the file already existed.
-        os.fchmod(file.fileno(), 0o600)
-        file.write(header + nonce + ciphertext)
+    _write_private_file(path, header + nonce + ciphertext)
 
 
 def load_key_file(path, expected_id: int, password: str) -> rsa.RSAPrivateKey:
@@ -85,7 +116,7 @@ def load_key_file(path, expected_id: int, password: str) -> rsa.RSAPrivateKey:
     try:
         with open(path, "rb") as file:
             data = file.read()
-    except OSError as error:
+    except (OSError, ValueError) as error:  # ValueError: the path holds a NUL byte
         raise KeyFileError("cannot read the key file") from error
 
     if len(data) < _MIN_FILE_BYTES or not data.startswith(KEYFILE_MAGIC):
@@ -97,10 +128,8 @@ def load_key_file(path, expected_id: int, password: str) -> rsa.RSAPrivateKey:
 
     if client_id != expected_id:
         raise KeyFileError("the key file belongs to another client")
-    if iterations < PBKDF2_ITERATIONS:
-        raise KeyFileError("the iteration count is too low")
-    if iterations > _MAX_ITERATIONS:
-        raise KeyFileError(_AUTH_FAILED)
+    if not PBKDF2_ITERATIONS <= iterations <= PBKDF2_MAX_ITERATIONS:
+        raise KeyFileError("iteration count out of range")
 
     file_key = _derive_file_key(password, salt, iterations)
     try:
@@ -110,7 +139,7 @@ def load_key_file(path, expected_id: int, password: str) -> rsa.RSAPrivateKey:
 
     try:
         private_key = serialization.load_der_private_key(der, password=None)
-    except ValueError:
+    except (ValueError, TypeError, UnsupportedAlgorithm):
         raise KeyFileError("the key file does not hold a valid private key") from None
     if not isinstance(private_key, rsa.RSAPrivateKey):
         raise KeyFileError("the key file does not hold an RSA key")

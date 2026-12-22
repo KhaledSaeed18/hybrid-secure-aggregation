@@ -6,12 +6,14 @@ The first four fields (33 bytes) are the associated data.
 import os
 import secrets
 import stat
+import time
 
 import pytest
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
+from secagg import params
 from secagg.errors import KeyFileError
 from secagg.keystore import load_key_file, save_key_file
 
@@ -250,3 +252,113 @@ def test_a_file_with_an_extra_byte_is_rejected(tmp_path, saved, password):
     """Section 3: nothing may follow the tag."""
     with pytest.raises(KeyFileError):
         load_key_file(write(tmp_path, saved + b"\x00"), OWNER, password)
+
+
+# --- iteration limits
+
+
+def test_a_key_file_with_the_highest_allowed_iteration_count_loads(
+    tmp_path, signing_keys, password
+):
+    """Section 3: iterations from 600,000 to 6,000,000, the upper end included."""
+    highest = getattr(params, "PBKDF2_MAX_ITERATIONS", 6_000_000)
+    assert highest == 6_000_000
+    content = build_key_file(private_der(signing_keys[OWNER]), password, iterations=highest)
+    loaded = load_key_file(write(tmp_path, content), OWNER, password)
+    assert private_der(loaded) == private_der(signing_keys[OWNER])
+
+
+@pytest.mark.parametrize("iterations", [599_999, 6_000_001])
+def test_an_iteration_count_just_outside_the_range_is_named_in_the_error(
+    tmp_path, signing_keys, password, iterations
+):
+    """Section 3: iterations from 600,000 to 6,000,000; the tag is correct for this header."""
+    content = build_key_file(private_der(signing_keys[OWNER]), password, iterations=iterations)
+    with pytest.raises(KeyFileError, match="iteration count out of range"):
+        load_key_file(write(tmp_path, content), OWNER, password)
+
+
+def test_a_huge_iteration_count_is_rejected_without_deriving_a_key(tmp_path, password):
+    """Section 3: the limit is checked before the count is used."""
+    header = MAGIC + bytes([OWNER]) + (2**31).to_bytes(4, "big") + secrets.token_bytes(16)
+    content = header + secrets.token_bytes(12 + 100)
+    path = write(tmp_path, content)
+    started = time.monotonic()
+    with pytest.raises(KeyFileError, match="iteration count out of range"):
+        load_key_file(path, OWNER, password)
+    assert time.monotonic() - started < 1.0
+
+
+# --- unusable passwords, paths and contents
+
+
+def test_a_password_that_cannot_be_encoded_is_not_carried_in_the_error(
+    tmp_path, saved, signing_keys
+):
+    """Section 3: the password is UTF-8 text; it must not travel inside an exception."""
+    password = "abc\udcff"
+    with pytest.raises(KeyFileError) as from_save:
+        save_key_file(tmp_path / "new.key", signing_keys[OWNER], OWNER, password)
+    with pytest.raises(KeyFileError) as from_load:
+        load_key_file(write(tmp_path, saved), OWNER, password)
+    for caught in (from_save, from_load):
+        assert caught.value.__cause__ is None
+        assert caught.value.__context__ is None
+
+
+@pytest.mark.parametrize("name", ["missing.key", "nul\x00byte.key"], ids=["missing", "nul-byte"])
+def test_a_path_that_cannot_be_read_is_a_key_file_error(tmp_path, password, name):
+    """Section 3: a key file that cannot be read ends in KeyFileError."""
+    with pytest.raises(KeyFileError):
+        load_key_file(str(tmp_path / name), OWNER, password)
+
+
+def test_an_authentic_file_whose_plaintext_is_not_a_key_is_a_key_file_error(tmp_path, password):
+    """Section 3: a correct tag does not make the content a private key."""
+    content = build_key_file(b"not a key", password, iterations=600_000)
+    with pytest.raises(KeyFileError):
+        load_key_file(write(tmp_path, content), OWNER, password)
+
+
+# --- writing the file
+
+
+def test_the_mode_is_0600_even_without_any_chmod_call(
+    tmp_path, signing_keys, password, monkeypatch
+):
+    """DS-4: mode 0600 comes from how the file is created, not from a later change."""
+    existing = tmp_path / "existing.key"
+    existing.write_bytes(b"old content")
+    existing.chmod(0o644)
+    monkeypatch.setattr(os, "fchmod", lambda *args, **kwargs: None)
+    monkeypatch.setattr(os, "chmod", lambda *args, **kwargs: None)
+    old_umask = os.umask(0)
+    try:
+        for path in (tmp_path / "new.key", existing):
+            save_key_file(path, signing_keys[OWNER], OWNER, password)
+            assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    finally:
+        os.umask(old_umask)
+
+
+def test_a_failed_overwrite_leaves_the_original_file_and_nothing_else(
+    tmp_path, signing_keys, password, monkeypatch
+):
+    """DS-3: a key file is replaced as a whole or not at all."""
+    path = tmp_path / "client.key"
+    save_key_file(path, signing_keys[OWNER], OWNER, password)
+    original = path.read_bytes()
+
+    def fail(*args, **kwargs):
+        raise OSError("simulated write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", fail)
+        patch.setattr(os, "replace", fail)
+        with pytest.raises((OSError, KeyFileError)):
+            save_key_file(path, signing_keys[3], OWNER, password)
+
+    assert path.read_bytes() == original
+    loaded = load_key_file(path, OWNER, password)
+    assert private_der(loaded) == private_der(signing_keys[OWNER])
+    assert list(tmp_path.iterdir()) == [path]
