@@ -27,7 +27,7 @@ It is a hybrid cryptographic application:
 | Symmetric | AES-256-GCM | With dropout recovery: encrypts the secret shares on their way |
 | Hash | SHA-256, HKDF | Fingerprint of the round message; mask key derivation |
 
-The full design, with every byte layout and the reason for each parameter, is in [docs/design-spec.md](docs/design-spec.md).
+The full design, with every byte layout and the reason for each parameter, is in [docs/design-spec.md](docs/design-spec.md). The security argument — what is protected, under which assumptions, and what is not — is in [docs/security.md](docs/security.md).
 
 ## One round, message by message
 
@@ -156,7 +156,7 @@ src/secagg/    the protocol code
 tests/         2,433 tests, about one file per module, plus fuzz, hostile-peer and property suites
 scripts/       key setup, the server, the client, the demonstration, training,
                the evidence check, the round view
-docs/          the protocol design and the module interfaces
+docs/          the protocol design, the security properties, and the module interfaces
 ```
 
 ## Keys and secrets

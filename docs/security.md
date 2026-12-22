@@ -1,0 +1,234 @@
+# Security Properties
+
+What this system protects, under which assumptions, by which mechanism, and what each
+property does **not** cover. It is the security argument in one place; the byte-level rules
+are in [design-spec.md](design-spec.md) and the exact interfaces in
+[interfaces.md](interfaces.md). Every property ends with the tests that hold it.
+
+The system is a pairwise-masking secure aggregation protocol: one server and five clients,
+six processes over TCP. The server learns the sum of the five clients' model updates and no
+single update. A malicious server is the adversary.
+
+## 1. Threat model
+
+- **The server is the adversary.** It relays every message and may read, change, drop,
+  reorder or replay any of them, and it may send different messages to different clients. It
+  chooses the model, the training settings and, with dropout recovery, who counts as
+  present.
+- **The clients are honest.** Each holds its own RSA signing key, encrypted on its own disk,
+  and the list of the five public keys (the roster), fixed before the first round and never
+  taken from the network.
+- An outsider on the network can do no more than the server, which already sees and controls
+  every byte, so defending against the server covers the outsider.
+
+## 2. Assumptions
+
+The guarantees below hold only while all of these hold.
+
+1. **Honest clients.** No client shares its secrets with the server or with another client.
+2. **A trusted roster.** The five public keys reach each client out of band; the server
+   never supplies them. (A server that chose the keys could impersonate any client.)
+3. **Secure randomness.** `os.urandom` and the library's key generation are unpredictable.
+4. **Hard problems.** The Diffie-Hellman and RSA problems are hard at the 3072-bit level
+   (about 128-bit strength), and SHA-256 is collision- and preimage-resistant.
+5. **A correct library.** The `cryptography` library computes the primitives correctly and
+   without exploitable timing leaks (see section 6).
+6. **Per-round freshness for confidentiality across rounds**: see property C2, whose
+   assumption the base protocol meets and dropout recovery does not.
+
+## 3. Confidentiality
+
+### C1. A single update is never revealed (in one round)
+
+**Property.** From one round the server learns the sum of the updates it aggregates and
+nothing about any single update beyond that sum.
+
+**Mechanism.** Each pair of clients `(i, j)` agrees on a secret through Diffie-Hellman
+(public values signed, relayed by the server, which cannot compute the secret). HKDF turns
+the secret into an AES-256 key; AES-256-CTR expands it into a mask of `D = 25,450` values
+modulo `2^32`. Client `i` adds the mask of each pair with a larger id and subtracts the mask
+of each pair with a smaller id, so in the sum every pair cancels. One masked update is one
+pseudorandom vector.
+
+**Why it holds.** An uploaded vector carries, besides the update, the four masks the client
+shares with the others. To strip them the server would need those four keys, which require
+the Diffie-Hellman secrets it cannot compute. If the server adds only some uploads, the
+masks shared with the missing clients remain, so only the total of all participants is free
+of masks. The hiding is computational: it rests on AES-256-CTR being indistinguishable from
+random (assumption 4).
+
+**What breaks it.** If every other client gave the server its pairwise mask with the target,
+the target would be exposed; with fewer, the server learns the sum of the honest clients'
+updates. This is the honest-client assumption (assumption 1). The sum itself still reveals
+information about the inputs — that is inherent to aggregation, not a break (see R3).
+
+**Tests.** `test_properties.py` (the masks cancel for any updates and keys; one differing
+fingerprint breaks the sum); `test_rounds.py`, `test_net.py` (whole rounds, exact sums);
+`test_masks.py`.
+
+### C2. Confidentiality across rounds, and the cost of dropout recovery
+
+**Property (base protocol).** Repeating a model over several rounds gives the server no new
+information, because every sum covers all five clients.
+
+**Limit (dropout recovery on).** With recovery the server chooses the participant set per
+round. If it runs the same model twice and drops one client from the second sum, the
+difference of the two sums is that client's update exactly, because a client trains on the
+same sample each round. Both defences pass, because every client received the same model in
+each round.
+
+**Consequence.** Recovery is an **optional switch, off by default.** No client-side check
+closes the gap (a model that differs in one weight gives nearly the same update; refusing a
+changed participant set would remove the point of recovery). Fresh data each round, or noise
+added by the clients, would be needed, and neither is in scope. This is the known price of
+dropout tolerance in this family of protocols and is stated as such.
+
+**Tests.** `test_recovery_rounds.py` and the `recovery-difference` scenario demonstrate the
+subtraction (pixel error 0); the design states it under section 12b "Limits".
+
+### C3. Stored signing keys
+
+**Property.** A signing key file gives nothing to someone without the password.
+
+**Mechanism.** The private key is encrypted with AES-256-GCM under a key derived from the
+password by PBKDF2-HMAC-SHA-256 with 600,000 iterations (the count OWASP recommends) and a
+16-byte random salt; the file header is authenticated. File mode is 0600.
+
+**Why it holds.** PBKDF2 makes each guess cost time; the salt stops one table from serving
+all files; GCM detects any change. A wrong password yields a wrong key and an
+`InvalidTag`, so the password is never compared against a stored value. The password reaches
+the program only through a hidden prompt or standard input, never a command-line argument or
+an environment variable.
+
+**What breaks it.** A weak password (PBKDF2 slows guessing, it does not stop it; the 8-char
+minimum is a low bar) or a stolen key used in future rounds (old rounds stay safe: the
+signing key never protected a mask, and old Diffie-Hellman keys are gone). Python cannot
+wipe the password from memory reliably (see section 6).
+
+**Tests.** `test_keystore.py` (wrong password, each field changed, low iteration count);
+`test_enrol.py`.
+
+## 4. Integrity and authenticity
+
+### I1. Authentication of clients to each other
+
+Every Diffie-Hellman public value is signed with RSA-3072 PSS (SHA-256, 32-byte salt). A
+client checks each entry of the key list against the roster key of that position, over bytes
+it rebuilds itself from its own round number and the received value, and requires its own
+entry to be byte-identical to what it sent. The server holds no signing key the others
+accept, so it cannot substitute a public value: a man-in-the-middle on the key exchange
+fails. **Tests.** `test_kex.py`, `test_identity.py`.
+
+### I2. Integrity of what a client trains on (the two defences)
+
+Both defences rest on the SHA-256 fingerprint `h` of the exact bytes of the round message a
+client received.
+
+- **Defence A** feeds `h` into the mask-key derivation. Two clients that received different
+  messages derive unrelated keys, so their masks do not cancel and the sum is noise. With
+  recovery on, this covers disagreement **among the survivors** (a client dropped from the
+  sum no longer disturbs it).
+- **Defence B** has each client sign `(r, id, h, T)`; a client uploads only if all five
+  signed fingerprints are valid and equal to its own, each checked under the roster key of
+  its position over bytes the client rebuilds itself. A mismatch means nobody uploads.
+
+The fingerprint covers the whole round message, so the learning-rate-0 variant of the attack
+(same weights, different training settings) is caught too. **Tests.** `test_fingerprints.py`,
+`test_rounds.py` (the acceptance table), `test_masks.py`.
+
+### I3. Agreement on the key list
+
+`T = SHA-256` over the round number and the five ids and public values names one run of one
+round, because it contains five fresh Diffie-Hellman values. It is in every signed
+fingerprint and, with recovery, in the associated data of every encrypted share and in the
+survivor-list signature. A replayed or cross-run message does not verify. With recovery,
+rule DS-24 has a client send no fingerprint and no update before all four encrypted share
+entries have decrypted, which proves all five hold the same `T` even with defence B off.
+**Tests.** `test_kex.py`, `test_recovery.py`, `test_recovery_rounds.py`.
+
+### I4. Non-repudiation (the evidence extension)
+
+With signed round messages on, the server signs each round message over
+`("secagg/model/v1", r, T, h)`. A client that sees a different fingerprint keeps a 1,654-byte
+record: two statements, each with a client signature and the server signature, over the same
+`r` and `T` but different `h`. An honest server signs one message per round, so the record
+proves it sent two. All four signatures are required (DS-17): without the client signatures a
+replayed key list could make a restarted honest server sign twice for the same `r` and `T`.
+Anyone with the roster and the server's public key checks the record offline. **Best effort:**
+a server that withholds the fingerprint list is still stopped (nobody uploads) but leaves no
+record. **Tests.** `test_evidence.py`, `test_rounds.py`.
+
+### I5. Robustness against malformed input
+
+The server controls every byte, so each parser must hold its contract on any input.
+`unpack_frame` and the standalone parsers raise only `ProtocolError` (or a documented
+`ValueError`) on arbitrary and mutated bytes, never another exception, and never accept a
+malformed message; `Client.handle` and `Server.handle` never raise, turning a bad message
+into an abort; the socket framing rejects a lying length field before reading a body, bounds
+every wait, and reassembles a drip-fed frame. **Tests.** `test_fuzz.py`,
+`test_net_hostile.py`.
+
+## 5. Non-goals
+
+The protocol does **not** provide these, by design:
+
+- **No defence against the same malicious model sent to everyone.** Both defences compare
+  messages; with one model there is nothing to compare. (Example: Fowl et al., *Robbing the
+  Fed*, ICLR 2022.)
+- **No availability guarantee.** The server can stop a round or return a false sum. Dropout
+  recovery tolerates up to two lost clients after the fingerprint step; it does not make the
+  server cooperate.
+- **No verifiable result.** A client cannot check that the returned sum is correct. The goal
+  is confidentiality of the inputs, not correctness of the output.
+- **No protection against colluding clients**, which the threat model excludes.
+
+## 6. Side channels and implementation notes
+
+- **No secret-dependent comparison.** Every byte-string equality in the protocol is on
+  **public** data: received fingerprints, the key-list hash `T`, a client's own broadcast
+  signature. None depends on a secret, so an early-exit `==` leaks nothing an attacker does
+  not already have. For this reason no constant-time comparison helper is needed; adding one
+  would suggest a secret comparison that does not exist.
+- **Authentication runs in constant time through the library.** Signatures are checked with
+  `public_key.verify`, which raises on failure rather than returning a byte comparison; the
+  key-file tag is checked by AES-256-GCM `decrypt`, which raises `InvalidTag`. A wrong
+  password is detected by that tag, not by comparing the password.
+- **Timing of the arithmetic is not a concern here** because the masked update, the sums and
+  the fingerprints are not secret, and the one secret-bearing step, mask-key derivation, runs
+  the same work regardless of the key's value. Timing side channels of the underlying
+  primitives were not measured; this rests on assumption 5.
+- **Memory.** Python cannot reliably erase a password or a secret from memory; the code drops
+  its references on abort and at the end of a round, but a copy may linger. A production
+  build would use a language with explicit zeroing.
+- **No subgroup check on Diffie-Hellman public values.** Values are range-checked
+  (`2 <= y <= p-2`) and signed by honest clients; the full subgroup test is left out on
+  purpose, at about 0.1 s per value (design section 6). It is safe under the honest-client
+  assumption.
+
+## 7. Residual risks
+
+1. **The honest-client assumption** carries the confidentiality of a single update (C1).
+2. **Five clients are few.** The number format would allow seven; a larger crowd hides each
+   update better.
+3. **The sum reveals information** about the inputs; this is inherent to aggregation.
+4. **Dropout recovery leaks a single update across two rounds** (C2); hence off by default.
+5. **The defences are heuristics**, in the words of their authors (Pasquini, Francati,
+   Ateniese, ACM CCS 2022); no proof of security is claimed.
+6. **The result is not verifiable** (section 5).
+7. **Timing side channels were not measured** (section 6).
+8. **A review by reading only** covered the round, server and network code; the basic modules
+   had a review with deliberate code changes. All of it is under automated tests (2,433).
+
+## 8. Primitive strengths
+
+| Primitive | Parameter | Strength |
+|---|---|---|
+| Diffie-Hellman | RFC 3526 group 15, 3072-bit, generator 2 | ~128-bit |
+| RSA signatures | 3072-bit, PSS, SHA-256, 32-byte salt | ~128-bit |
+| AES | 256-bit, CTR for masks, GCM for key files | >=128-bit |
+| HKDF, SHA-256 | — | ~128-bit (collision ~128) |
+| PBKDF2-HMAC-SHA-256 | 600,000 iterations, 16-byte salt | slows each password guess |
+
+All are set at or above the 128-bit level, so no single primitive is the weak point. A
+quantum computer would break Diffie-Hellman and RSA; AES-256 and SHA-256 would keep a reduced
+but usable margin.
