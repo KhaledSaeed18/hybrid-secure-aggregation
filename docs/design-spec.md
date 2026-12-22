@@ -416,7 +416,8 @@ tests/          one test file per module, plus test_rounds.py for section 11,
                 test_recovery_independent.py, written from this document alone;
                 test_fuzz.py, seeded random and mutated bytes against every parser
                 and both state machines (the never-raise contract);
-                test_net_hostile.py, a hostile byte stream against the socket framing
+                test_net_hostile.py, a hostile byte stream against the socket framing;
+                test_properties.py, randomized correctness of the crypto core
 ```
 
 The exact interface of the round modules is in [interfaces.md](interfaces.md).
@@ -442,5 +443,6 @@ Invalid and adversarial inputs, each expected to end in a clean abort or error. 
 | Secret sharing | every set of three, four and five shares; one changed share among more than three; a share not below `q`; `2^q mod p = 1` |
 | Recovery, messages | each public value out of range, validly signed; a share entry with one changed bit, or moved to another pair, round or run; two signatures only; a forged signature, a moved one, and a genuine one for other flags, another round or another run |
 | Recovery, rounds | every choice of one or two missing clients, with a closed connection and with a silent one; loss after the upload; three missing; different survivor lists for different clients; a second list or request; a late upload with all pairwise masks stripped; a damaged share; a secret and a seed with leading zero bytes; a silent client while the others wait |
+| Properties (randomized) | over random updates and keys: encode is clip-then-round to the grid; the five masked updates sum to the five plain ones exactly; a different fingerprint on one pair breaks the sum (defence A); the five encoded updates never wrap; `add_mod` is order-independent; the self mask cancels and separates round and client; any three shares rebuild a secret and a fourth off the line is refused |
 | Robustness (fuzz) | random and mutated bytes to `unpack_frame` and every standalone parser raise only `ProtocolError` or a documented `ValueError`, never `IndexError`, `struct.error` or the like; one corrupted or random body injected into a live round leaves `Client.handle` and `Server.handle` without an exception escaping, in every state and every defence setting; a self-test shows the harness catches a parser that leaks a forbidden exception; and at the socket a hostile byte stream — a length field that lies, a truncated or drip-fed frame, a stall, a 16 MiB claim with nothing behind it — ends `recv_frame` in a `ProtocolError` within its time limit, never a hang nor a buffer the size of the claimed length |
 | Recovery, limits | the difference of two sums gives one update; defence A alone gives the correct sum of three clients that received the same message; a small error in a seed share among exactly three is not noticed. These tests document limits, not guarantees |
