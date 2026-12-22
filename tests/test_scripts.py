@@ -485,3 +485,82 @@ def test_a_signal_stops_run_demo_its_children_and_removes_its_files(
             for pid in children_of_the_demo(home, temp):
                 with contextlib.suppress(ProcessLookupError):
                     os.kill(pid, signal.SIGKILL)
+
+
+# --- run_training.py
+
+
+@pytest.fixture(scope="module")
+def training_script_run(keys, tmp_path_factory):
+    """One run of run_training.py for three rounds with a plot: (status, output, plot)."""
+    home, password = keys
+    base = tmp_path_factory.mktemp("run-training")
+    plot = base / "loss.png"
+    environment = pytest.MonkeyPatch()
+    environment.setenv("SECAGG_HOME", str(base / "unused-home"))
+    environment.setenv("PYTHONDONTWRITEBYTECODE", "1")
+    args = ["--home", home, "--same-password", "--rounds", 3, "--plot", plot]
+    try:
+        status, output = run_script(
+            "run_training.py", args, base, password + "\n", timeout=90)
+    finally:
+        environment.undo()
+    return status, output, plot
+
+
+def test_run_training_succeeds(training_script_run):
+    """Interfaces, run_training.py: all rounds completed and the models agree."""
+    status, output, _ = training_script_run
+    assert status == 0, output
+
+
+def test_run_training_prints_one_line_per_round(training_script_run):
+    """Interfaces, run_training.py: a table with one line per round."""
+    _, output, _ = training_script_run
+    numbered = [line for line in output.splitlines() if re.match(r"\s*\d+\s", line)]
+    assert len(numbered) >= 3, output
+
+
+def test_run_training_prints_plain_text_without_the_password(training_script_run, keys):
+    """DS-4: no escape codes, no traceback and no password in the output."""
+    _, output, _ = training_script_run
+    assert "\x1b" not in output
+    assert "Traceback" not in output
+    assert keys[1] not in output
+
+
+def test_run_training_writes_the_plot_as_a_png_file(training_script_run):
+    """Interfaces, run_training.py: --plot."""
+    _, output, plot = training_script_run
+    assert plot.is_file(), output
+    assert plot.read_bytes().startswith(b"\x89PNG")
+
+
+def test_run_training_refuses_a_plot_file_inside_the_repository(keys, tmp_path):
+    """Interfaces, run_training.py: the file must not lie inside the repository."""
+    home, password = keys
+    plot = SCRIPTS.parent / f"refused-plot-{secrets.token_hex(8)}.png"
+    assert not plot.exists()
+    try:
+        status, output = run_script(
+            "run_training.py",
+            ["--home", home, "--same-password", "--rounds", 1, "--plot", plot],
+            tmp_path, password + "\n", timeout=90,
+        )
+        assert status == 1, output
+        assert "Traceback" not in output
+        assert password not in output
+        assert not plot.exists()
+    finally:
+        plot.unlink(missing_ok=True)
+
+
+def test_run_training_with_a_wrong_password_gives_a_one_line_error(keys, tmp_path):
+    """Interfaces, scripts: a wrong password is a handled error."""
+    password = secrets.token_urlsafe(16)
+    status, output = run_script(
+        "run_training.py", ["--home", keys[0], "--same-password", "--rounds", 3], tmp_path,
+        password + "\n", timeout=90,
+    )
+    assert_one_line_error(status, output)
+    assert password not in output

@@ -7,12 +7,14 @@ import os
 import secrets
 import signal
 import subprocess
+import tempfile
 import threading
+import time
 
 import numpy as np
 import pytest
 
-from secagg import demo, enrol
+from secagg import demo, enrol, training
 from secagg.data import digit_image
 
 IDS = (1, 2, 3, 4, 5)
@@ -182,3 +184,102 @@ def test_an_unknown_scenario_name_is_refused(keys):
     home, passwords = keys
     with pytest.raises((ValueError, KeyError)):
         demo.run_scenario("no-such-scenario", home, passwords)
+
+
+# --- run_training
+
+
+@pytest.fixture(scope="module")
+def training_run(keys, tmp_path_factory):
+    """One run of three rounds, with a temporary directory of its own.
+
+    A thread looks at the process list and at that directory while the run is going on,
+    because the run removes its files before it returns.
+    """
+    home, passwords = keys
+    temp = tmp_path_factory.mktemp("training-temp")
+    environment = pytest.MonkeyPatch()
+    environment.setenv("SECAGG_HOME", str(temp.parent / "unused-home"))
+    environment.setenv("PYTHONDONTWRITEBYTECODE", "1")
+    environment.setenv("TMPDIR", str(temp))
+    environment.setattr(tempfile, "tempdir", None)  # forget the directory chosen earlier
+    commands, update_files = set(), set()
+    finished = threading.Event()
+
+    def watch():
+        while not finished.is_set():
+            listing = subprocess.run(["ps", "-A", "-ww", "-o", "command="],
+                                     capture_output=True, text=True, timeout=10)
+            commands.update(listing.stdout.splitlines())
+            update_files.update(path.name for path in temp.rglob("update-client*.npy"))
+            time.sleep(0.02)
+
+    watcher = threading.Thread(target=watch, daemon=True)
+    try:
+        watcher.start()
+        result = demo.run_training(home, passwords, 3, timeout=60.0)
+    finally:
+        finished.set()
+        watcher.join(15)
+        environment.undo()
+    return result, temp, commands, update_files
+
+
+def test_run_training_completes_the_requested_rounds_in_both_runs(training_run):
+    """Interfaces, training as real processes: TrainingResult."""
+    result = training_run[0]
+    assert isinstance(result, demo.TrainingResult)
+    assert result.rounds_requested == 3
+    assert result.secure.completed_rounds == 3
+    assert result.plain.completed_rounds == 3
+    assert len(result.secure.losses) == 4
+
+
+def test_run_training_reports_the_difference_of_the_two_final_models(training_run):
+    """Interfaces, training as real processes: difference."""
+    result = training_run[0]
+    assert result.difference == training.max_difference(
+        result.secure.weights, result.plain.weights)
+    assert result.difference < 1e-5
+
+
+def test_run_training_trains_the_same_model_with_and_without_protection(training_run):
+    """Interfaces, training: the losses of the two runs agree."""
+    result = training_run[0]
+    assert result.secure.losses[-1] < result.secure.losses[0]
+    assert list(result.secure.losses) == pytest.approx(
+        list(result.plain.losses), rel=0, abs=1e-6)
+
+
+def test_run_training_starts_the_clients_without_the_dump_option(training_run, keys):
+    """Interfaces, run_training: no unmasked update is written anywhere."""
+    _, temp, commands, update_files = training_run
+    # The key directory marks the clients of this run among all processes of the machine.
+    clients = [command for command in commands
+               if "run_client.py" in command and str(keys[0]) in command]
+    servers = [command for command in commands
+               if "run_server.py" in command and str(temp) in command]
+    assert clients and not any("--dump" in command for command in clients)
+    assert any("--dump" in command for command in servers)
+    assert update_files == set()
+
+
+def test_run_training_leaves_nothing_in_the_temporary_directory(training_run):
+    """Interfaces, run_training: the temporary directory is removed."""
+    temp = training_run[1]
+    assert list(temp.iterdir()) == []
+
+
+def test_run_training_with_a_wrong_password_raises_and_leaves_no_process(keys):
+    """Interfaces, run_training: failures and cleanup are as for run_scenario."""
+    home, passwords = keys
+    wrong = dict(passwords)
+    wrong[3] = secrets.token_urlsafe(16)
+    try:
+        with pytest.raises(demo.DemoError):
+            demo.run_training(home, wrong, 3, timeout=20.0)
+        assert child_processes(str(home)) == set()
+    finally:
+        for pid in child_processes(str(home)):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)

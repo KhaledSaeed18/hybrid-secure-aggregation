@@ -87,12 +87,20 @@ The parties can also be started by hand, in six terminals:
 
 Add `--attack suppression --target 1` to the server for an attacked round, and `--no-defence-a` or `--no-defence-b` to the clients to switch a defence off (with `--no-defence-b` on the clients, start the server with `--no-fingerprints`).
 
+## Train over several rounds
+
+```bash
+.venv/bin/python scripts/run_training.py --rounds 20
+```
+
+It runs the server and the five clients for 20 honest rounds with both defences on, and compares the result with federated averaging that uses no protection at all. The two models agree to about seven decimal places: the only difference is the rounding of the fixed-point encoding. `--plot FILE` also draws the two loss curves.
+
 ## Layout
 
 ```
 src/secagg/    the protocol code
 tests/         tests, one file per module
-scripts/       key setup, the server, the client, the demonstration
+scripts/       key setup, the server, the client, the demonstration, training
 docs/          the protocol design and the module interfaces
 ```
 

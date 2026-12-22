@@ -3,6 +3,9 @@
 Each scenario starts six processes, lets them run one round, and compares the numbers they
 wrote to a temporary directory. Those files stand in for the test-only hook of section 8.
 A real server would never see the clients' files.
+
+run_training uses the same six processes for several rounds. There only the server writes
+its sums, so no unmasked update reaches the disk.
 """
 
 import contextlib
@@ -23,7 +26,9 @@ import numpy as np
 from secagg.attack import ATTACKED_POSITIONS, reconstruct_input, recover_target_update
 from secagg.data import IMAGE_SIDE, default_sample
 from secagg.encoding import add_mod
+from secagg.model import init_weights
 from secagg.params import CLIENT_IDS, N_CLIENTS
+from secagg.training import TrainingHistory, history_from_sums, max_difference, train_plain
 
 SCRIPTS = pathlib.Path(__file__).resolve().parents[2] / "scripts"
 SERVER = "server"
@@ -39,7 +44,7 @@ STOP_SIGNALS = [getattr(signal, name) for name in ("SIGTERM", "SIGHUP") if hasat
 # encoding (section 8). One percent of the pixel range [0, 1] is far above that.
 MAX_RECONSTRUCTION_ERROR = 0.01
 
-# Two lines that the server process prints and run_scenario reads.
+# Two lines that the server process prints and this module reads.
 LISTENING_LINE = re.compile(r"listening on 127\.0\.0\.1 port (\d+)")
 UPLOADS_LINE = re.compile(r"round \d+: masked updates received: (\d+)")
 
@@ -87,6 +92,16 @@ class ScenarioResult:
     reconstructed: np.ndarray | None       # the rebuilt 784 values, when available
 
 
+@dataclass(frozen=True)
+class TrainingResult:
+    """A protected training run next to the same training without protection."""
+
+    secure: TrainingHistory  # from the sums the server process produced
+    plain: TrainingHistory   # federated averaging, same starting weights and samples
+    difference: float        # max_difference of the two final weights
+    rounds_requested: int
+
+
 def run_scenario(
     name: str,
     home,
@@ -108,38 +123,115 @@ def run_scenario(
         raise ValueError("unknown scenario")
     if target_id not in CLIENT_IDS:
         raise ValueError("target id must be 1 to 5")
-    if set(passwords) != set(CLIENT_IDS):
-        raise ValueError("passwords must hold exactly the client ids 1 to 5")
+    _check_passwords(passwords)
     scenario = SCENARIOS[name]
     deadline = time.monotonic() + timeout
 
-    with _signals_held_back():
-        directory = tempfile.TemporaryDirectory(prefix="secagg-demo-")
-    with directory as dump:
-        processes = {}  # name -> process
+    with _temporary_directory() as dump:
+        server_lines = _run_processes(
+            _server_arguments(scenario, target_id, dump),
+            _client_options(scenario, dump),
+            home, passwords, python, deadline, echo,
+        )
         uploads = None
-        try:
-            arguments = _server_arguments(scenario, target_id, dump)
-            _start(processes, SERVER, python, "run_server.py", arguments)
-            for sender, line in _output_lines(processes, deadline):
-                if echo is not None:
-                    echo(f"{sender}: {line}")
-                if sender != SERVER:
-                    continue
-                # The clients start only now, when there is a port to connect to.
-                if match := LISTENING_LINE.fullmatch(line):
-                    _start_clients(processes, python, scenario, match[1], home, passwords, dump)
-                if match := UPLOADS_LINE.fullmatch(line):
-                    uploads = int(match[1])
-        finally:
-            with _signals_held_back():
-                _stop(processes)
+        for line in server_lines:
+            if match := UPLOADS_LINE.fullmatch(line):
+                uploads = int(match[1])
         if uploads is None:
             raise DemoError("the server ended without a result")
         return _compare(name, target_id, uploads, pathlib.Path(dump))
 
 
+def run_training(
+    home,
+    passwords: dict[int, str],
+    rounds: int,
+    *,
+    learning_rate: float = LEARNING_RATE,
+    seed: int = 0,
+    python: str = sys.executable,
+    timeout: float | None = None,
+    echo=None,
+) -> TrainingResult:
+    """Train over several rounds with six processes and compare with plain averaging.
+
+    The server is honest and both defences are on. Errors and cleaning up are as for
+    run_scenario.
+    """
+    if rounds < 1:
+        raise ValueError("rounds must be at least 1")
+    _check_passwords(passwords)
+    if timeout is None:
+        timeout = 30 + 3 * rounds  # starting the processes, then a generous time per round
+    deadline = time.monotonic() + timeout
+    weights = init_weights(seed)  # the server process starts from the same seed
+
+    with _temporary_directory() as dump:
+        server_arguments = [
+            "--port", "0", "--rounds", str(rounds), "--seed", str(seed),
+            # With "=", because argparse takes a separate value like -1e-05 for an option.
+            f"--learning-rate={learning_rate}", "--dump", dump,
+        ]
+        # No options for the clients: both defences are on by default, and without --dump
+        # no unmasked update is written anywhere.
+        _run_processes(server_arguments, [], home, passwords, python, deadline, echo)
+        raw_sums = _load_sums(pathlib.Path(dump), rounds)
+
+    samples = {client_id: default_sample(client_id) for client_id in CLIENT_IDS}
+    secure = history_from_sums(weights, raw_sums, samples)
+    # As many rounds as really completed: only then do the two models have to agree.
+    plain = train_plain(weights, learning_rate, samples, secure.completed_rounds)
+    difference = max_difference(secure.weights, plain.weights)
+    return TrainingResult(secure, plain, difference, rounds)
+
+
+def _check_passwords(passwords: dict[int, str]) -> None:
+    if set(passwords) != set(CLIENT_IDS):
+        raise ValueError("passwords must hold exactly the client ids 1 to 5")
+
+
+def _load_sums(dump: pathlib.Path, rounds: int) -> list[np.ndarray]:
+    """Load the sums of the completed rounds, in order.
+
+    An aborted round has no file. The server left its weights unchanged there and went on.
+    """
+    files = [dump / f"sum-round{round_no}.npy" for round_no in range(rounds)]
+    return [np.load(file) for file in files if file.exists()]
+
+
 # --- the processes
+
+
+def _run_processes(
+    server_arguments, client_options, home, passwords, python, deadline, echo
+) -> list[str]:
+    """Run one server and five clients to their end. Return the lines the server printed.
+
+    No process is left when this function ends, also when it ends with an exception.
+    """
+    processes = {}  # name -> process
+    server_lines = []
+    try:
+        _start(processes, SERVER, python, "run_server.py", server_arguments)
+        for sender, line in _output_lines(processes, deadline):
+            if echo is not None:
+                echo(f"{sender}: {line}")
+            if sender != SERVER:
+                continue
+            server_lines.append(line)
+            # The clients start only now, when there is a port to connect to.
+            if match := LISTENING_LINE.fullmatch(line):
+                _start_clients(processes, python, match[1], home, passwords, client_options)
+    finally:
+        with _signals_held_back():
+            _stop(processes)
+    return server_lines
+
+
+def _temporary_directory() -> tempfile.TemporaryDirectory:
+    """Create the directory for the dump files. A with block deletes it."""
+    with _signals_held_back():
+        return tempfile.TemporaryDirectory(prefix="secagg-demo-")
 
 
 @contextlib.contextmanager
@@ -176,14 +268,20 @@ def _server_arguments(scenario: Scenario, target_id: int, dump: str) -> list[str
     return arguments
 
 
-def _start_clients(processes, python, scenario, port, home, passwords, dump) -> None:
+def _client_options(scenario: Scenario, dump: str) -> list[str]:
+    """Return the options that all five clients of a scenario share."""
+    options = ["--dump", dump]
+    if not scenario.defence_a:
+        options.append("--no-defence-a")
+    if not scenario.defence_b:
+        options.append("--no-defence-b")
+    return options
+
+
+def _start_clients(processes, python, port, home, passwords, options) -> None:
     """Start the five clients and give each one its own password."""
     for client_id in CLIENT_IDS:
-        arguments = ["--id", str(client_id), "--port", port, "--home", str(home), "--dump", dump]
-        if not scenario.defence_a:
-            arguments.append("--no-defence-a")
-        if not scenario.defence_b:
-            arguments.append("--no-defence-b")
+        arguments = ["--id", str(client_id), "--port", port, "--home", str(home), *options]
         process = _start(processes, f"client {client_id}", python, "run_client.py", arguments)
         # DS-4: standard input only. Other programs can see arguments and environment.
         # If the process has already ended, its exit status tells the reason later.
