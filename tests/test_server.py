@@ -1,0 +1,341 @@
+"""Checks the honest server by hand (interfaces, server.py; design specification, section 6).
+
+The server does not verify signatures, so the bodies here carry random bytes where a
+client would put public values, hashes and signatures. No client is needed.
+"""
+import numpy as np
+import pytest
+
+from secagg.encoding import add_mod, decode_sum
+from secagg.model import flatten, init_weights
+from secagg.roundmsg import RoundMessage, encode, parse
+from secagg.server import Server, ServerState
+from secagg.wire import MsgType, vector_to_bytes
+
+D = 25_450
+IDS = (1, 2, 3, 4, 5)
+ROUND = 7
+LEARNING_RATE = 0.1
+ADVERT_BYTES = 777
+FINGERPRINT_BYTES = 457
+UPDATE_BYTES = 9 + 4 * D
+ARRIVAL_ORDER = (3, 1, 5, 2, 4)  # not the id order, so the server has to sort
+
+
+def header(round_no, client_id):
+    return round_no.to_bytes(8, "big") + bytes([client_id])
+
+
+def advert(client_id, round_no=ROUND):
+    filler = np.random.default_rng(100 + client_id).bytes(ADVERT_BYTES - 9)
+    return header(round_no, client_id) + filler
+
+
+def fingerprint_entry(client_id, round_no=ROUND):
+    filler = np.random.default_rng(200 + client_id).bytes(FINGERPRINT_BYTES - 9)
+    return header(round_no, client_id) + filler
+
+
+def vector(client_id):
+    rng = np.random.default_rng(300 + client_id)
+    return rng.integers(0, 2**32, size=D, dtype=np.uint32)
+
+
+def masked(client_id, round_no=ROUND):
+    return header(round_no, client_id) + vector_to_bytes(vector(client_id))
+
+
+# The state the server is in, the message type it expects there, and how to build one.
+STEPS = {
+    "adverts": (ServerState.WAIT_ADVERTS, MsgType.KEY_ADVERT, advert),
+    "fingerprints": (ServerState.WAIT_FINGERPRINTS, MsgType.FINGERPRINT, fingerprint_entry),
+    "updates": (ServerState.WAIT_UPDATES, MsgType.MASKED_UPDATE, masked),
+}
+
+
+def make_server(**options):
+    return Server(init_weights(1), LEARNING_RATE, **options)
+
+
+def send_all(server, msg_type, build):
+    """Send one message from each client; return the answer to the last one."""
+    for client_id in ARRIVAL_ORDER[:-1]:
+        assert server.handle(client_id, msg_type, build(client_id)) == {}
+    last = ARRIVAL_ORDER[-1]
+    return server.handle(last, msg_type, build(last))
+
+
+def server_at(step):
+    """A server that has started a round and waits for the messages of `step`."""
+    server = make_server()
+    server.start_round(ROUND)
+    for name, (_, msg_type, build) in STEPS.items():
+        if name == step:
+            break
+        send_all(server, msg_type, build)
+    assert server.state == STEPS[step][0]
+    return server
+
+
+def assert_aborted(server, sent, round_no=ROUND):
+    """The server told all five clients and holds no sum."""
+    body = round_no.to_bytes(8, "big") + b"\x00"
+    assert sent == {client_id: [(MsgType.ABORT, body)] for client_id in IDS}
+    assert server.aborted is True
+    assert server.raw_sum is None
+    assert server.state == ServerState.IDLE
+
+
+def test_a_new_server_is_idle():
+    """server.py: no round is running before start_round."""
+    server = make_server()
+    assert server.state == ServerState.IDLE
+    assert server.raw_sum is None
+
+
+def test_start_round_sends_round_start_to_all_five_clients():
+    """server.py: start_round returns ROUND_START with the 8-byte round number."""
+    server = make_server()
+    sent = server.start_round(ROUND)
+    body = ROUND.to_bytes(8, "big")
+    assert sent == {client_id: [(MsgType.ROUND_START, body)] for client_id in IDS}
+    assert server.state == ServerState.WAIT_ADVERTS
+    assert server.round_no == ROUND
+
+
+def test_a_round_cannot_start_while_one_is_running():
+    """server.py: start_round needs the state IDLE."""
+    server = make_server()
+    server.start_round(ROUND)
+    with pytest.raises(ValueError):
+        server.start_round(ROUND + 1)
+
+
+@pytest.mark.parametrize("round_no", [-1, 2**64])
+def test_a_round_number_that_does_not_fit_8_bytes_is_rejected(round_no):
+    """server.py: start_round needs a valid round number."""
+    with pytest.raises(ValueError):
+        make_server().start_round(round_no)
+
+
+def test_the_server_keeps_its_own_copy_of_the_weights():
+    """server.py: the server keeps its own copies of the weights."""
+    weights = init_weights(1)
+    before = flatten(*weights)
+    server = Server(weights, LEARNING_RATE)
+    for array in weights:
+        array += 1.0
+    assert np.array_equal(flatten(*server.weights), before)
+
+
+def test_five_adverts_give_every_client_the_key_list_and_then_the_round_message():
+    """server.py table, WAIT_ADVERTS: KEY_LIST in id order byte for byte, then ROUND_MSG."""
+    server = make_server()
+    server.start_round(ROUND)
+    sent = send_all(server, MsgType.KEY_ADVERT, advert)
+    key_list = b"".join(advert(client_id) for client_id in IDS)
+    assert set(sent) == set(IDS)
+    for client_id in IDS:
+        assert sent[client_id] == [
+            (MsgType.KEY_LIST, key_list),
+            (MsgType.ROUND_MSG, server.round_message_for(client_id)),
+        ]
+
+
+def test_the_honest_round_message_is_the_same_for_all_clients():
+    """server.py: the honest server returns the same bytes for everyone."""
+    server = make_server()
+    server.start_round(ROUND)
+    expected = encode(RoundMessage(ROUND, LEARNING_RATE, *init_weights(1)))
+    for client_id in IDS:
+        assert server.round_message_for(client_id) == expected
+
+
+def test_the_honest_round_message_parses_with_the_values_of_the_server():
+    """Design section 5: the round message holds the round, learning rate and weights."""
+    server = make_server()
+    server.start_round(ROUND)
+    message = parse(server.round_message_for(1), ROUND)
+    assert message.learning_rate == LEARNING_RATE
+    parsed = flatten(message.W1, message.b1, message.W2, message.b2)
+    assert np.array_equal(parsed, flatten(*init_weights(1)))
+
+
+def test_five_fingerprints_give_every_client_the_fingerprint_list():
+    """server.py table, WAIT_FINGERPRINTS: FINGERPRINT_LIST holds the bodies in id order."""
+    server = server_at("fingerprints")
+    sent = send_all(server, MsgType.FINGERPRINT, fingerprint_entry)
+    body = b"".join(fingerprint_entry(client_id) for client_id in IDS)
+    assert sent == {client_id: [(MsgType.FINGERPRINT_LIST, body)] for client_id in IDS}
+    assert server.state == ServerState.WAIT_UPDATES
+
+
+def test_without_defence_b_the_server_goes_straight_to_waiting_for_updates():
+    """server.py: with expect_fingerprints False there is no fingerprint step."""
+    server = make_server(expect_fingerprints=False)
+    server.start_round(ROUND)
+    send_all(server, MsgType.KEY_ADVERT, advert)
+    assert server.state == ServerState.WAIT_UPDATES
+    send_all(server, MsgType.MASKED_UPDATE, masked)
+    assert server.raw_sum is not None
+
+
+def test_the_raw_sum_is_the_modular_sum_of_the_five_updates():
+    """Design section 6 step 5: the server adds the five vectors modulo 2^32."""
+    server = server_at("updates")
+    send_all(server, MsgType.MASKED_UPDATE, masked)
+    assert np.array_equal(server.raw_sum, add_mod([vector(i) for i in IDS]))
+    assert server.raw_sum.dtype == np.uint32
+    assert server.aborted is False
+    assert server.state == ServerState.IDLE
+
+
+def test_the_result_message_carries_the_round_and_the_raw_sum():
+    """Design section 4: RESULT is r followed by the raw sum, sent to all five."""
+    server = server_at("updates")
+    sent = send_all(server, MsgType.MASKED_UPDATE, masked)
+    total = add_mod([vector(i) for i in IDS])
+    body = ROUND.to_bytes(8, "big") + vector_to_bytes(total)
+    assert sent == {client_id: [(MsgType.RESULT, body)] for client_id in IDS}
+
+
+def test_the_received_updates_are_kept_by_client_id():
+    """server.py: received_updates maps each id to its masked vector."""
+    server = server_at("updates")
+    send_all(server, MsgType.MASKED_UPDATE, masked)
+    assert set(server.received_updates) == set(IDS)
+    for client_id in IDS:
+        assert np.array_equal(server.received_updates[client_id], vector(client_id))
+
+
+def test_the_decoded_sum_is_the_decoding_of_the_raw_sum():
+    """server.py: decoded_sum returns decode_sum(raw_sum)."""
+    server = server_at("updates")
+    send_all(server, MsgType.MASKED_UPDATE, masked)
+    assert np.array_equal(server.decoded_sum(), decode_sum(server.raw_sum))
+
+
+def test_apply_result_moves_the_weights_by_the_average_update():
+    """server.py: apply_result adds decoded_sum() / 5 to the weights."""
+    server = server_at("updates")
+    send_all(server, MsgType.MASKED_UPDATE, masked)
+    before = flatten(*server.weights)
+    server.apply_result()
+    expected = before + server.decoded_sum() / 5
+    assert np.allclose(flatten(*server.weights), expected, rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize("method", ["decoded_sum", "apply_result"])
+def test_without_a_sum_there_is_nothing_to_decode_or_apply(method):
+    """server.py: ValueError if there is no sum."""
+    server = make_server()
+    with pytest.raises(ValueError):
+        getattr(server, method)()
+
+
+def test_starting_a_new_round_clears_the_old_sum_and_updates():
+    """server.py: start_round clears raw_sum, aborted and received_updates."""
+    server = server_at("updates")
+    send_all(server, MsgType.MASKED_UPDATE, masked)
+    server.start_round(ROUND + 1)
+    assert server.raw_sum is None
+    assert server.aborted is False
+    assert server.received_updates == {}
+
+
+def wrong_length_short(server, msg_type, build):
+    return server.handle(1, msg_type, build(1)[:-1])
+
+
+def wrong_length_long(server, msg_type, build):
+    return server.handle(1, msg_type, build(1) + b"\x00")
+
+
+def wrong_round_field(server, msg_type, build):
+    return server.handle(1, msg_type, build(1, round_no=ROUND + 1))
+
+
+def id_field_of_another_client(server, msg_type, build):
+    return server.handle(1, msg_type, build(2))
+
+
+def second_message_from_the_same_client(server, msg_type, build):
+    assert server.handle(1, msg_type, build(1)) == {}
+    return server.handle(1, msg_type, build(1))
+
+
+def message_type_of_another_state(server, msg_type, build):
+    other = MsgType.MASKED_UPDATE if msg_type == MsgType.KEY_ADVERT else MsgType.KEY_ADVERT
+    other_build = masked if other == MsgType.MASKED_UPDATE else advert
+    return server.handle(1, other, other_build(1))
+
+
+def abort_from_a_client(server, msg_type, build):
+    return server.handle(1, MsgType.ABORT, header(ROUND, 1))
+
+
+def timeout(server, msg_type, build):
+    return server.on_timeout()
+
+
+ABORT_CASES = [
+    wrong_length_short,
+    wrong_length_long,
+    wrong_round_field,
+    id_field_of_another_client,
+    second_message_from_the_same_client,
+    message_type_of_another_state,
+    abort_from_a_client,
+    timeout,
+]
+
+
+@pytest.mark.parametrize("step", list(STEPS))
+@pytest.mark.parametrize("case", ABORT_CASES, ids=lambda case: case.__name__)
+def test_a_bad_event_aborts_the_round_for_all_five_clients(step, case):
+    """server.py: a failed check, ABORT, wrong message or timeout aborts the round."""
+    server = server_at(step)
+    _, msg_type, build = STEPS[step]
+    sent = case(server, msg_type, build)
+    assert_aborted(server, sent)
+
+
+@pytest.mark.parametrize("client_id", [0, 6])
+def test_a_message_from_an_unknown_client_id_is_ignored(client_id):
+    """server.py: a message from another client id is ignored."""
+    server = server_at("adverts")
+    assert server.handle(client_id, MsgType.ABORT, b"") == {}
+    assert server.state == ServerState.WAIT_ADVERTS
+
+
+@pytest.mark.parametrize("msg_type", list(MsgType))
+def test_every_message_is_ignored_while_idle(msg_type):
+    """server.py: while IDLE every message is ignored."""
+    server = make_server()
+    for body in (b"", header(ROUND, 1), advert(1)):
+        assert server.handle(1, msg_type, body) == {}
+    assert server.state == ServerState.IDLE
+    assert server.aborted is False
+
+
+def test_a_timeout_while_idle_does_nothing():
+    """server.py: on_timeout in IDLE returns {}."""
+    server = make_server()
+    assert server.on_timeout() == {}
+    assert server.aborted is False
+
+
+@pytest.mark.parametrize("step", ["idle", *STEPS])
+def test_handle_never_raises_on_random_bodies(step):
+    """server.py: handle never raises for any client id 1..5, MsgType and bytes."""
+    rng = np.random.default_rng(12)
+    lengths = (0, 1, 8, 9, 100, FINGERPRINT_BYTES, ADVERT_BYTES, UPDATE_BYTES)
+    for msg_type in MsgType:
+        for length in lengths:
+            server = make_server() if step == "idle" else server_at(step)
+            client_id = int(rng.integers(1, 6))
+            sent = server.handle(client_id, msg_type, rng.bytes(length))
+            assert isinstance(sent, dict)
+            # The same length with a correct round and id reaches the later checks.
+            body = (header(ROUND, client_id) + rng.bytes(length))[:length]
+            assert isinstance(server.handle(client_id, msg_type, body), dict)
