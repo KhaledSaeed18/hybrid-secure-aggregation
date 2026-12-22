@@ -338,3 +338,46 @@ def test_a_roster_file_with_a_2048_bit_key_is_rejected(public_keys, short_public
     document = roster_document({**public_keys, 3: short_public_key})
     with pytest.raises(ValueError):
         Roster.load(write_json(tmp_path / "roster.json", document))
+
+
+# --- strict roster contents
+
+
+def test_a_roster_in_which_two_clients_share_a_key_is_rejected(public_keys):
+    """Section 3: each client has its own signing key."""
+    with pytest.raises(ValueError):
+        Roster({**public_keys, 2: public_keys[1]})
+
+
+@pytest.mark.parametrize("version", [True, 1.0, 2, None], ids=["true", "1.0", "2", "missing"])
+def test_a_roster_file_whose_version_is_not_the_integer_1_is_rejected(
+    public_keys, tmp_path, version
+):
+    """Section 3: the file version is the integer 1."""
+    document = roster_document(public_keys)
+    if version is None:
+        del document["version"]
+    else:
+        document["version"] = version
+    with pytest.raises(ValueError):
+        Roster.load(write_json(tmp_path / "roster.json", document))
+
+
+def test_a_roster_file_with_a_duplicated_client_entry_is_rejected(public_keys, tmp_path):
+    """Section 3: one key per client id; a second entry must not silently replace the first."""
+    text = json.dumps(roster_document(public_keys))
+    second_key = roster_document(public_keys)["clients"]["1"]
+    doubled = text.replace('"clients": {', '"clients": {"1": "%s", ' % second_key)
+    assert doubled != text
+    path = tmp_path / "roster.json"
+    path.write_text(doubled)
+    with pytest.raises(ValueError):
+        Roster.load(path)
+
+
+def test_a_deeply_nested_roster_file_is_rejected_with_a_value_error(tmp_path):
+    """Section 3: every malformed roster file ends in the same kind of error."""
+    path = tmp_path / "roster.json"
+    path.write_text("[" * 100000)
+    with pytest.raises(ValueError):
+        Roster.load(path)

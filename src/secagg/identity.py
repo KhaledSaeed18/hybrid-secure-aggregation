@@ -20,8 +20,8 @@ def generate_signing_key() -> rsa.RSAPrivateKey:
 def _pss() -> padding.PSS:
     """The signature padding of section 2.
 
-    PSS is randomized and has a security proof, unlike the older PKCS#1 v1.5 padding.
-    The salt is as long as the SHA-256 output.
+    PSS is randomized and has a tight, well-established security proof. It is the padding
+    recommended for new RSA signatures (RFC 8017). The salt is as long as the SHA-256 output.
     """
     return padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=PSS_SALT_BYTES)
 
@@ -70,6 +70,14 @@ def public_key_from_der(der: bytes) -> rsa.RSAPublicKey:
     return public_key
 
 
+def _object_without_duplicates(pairs: list) -> dict:
+    """Build a JSON object. By default json keeps the last of two equal keys silently."""
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("a roster file must not repeat a key")
+    return result
+
+
 class Roster:
     """The public keys of the five clients.
 
@@ -78,11 +86,17 @@ class Roster:
     """
 
     def __init__(self, keys: dict[int, rsa.RSAPublicKey]):
-        """Keep a copy of the five keys. Raises ValueError unless the ids are exactly 1..5."""
+        """Keep a copy of the five keys.
+
+        Raises ValueError unless the ids are exactly 1..5 and all five keys are different.
+        """
         if set(keys) != set(CLIENT_IDS):
             raise ValueError("a roster must hold exactly the client ids 1 to 5")
         for public_key in keys.values():
             _check_public_key(public_key)
+        # Two clients with one key could sign for each other. This catches a setup mistake.
+        if len({public_key_to_der(public_key) for public_key in keys.values()}) != len(keys):
+            raise ValueError("two clients in a roster have the same public key")
         self._keys = dict(keys)
 
     def public_key(self, client_id: int) -> rsa.RSAPublicKey:
@@ -102,10 +116,16 @@ class Roster:
     def load(cls, path) -> "Roster":
         """Read a roster file. Raises ValueError if anything in it is malformed."""
         with open(path, "rb") as file:
-            data = json.loads(file.read())  # its decoding errors are ValueErrors
+            content = file.read()
+        try:
+            # Its decoding errors are ValueErrors.
+            data = json.loads(content, object_pairs_hook=_object_without_duplicates)
+        except RecursionError:
+            raise ValueError("the roster file is nested too deeply") from None
         if not isinstance(data, dict) or set(data) != {"version", "clients"}:
             raise ValueError("a roster file must hold exactly 'version' and 'clients'")
-        if data["version"] != ROSTER_VERSION:
+        # In Python True == 1 and 1.0 == 1, so the type is checked too.
+        if type(data["version"]) is not int or data["version"] != ROSTER_VERSION:
             raise ValueError("unknown roster version")
         clients = data["clients"]
         if not isinstance(clients, dict) or set(clients) != {str(i) for i in CLIENT_IDS}:
