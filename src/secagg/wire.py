@@ -4,6 +4,7 @@ A frame is a 4-byte length, a 1-byte type and the body. The length counts the
 type byte and the body. All integers are big-endian with fixed widths (DS-12).
 """
 
+import contextlib
 import enum
 import socket
 import struct
@@ -33,7 +34,11 @@ class MsgType(enum.IntEnum):
 
 
 def pack_frame(msg_type: MsgType, body: bytes) -> bytes:
-    """Build one frame. The maximum applies to the value of the length field."""
+    """Build one frame. The maximum applies to the value of the length field.
+
+    An unknown type raises ValueError, so we never build a frame that unpack_frame rejects.
+    """
+    msg_type = MsgType(msg_type)
     if 1 + len(body) > MAX_FRAME_BYTES:
         raise ValueError("frame too large")
     return LENGTH.pack(1 + len(body)) + bytes([msg_type]) + body
@@ -65,47 +70,83 @@ def unpack_frame(frame: bytes) -> tuple[MsgType, bytes]:
     return _split_payload(frame[LENGTH.size:])
 
 
-def send_frame(sock: socket.socket, msg_type: MsgType, body: bytes) -> None:
-    """Send one frame completely."""
-    sock.sendall(pack_frame(msg_type, body))
+def _restore_timeout(sock: socket.socket, old_timeout: float | None) -> None:
+    """Give the socket its old timeout back. On a closed socket there is nothing to restore."""
+    with contextlib.suppress(OSError):
+        sock.settimeout(old_timeout)
 
 
-def _recv_exact(sock: socket.socket, n: int, deadline: float) -> bytes:
-    """Read exactly n bytes before the deadline; one recv may return only a part."""
+def send_frame(
+    sock: socket.socket, msg_type: MsgType, body: bytes, timeout: float = TIMEOUT_SECONDS
+) -> None:
+    """Send one frame completely, within the timeout.
+
+    Without a timeout, a peer that stops reading could block us forever. After an error
+    part of the frame may already be sent, so the connection cannot be used any more.
+    """
+    frame = pack_frame(msg_type, body)
+    old_timeout = sock.gettimeout()
+    try:
+        sock.settimeout(timeout)
+        sock.sendall(frame)  # the timeout covers the whole call, not each part
+    except TimeoutError:
+        raise ProtocolError("timeout") from None
+    except OSError:
+        raise ProtocolError("connection failed") from None
+    finally:
+        _restore_timeout(sock, old_timeout)
+
+
+def _recv_exact(sock: socket.socket, n: int, deadline: float | None) -> bytes:
+    """Read exactly n bytes before the deadline; one recv may return only a part.
+
+    A deadline of None means that there is no limit.
+    """
     data = bytearray()
     while len(data) < n:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
+        remaining = None if deadline is None else deadline - time.monotonic()
+        if remaining is not None and remaining <= 0:
             raise ProtocolError("timeout")
         sock.settimeout(remaining)
-        try:
-            chunk = sock.recv(n - len(data))
-        except TimeoutError:
-            raise ProtocolError("timeout") from None
-        except OSError:
-            raise ProtocolError("connection failed") from None
+        chunk = sock.recv(n - len(data))
         if not chunk:
             raise ProtocolError("connection closed")
         data += chunk
     return bytes(data)
 
 
-def recv_frame(sock: socket.socket, timeout: float = TIMEOUT_SECONDS) -> tuple[MsgType, bytes]:
+def recv_frame(
+    sock: socket.socket, timeout: float | None = TIMEOUT_SECONDS
+) -> tuple[MsgType, bytes]:
     """Read exactly one frame from the socket.
 
     The timeout is for the whole frame, so a peer that sends one byte at a time
-    cannot keep the round waiting. The length is checked before the body is
-    read, so a bad peer cannot make us allocate a huge buffer. The socket gets
-    its old timeout back, so a later send is not cut short by what was left here.
+    cannot keep the round waiting. With None, the wait for the first byte has no
+    limit, because an idle client does not know when the next round begins. The
+    rest must still arrive within TIMEOUT_SECONDS, so half a frame cannot hang it.
+
+    The length is checked before the body is read, so a bad peer cannot make us
+    allocate a huge buffer. The socket gets its old timeout back, so later calls
+    are not cut short by what was left here.
     """
-    deadline = time.monotonic() + timeout
     old_timeout = sock.gettimeout()
     try:
-        (length,) = LENGTH.unpack(_recv_exact(sock, LENGTH.size, deadline))
+        if timeout is None:
+            start = _recv_exact(sock, 1, None)
+            deadline = time.monotonic() + TIMEOUT_SECONDS
+        else:
+            start = b""
+            deadline = time.monotonic() + timeout
+        prefix = start + _recv_exact(sock, LENGTH.size - len(start), deadline)
+        (length,) = LENGTH.unpack(prefix)
         _check_length(length)
         payload = _recv_exact(sock, length, deadline)
+    except TimeoutError:
+        raise ProtocolError("timeout") from None
+    except OSError:
+        raise ProtocolError("connection failed") from None
     finally:
-        sock.settimeout(old_timeout)
+        _restore_timeout(sock, old_timeout)
     return _split_payload(payload)
 
 

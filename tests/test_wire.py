@@ -1,5 +1,6 @@
 """Tests of the framing on the wire (design specification, section 4)."""
 
+import inspect
 import socket
 import struct
 import threading
@@ -8,6 +9,7 @@ import time
 import numpy as np
 import pytest
 
+from secagg import params, wire
 from secagg.errors import ProtocolError
 from secagg.wire import (MsgType, bytes_to_vector, pack_frame, pack_id, pack_round, recv_frame,
                          send_frame, unpack_frame, vector_to_bytes)
@@ -250,3 +252,105 @@ def test_bytes_of_the_wrong_length_are_rejected(size):
     """Section 4: exactly 4 bytes for each element."""
     with pytest.raises(ProtocolError):
         bytes_to_vector(bytes(size), 3)
+
+
+# --- time limits and socket state
+
+
+@pytest.mark.parametrize("function", [recv_frame, send_frame])
+def test_the_default_timeout_is_the_constant_of_10_seconds(function):
+    """Section 2: 10 s for each expected message."""
+    assert params.TIMEOUT_SECONDS == 10.0
+    default = inspect.signature(function).parameters["timeout"].default
+    assert default == params.TIMEOUT_SECONDS
+
+
+def test_without_a_timeout_the_first_byte_may_arrive_late(pair, monkeypatch):
+    """Section 2: there is no timeout while a client waits for ROUND_START."""
+    left, right = pair
+    monkeypatch.setattr(wire, "TIMEOUT_SECONDS", 0.2)
+    sender = threading.Timer(0.5, left.sendall, args=(pack_frame(MsgType.ROUND_START, b"r"),))
+    sender.start()
+    got = recv_frame(right, None)
+    sender.join()
+    assert got == (MsgType.ROUND_START, b"r")
+
+
+def test_without_a_timeout_the_rest_of_a_started_frame_must_still_arrive(pair, monkeypatch):
+    """Section 2: only the wait for a message to start is unlimited."""
+    left, right = pair
+    monkeypatch.setattr(wire, "TIMEOUT_SECONDS", 0.3)
+    left.sendall(pack_frame(MsgType.ROUND_START, b"r")[:2])
+    # ends the test after 3 s if the receiver would wait for ever
+    safety = threading.Timer(3, left.shutdown, args=(socket.SHUT_WR,))
+    safety.start()
+    started = time.monotonic()
+    with pytest.raises(ProtocolError):
+        recv_frame(right, None)
+    elapsed = time.monotonic() - started
+    safety.cancel()
+    safety.join()
+    assert elapsed < 1.5
+
+
+def test_a_frame_that_drips_in_byte_by_byte_hits_one_deadline(pair):
+    """Section 2: the timeout is for the whole message, not for each byte."""
+    left, right = pair
+    frame = pack_frame(MsgType.HELLO, bytes(35))
+    assert len(frame) == 40
+    stop = threading.Event()
+
+    def drip():
+        for position in range(len(frame)):
+            if stop.wait(0.1):
+                return
+            left.sendall(frame[position:position + 1])
+
+    sender = threading.Thread(target=drip)
+    sender.start()
+    started = time.monotonic()
+    try:
+        with pytest.raises(ProtocolError):
+            recv_frame(right, timeout=0.4)
+        assert time.monotonic() - started < 1.5
+    finally:
+        stop.set()
+        sender.join()
+
+
+def test_sending_to_a_closed_peer_is_a_protocol_error(pair):
+    """Section 6: a broken connection aborts the round."""
+    left, right = pair
+    right.close()
+    with pytest.raises(ProtocolError):
+        send_frame(left, MsgType.ABORT, b"first")
+        send_frame(left, MsgType.ABORT, b"second")
+
+
+def test_sending_to_a_peer_that_never_reads_times_out_and_restores_the_socket(pair):
+    """Section 2: a message that cannot be delivered in time stops the round."""
+    left, _ = pair
+    left.settimeout(5.0)
+    started = time.monotonic()
+    with pytest.raises(ProtocolError):
+        send_frame(left, MsgType.ROUND_MSG, bytes(8 * 1024 * 1024), timeout=0.3)
+    assert time.monotonic() - started < 2.0
+    assert left.gettimeout() == 5.0
+
+
+def test_receiving_restores_the_previous_timeout_of_the_socket(pair):
+    """Section 4: a call leaves the socket settings as it found them."""
+    left, right = pair
+    right.settimeout(5.0)
+    send_frame(left, MsgType.HELLO, b"\x01")
+    recv_frame(right, timeout=1)
+    assert right.gettimeout() == 5.0
+    with pytest.raises(ProtocolError):
+        recv_frame(right, timeout=SHORT)
+    assert right.gettimeout() == 5.0
+
+
+def test_pack_frame_refuses_an_unknown_message_type():
+    """Section 4: only the ten types of the table exist."""
+    with pytest.raises(ValueError):
+        pack_frame(200, b"")
