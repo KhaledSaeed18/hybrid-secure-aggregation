@@ -34,7 +34,7 @@ All of these are fixed in the client code (`params.py`). **DS-1: no constant in 
 | Clip `C` | 16.0 | Bound on every element of an update (section 8) |
 | Model | 784 inputs, 32 hidden units (ReLU), 10 outputs (softmax). `D = 25,450` parameters | The smallest network that shows the attack |
 | Training | 1 step, 1 sample, loss = cross-entropy | |
-| Timeout | 10 s for each expected message. There is no timeout while a client waits for `ROUND_START` | Dropouts are not handled: a missing message stops the round |
+| Timeout | 10 s for each expected message, as one deadline for the whole frame. Sending has the same limit. A client waits without limit for a round to begin, but once the first byte of a frame arrives the rest must follow within 10 s | Dropouts are not handled: a missing message stops the round |
 
 The asymmetric parameters give about 128 bits of strength, which sets the strength of the protocol. AES-256 adds margin but does not raise it.
 
@@ -64,9 +64,10 @@ Measured on a laptop: DH key generation and exchange 5 ms, RSA-3072 generation 0
 - Key = PBKDF2(password as UTF-8, salt, iterations). Associated data = the first four fields (33 bytes), so the header cannot be changed without failing the tag.
 - `load_key_file(path, expected_id, password)` checks in this order: magic; `client id == expected_id`; iterations from 600,000 to 6,000,000; then decryption. The upper limit is needed because the count is used before the tag can be checked: without it a changed file could make loading run for minutes. The caller then checks that the public half of the key equals the roster entry for `expected_id`.
 - A wrong password, or a changed byte in the salt, nonce, ciphertext or tag, ends in one error, authentication failed, with no partial output. So does an iteration count changed within the allowed range. A changed magic or client id, and a file given to the wrong client, are rejected by the earlier checks before decryption.
+- A key file is written to a temporary file in the same directory, created with mode `0600`, and then moved over the target in one step. A failed write therefore never damages an existing key file, and the file never exists with wider permissions.
 - **DS-4: key files and passwords never enter the repository.** Key files live in a directory outside the repository (default `~/.secagg/`), mode `0600`. `.gitignore` blocks key files as a second guard. Passwords are typed at a `getpass` prompt. `run_demo.py` asks for the five passwords and gives each one to its child process through standard input, never through command-line arguments or environment variables. Tests generate random passwords at run time.
 
-**Roster.** `roster.json` holds the five public keys (DER, base64) by client id. The setup script writes it; each client reads it from its own disk at start.
+**Roster.** `roster.json` holds the five public keys (DER, base64) by client id. The setup script writes it; each client reads it from its own disk at start. A roster in which two clients have the same key is rejected.
 **DS-5: a client never accepts a public key, a roster, or a participant list from the network as trusted.** The setup script stands in for the public key infrastructure that the paper names as a necessary assumption.
 
 ## 4. Messages on the wire
