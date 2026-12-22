@@ -251,3 +251,57 @@ render_image(x) -> str              # the 28x28 image as 28 lines of text, '#' w
 - `scripts/run_demo.py [--home DIR] [--same-password] [--scenario NAME ...] [--target N]`: asks for the passwords once, runs the chosen scenarios (default: `honest`, `attack`, `attack-defence-a`, `attack-defence-b`, `lr-attack`), and prints for each one a short plain summary: what the server sent, how many clients uploaded, whether the sum equals the true sum, whether it equals the target's update, and for a successful attack the rebuilt image next to the target's real image using `render_image`. It ends with a table of all scenarios and exits with status 0 only if every scenario gave the result the design expects (section 11).
 - Exit status of every script: 0 on success, 1 on a handled error with a one-line message (wrong password, missing key file, connection refused). No traceback for these.
 - `run_demo.py` treats the signals SIGTERM and SIGHUP like Ctrl-C: the child processes are stopped and the temporary directory is removed before it exits. (SIGKILL cannot be handled.)
+
+# Module Interfaces: Training over Several Rounds
+
+One round shows that the sum is protected. Several rounds show that the protected protocol still trains the model, and that it trains the **same** model as federated averaging with no protection. The only difference is the rounding of the fixed-point encoding (design section 8).
+
+## training.py
+
+```python
+ROUNDING_BOUND = 0.5 / SCALE      # largest difference per weight after one round, if nothing was clipped
+
+@dataclass(frozen=True)
+class TrainingHistory:
+    losses: tuple[float, ...]     # mean loss over the samples: before the first round, then after each completed round
+    correct: tuple[int, ...]      # how many samples the model classifies correctly, at the same moments
+    weights: tuple                # (W1, b1, W2, b2) after the last completed round
+    completed_rounds: int
+
+mean_loss(weights, samples) -> float
+count_correct(weights, samples) -> int
+plain_round(weights, learning_rate, samples) -> tuple
+train_plain(weights, learning_rate, samples, rounds) -> TrainingHistory
+weights_from_sums(weights, raw_sums) -> list[tuple]
+history_from_sums(weights, raw_sums, samples) -> TrainingHistory
+train_secure(server, clients, samples, rounds, *, first_round=0) -> TrainingHistory
+max_difference(weights_a, weights_b) -> float
+```
+
+- `weights` is always the tuple `(W1, b1, W2, b2)`. `samples` is a dict id -> `(x, label)`. No function changes its arguments.
+- `mean_loss` is the mean of `model.loss` over the samples. `count_correct` counts the samples whose largest output is at the position of their label.
+- `plain_round` is one round of federated averaging with no protection, in float64: the new weights are `unflatten(flatten(weights) + mean of compute_update(...) over the samples)`.
+- `train_plain` repeats `plain_round`. `losses` and `correct` have `rounds + 1` entries.
+- `weights_from_sums` does what the server does with each sum (`flatten(weights) + decode_sum(raw_sum) / N_CLIENTS`) and returns the weights after each sum, so the list is as long as `raw_sums`. `history_from_sums` builds a `TrainingHistory` from them.
+- `train_secure` runs `rounds` rounds with `local.run_round`, numbered from `first_round`, and calls `server.apply_result()` after each completed round. It stops at the first round that does not complete. `ValueError` if `rounds < 1`.
+- `max_difference` is the largest absolute difference over all weights.
+
+**Property (tested).** If both start a round from the same weights and no element of an update is clipped, the weights after a protected round and after `plain_round` differ by at most `ROUNDING_BOUND` per weight (plus float rounding, far below it): each client rounds each element by at most `0.5 / SCALE`, and the average of five such errors is no larger. Over many rounds the two runs drift apart slowly, because each starts the next round from slightly different weights; with the default settings the difference stays below `1e-5` after 40 rounds.
+
+## Training as real processes
+
+```python
+@dataclass(frozen=True)
+class TrainingResult:
+    secure: TrainingHistory           # from the sums the server process produced
+    plain: TrainingHistory            # federated averaging with no protection, same start and samples
+    difference: float                 # max_difference of the two final weights
+    rounds_requested: int
+
+demo.run_training(home, passwords, rounds, *, learning_rate=0.1, seed=0,
+                  python=sys.executable, timeout=None, echo=None) -> TrainingResult
+```
+
+- It starts one `run_server.py` (`--rounds`, `--seed`, `--learning-rate`, `--dump`) and five `run_client.py` processes, exactly as `run_scenario` does, with both defences on and no attack. Only the server dumps (the sums); **the clients are started without `--dump`, so no unmasked update is written anywhere**. It loads `sum-round<R>.npy` for `R = 0 .. rounds-1`, rebuilds the weights with `history_from_sums` starting from `model.init_weights(seed)`, and computes the plain run with `train_plain` on `data.default_sample(1..5)`.
+- `timeout=None` means `30 + 3 * rounds` seconds. Failures and cleanup are as for `run_scenario` (`DemoError`; child processes stopped; temporary directory removed).
+- `scripts/run_training.py [--home DIR] [--same-password] [--rounds 20] [--learning-rate 0.1] [--seed 0] [--plot FILE]`: asks for the passwords like `run_demo.py`, calls `run_training`, and prints a table with one line per round (round, loss of the protected run, loss of the plain run, samples classified correctly), then the largest difference between the two final models. With `--plot FILE` it also writes a picture of the two loss curves with matplotlib (imported only then); the file must not lie inside the repository. Exit status 0 if all rounds completed and the difference is below `1e-5`, else 1.
