@@ -106,10 +106,11 @@ The round message is one byte string with a fixed layout:
 | activation, loss | 1 + 1 | must be 1 (ReLU), 1 (softmax cross-entropy) |
 | learning rate | 8 (float64) | finite and `0 <= lr <= 1`. Zero is accepted on purpose (section 10) |
 | local steps, batch size | 4 + 4 | must be 1, 1 |
-| `W1`, `b1`, `W2`, `b2` | 8 × 25,450 (float64, row order) | every value finite |
+| `W1`, `b1`, `W2`, `b2` | 8 × 25,450 (float64, row order) | every value finite and at most 10^6 in absolute value |
 
 - Total length is fixed (56 header bytes + 203,600 = 203,656 bytes). The parser rejects any other length, so there are no trailing or missing bytes.
 - **DS-6: the fingerprint is `h = SHA-256(the exact bytes received)`.** The client keeps that one byte string unchanged, hashes it, and parses the same bytes. It never re-encodes, and it never accepts a second round message in the same round (section 6).
+- **DS-15: whether a client aborts never depends on its private sample.** Every check a client makes uses only public data: the bytes it received and its constants. The limit of 10^6 on the weights exists for this rule. With weights that small and a sample in `[0, 1]`, every value in the training step is far below the largest float64, so the update is always finite and the non-finite check of section 8 can never fire because of the sample. Without the limit a server could choose weights that overflow for some samples and not for others, and learn one bit from which clients abort.
 - **DS-7: everything that influences what a client computes is either inside the round message or a constant of section 2.** There is no other channel for settings. Binding only the weights could be bypassed by sending every client the same weights and a learning rate of zero to the non-targets.
 
 ## 6. One round, step by step
@@ -257,7 +258,7 @@ Invalid and adversarial inputs, each expected to end in a clean abort or error. 
 |---|---|
 | Key file | wrong password; one changed byte in each field; file loaded as another client; low iteration count; key that does not match the roster |
 | Key agreement | forged signature; signature by a key not in the roster; advert from another round; public value 0, 1, `p-1`, `p`, each validly signed; duplicated entry; entries in the wrong order; own entry changed |
-| Round message | wrong length; wrong magic; wrong round; changed participant list; non-finite weight; learning rate out of range; finite weights so large that the gradient is not finite; changing any single field changes `h` |
+| Round message | wrong length; wrong magic; wrong round; changed participant list; non-finite weight; a weight above the limit; learning rate out of range; weights at the limit give a finite update for every sample; changing any single field changes `h` |
 | Defence B | missing fingerprint; different `h` and different `T`, each validly signed; five copies of the client's own entry; one entry replaced by a copy of another; fingerprint replayed from an earlier round; forged signature |
 | State machine | second `ROUND_MSG` after the fingerprint step; duplicate and early messages; `ROUND_START` in the middle of a round; repeated round number; timeout |
 | Masks | pair masks cancel; a different round, pair or fingerprint gives a different key; mixed defence switches do not cancel |

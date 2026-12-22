@@ -55,7 +55,7 @@ class Client:
     def on_timeout(self) -> Outgoing
 ```
 
-Constructor: `sample` is `(x, label)` with `x` float64 of shape (784,), finite, and `label` in 0..9. `ValueError` if the id is not 1..5, if the public half of `signing_key` is not the roster entry for `client_id`, or if the sample is malformed. The defence switches are fixed here and can never be changed by a message (DS-1).
+Constructor: `sample` is `(x, label)` with `x` float64 of shape (784,), every value in `[0, 1]`, and `label` in 0..9. `ValueError` if the id is not 1..5, if the public half of `signing_key` is not the roster entry for `client_id`, or if the sample is malformed. The defence switches are fixed here and can never be changed by a message (DS-1).
 
 Attributes, for reading only:
 
@@ -118,7 +118,8 @@ class Server:
 | `WAIT_UPDATES` | `MASKED_UPDATE` | `9 + 4·D` bytes; round; id; first one from `c` | `raw_sum = add_mod(the five vectors)`; to every client: `RESULT` (`r ‖ vector_to_bytes(raw_sum)`). State `IDLE` |
 
 - The honest server relays adverts and fingerprints without verifying signatures. The clients verify them, and the security of the protocol does not rely on the server.
-- An `ABORT` from a client, a failed check, or any other message while a round is running aborts the round: `aborted = True`, `raw_sum = None`, state `IDLE`, and `ABORT` with body `r ‖ 0` goes to all five clients.
+- **Late frames.** Every client message starts with its round number. While a round is running, a message whose body is at least 8 bytes long and whose round field is **smaller** than the current round is a late frame from an earlier round: it is ignored (returns `{}`) and does not disturb the current round. This holds for every message type, `ABORT` included.
+- An `ABORT` from a client for the current round, a failed check (including a round field greater than the current round, and a body shorter than 8 bytes), or any other message while a round is running aborts the round: `aborted = True`, `raw_sum = None`, state `IDLE`, and `ABORT` with body `r ‖ 0` goes to all five clients.
 - `on_timeout()` while a round is running aborts it the same way. In `IDLE` it returns `{}`.
 - `decoded_sum()` returns `decode_sum(raw_sum)`; `ValueError` if there is no sum. `apply_result()` adds `decoded_sum() / N_CLIENTS` to the weights (the average of the five updates); `ValueError` if there is no sum.
 
@@ -181,11 +182,16 @@ create_keys(home, passwords: dict[int, str], *, overwrite=False) -> Roster
     # `passwords` must hold exactly ids 1..5, each password at least 8 characters: ValueError otherwise.
     # Creates `home` with mode 0700 if missing. FileExistsError if any target file exists and
     # overwrite is False (nothing is written in that case).
+    # ValueError if `home` exists and is accessible by group or others (any of mode bits 0o077),
+    # or if `home` lies inside the source tree of this project (DS-4).
+    # The six files are prepared first and then moved into place one by one: an error during
+    # preparation changes nothing, but the six moves are not one atomic step.
 
 load_identity(home, client_id, password) -> tuple[RSAPrivateKey, Roster]
     # Loads the roster and the client's key file, and checks that the public half of the key
     # equals the roster entry for client_id (design section 3). KeyFileError on any failure,
-    # including a missing or malformed roster and a key that does not match the roster.
+    # including a missing or malformed roster, a key that does not match the roster, and a
+    # `home` that is accessible by group or others.
 ```
 
 ## net.py (the state machines over TCP, design sections 4 and 6)
@@ -200,13 +206,13 @@ class RoundReport:
     abort_reason: str | None
 
 serve(server, listener, rounds, *, first_round=0, apply_results=True, timeout=TIMEOUT_SECONDS, on_event=None) -> list[RoundReport]
-run_client(client, sock, *, timeout=TIMEOUT_SECONDS, on_event=None) -> None
+run_client(client, sock, *, timeout=TIMEOUT_SECONDS, on_event=None) -> bool
 open_listener(host="127.0.0.1", port=0) -> socket.socket      # bound and listening; port 0 picks a free port
 connect(host, port, timeout=TIMEOUT_SECONDS) -> socket.socket
 ```
 
-- `serve` takes a listening socket. It accepts connections until five different clients have each sent `HELLO` with an id 1..5 (a connection whose first frame is not a valid `HELLO`, or that repeats an id, is closed and ignored). This waiting has no time limit. It then runs `rounds` rounds numbered `first_round`, `first_round + 1`, ...: it calls `server.start_round`, sends what the server returns, and passes every received frame to `server.handle(client_id, ...)`, sending the replies. If no frame arrives from any client for `timeout` seconds while a round is running, it calls `server.on_timeout()`. A connection that closes or sends a broken frame during a round counts as that client being missing: the server is told through `on_timeout()` and the round is aborted (design section 2: dropouts are not handled). After a completed round, if `apply_results` is true it calls `server.apply_result()`. After a round that was aborted it waits a short moment (about 0.2 s) and discards frames still in flight from that round before starting the next one. When all rounds are done it closes every connection and returns one `RoundReport` per round. It never raises because of what a client sends.
-- `run_client` takes a connected socket. It sends `HELLO`, then loops: while the client is `IDLE` it waits for a frame without a time limit (`recv_frame(sock, None)`); during a round it waits at most `timeout` seconds and calls `client.on_timeout()` if nothing arrives. Every frame goes to `client.handle`, and the replies are sent. It returns normally when the server closes the connection while the client is `IDLE`; if the connection breaks during a round the client aborts that round (`on_timeout()`) and returns. It never raises because of what the server sends.
+- `serve` takes a listening socket. It accepts connections until five different clients have each sent `HELLO` with an id 1..5 (a connection whose first frame is not a valid `HELLO`, or that repeats an id, is closed and ignored). This waiting has no time limit. A client that has said `HELLO` and then closes its connection **before the first round starts** loses its place, so the same id can connect again. At most 32 connections that have not yet said `HELLO` are kept; a further one is closed at once. An error while accepting a connection is ignored, never raised. It then runs `rounds` rounds numbered `first_round`, `first_round + 1`, ...: it calls `server.start_round`, sends what the server returns, and passes every received frame to `server.handle(client_id, ...)`, sending the replies. If no frame arrives from any client for `timeout` seconds while a round is running, it calls `server.on_timeout()`. A connection that closes or sends a broken frame during a round counts as that client being missing: the server is told through `on_timeout()` and the round is aborted (design section 2: dropouts are not handled). After a completed round, if `apply_results` is true it calls `server.apply_result()`. After a round that was aborted it waits a short moment (about 0.2 s) and discards frames still in flight from that round before starting the next one. When all rounds are done it closes every connection and returns one `RoundReport` per round. It never raises because of what a client sends.
+- `run_client` takes a connected socket. It sends `HELLO`, then loops: while the client is `IDLE` it waits for a frame without a time limit (`recv_frame(sock, None)`); during a round it waits at most `timeout` seconds and calls `client.on_timeout()` if nothing arrives. Every frame goes to `client.handle`, and the replies are sent. It returns `True` when the server closes the connection while the client is `IDLE`; if the connection breaks during a round the client aborts that round (`on_timeout()`) and the function returns `False`. While the client is `IDLE` the wait for the first byte of a frame has no limit; once a frame has started, the rest must arrive within the constant `TIMEOUT_SECONDS` whatever `timeout` is (design section 2). It never raises because of what the server sends.
 - `on_event`, if given, is called with one short line of text at each step worth showing (connection, round start, message received or sent with its type and size, abort with the local reason, result). It is for the demonstration output only; it must never receive key material, passwords or update values.
 - Both functions use only `wire.send_frame` / `wire.recv_frame` for the transport and make no protocol decision of their own.
 
@@ -240,7 +246,8 @@ render_image(x) -> str              # the 28x28 image as 28 lines of text, '#' w
 - The scenario names are `honest`, `attack`, `attack-defence-a`, `attack-defence-b`, `attack-both`, `lr-attack`, `lr-attack-defence-a`, `lr-attack-defence-b`.
 - `run_scenario` starts SIX REAL PROCESSES: one server (`scripts/run_server.py`) and five clients (`scripts/run_client.py`), on a free local port. Each client gets its password through standard input, never through arguments or the environment (DS-4). The server process writes its sum, and each client process its encoded update, to files in a fresh temporary directory, which is the demonstration's stand-in for the test-only hook of design section 8; `run_scenario` reads them, makes the exact integer comparisons, and deletes the directory. `echo`, if given, receives each line the processes print.
 - `scripts/setup_keys.py [--home DIR] [--same-password] [--overwrite]`: asks for the five passwords with `getpass` (twice each, they must match), or once with `--same-password`; if standard input is not a terminal it reads them from it, one per line. Calls `create_keys`. Prints where the files were written, never a password or key.
-- `scripts/run_server.py --port N [--rounds 1] [--attack suppression|learning_rate] [--target N] [--no-fingerprints] [--seed 0] [--learning-rate 0.1] [--dump DIR]`: runs `net.serve`. With `--dump` it writes the raw sum of each completed round to `DIR/sum-round<R>.npy`.
-- `scripts/run_client.py --id N --port N [--host 127.0.0.1] [--home DIR] [--no-defence-a] [--no-defence-b] [--dump DIR]`: reads the password (getpass on a terminal, else one line from standard input), calls `load_identity`, builds the client with `data.default_sample(N)`, runs `net.run_client`. With `--dump` it writes the encoded update of each upload to `DIR/update-client<N>-round<R>.npy`. The dump options are demonstration instrumentation and say so in their help text.
+- `scripts/run_server.py --port N [--rounds 1] [--attack suppression|learning_rate] [--target N] [--no-fingerprints] [--seed 0] [--learning-rate 0.1] [--dump DIR]`: runs `net.serve`. With `--dump` it writes the raw sum of each completed round to `DIR/sum-round<R>.npy` (file mode 0600).
+- `scripts/run_client.py --id N --port N [--host 127.0.0.1] [--home DIR] [--no-defence-a] [--no-defence-b] [--dump DIR]`: reads the password (getpass on a terminal, else one line from standard input), calls `load_identity`, builds the client with `data.default_sample(N)`, runs `net.run_client`. With `--dump` it writes the encoded update of each upload to `DIR/update-client<N>-round<R>.npy` (file mode 0600, because the file holds an unmasked update). The script exits with status 1 if the connection broke in the middle of a round. The dump options are demonstration instrumentation and say so in their help text.
 - `scripts/run_demo.py [--home DIR] [--same-password] [--scenario NAME ...] [--target N]`: asks for the passwords once, runs the chosen scenarios (default: `honest`, `attack`, `attack-defence-a`, `attack-defence-b`, `lr-attack`), and prints for each one a short plain summary: what the server sent, how many clients uploaded, whether the sum equals the true sum, whether it equals the target's update, and for a successful attack the rebuilt image next to the target's real image using `render_image`. It ends with a table of all scenarios and exits with status 0 only if every scenario gave the result the design expects (section 11).
 - Exit status of every script: 0 on success, 1 on a handled error with a one-line message (wrong password, missing key file, connection refused). No traceback for these.
+- `run_demo.py` treats the signals SIGTERM and SIGHUP like Ctrl-C: the child processes are stopped and the temporary directory is removed before it exits. (SIGKILL cannot be handled.)
