@@ -38,7 +38,7 @@ All of these are fixed in the client code (`params.py`). **DS-1: no constant in 
 
 The asymmetric parameters give about 128 bits of strength, which sets the strength of the protocol. AES-256 adds margin but does not raise it.
 
-Measured on a laptop: DH key generation and exchange 5 ms, RSA-3072 generation 0.2 s, PBKDF2 0.1 s, one mask vector under 1 ms. Performance is not a constraint.
+Measured on a laptop: DH key generation 0.7 ms and one exchange 0.7 ms, RSA-3072 generation 0.2 s, PBKDF2 0.1 s, one mask vector 0.03 ms. Performance is not a constraint.
 
 **Library facts (cryptography 51.0.1, NumPy 2.5.5):**
 - The group 15 prime is not shipped by name; it is a constant in `group15.py`, the value published in RFC 3526 section 4. A test rebuilds it from the RFC's formula `p = 2^3072 - 2^3008 - 1 + 2^64 * (floor(2^2942 * pi) + 1690314)` and checks that `p` and `(p-1)/2` are prime.
