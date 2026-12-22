@@ -413,7 +413,9 @@ scripts/        setup_keys.py, run_server.py, run_client.py, run_demo.py,
                 run_training.py, verify_evidence.py, show_round.py
 tests/          one test file per module, plus test_rounds.py for section 11,
                 test_recovery_rounds.py and test_recovery_net.py for section 12b;
-                test_recovery_independent.py, written from this document alone
+                test_recovery_independent.py, written from this document alone;
+                test_fuzz.py, seeded random and mutated bytes against every parser
+                and both state machines (the never-raise contract)
 ```
 
 The exact interface of the round modules is in [interfaces.md](interfaces.md).
@@ -424,7 +426,7 @@ The exact interface of the round modules is in [interfaces.md](interfaces.md).
 
 Normal operation: every module alone; an honest round in memory and over sockets; exact sum equality.
 
-Invalid and adversarial inputs, each expected to end in a clean abort or error. **A negative test must fail for the reason it names:** a bad value is wrapped in an otherwise valid message with a valid signature, so the check under test is the one that rejects it.
+Invalid and adversarial inputs, each expected to end in a clean abort or error. The two state machines promise never to raise from `handle`; `test_fuzz.py` holds them to it by corrupting a message in the middle of a real round, in every state. **A negative test must fail for the reason it names:** a bad value is wrapped in an otherwise valid message with a valid signature, so the check under test is the one that rejects it.
 
 | Area | Cases |
 |---|---|
@@ -439,4 +441,5 @@ Invalid and adversarial inputs, each expected to end in a clean abort or error. 
 | Secret sharing | every set of three, four and five shares; one changed share among more than three; a share not below `q`; `2^q mod p = 1` |
 | Recovery, messages | each public value out of range, validly signed; a share entry with one changed bit, or moved to another pair, round or run; two signatures only; a forged signature, a moved one, and a genuine one for other flags, another round or another run |
 | Recovery, rounds | every choice of one or two missing clients, with a closed connection and with a silent one; loss after the upload; three missing; different survivor lists for different clients; a second list or request; a late upload with all pairwise masks stripped; a damaged share; a secret and a seed with leading zero bytes; a silent client while the others wait |
+| Robustness (fuzz) | random and mutated bytes to `unpack_frame` and every standalone parser raise only `ProtocolError` or a documented `ValueError`, never `IndexError`, `struct.error` or the like; one corrupted or random body injected into a live round leaves `Client.handle` and `Server.handle` without an exception escaping, in every state and every defence setting; a self-test shows the harness catches a parser that leaks a forbidden exception |
 | Recovery, limits | the difference of two sums gives one update; defence A alone gives the correct sum of three clients that received the same message; a small error in a seed share among exactly three is not noticed. These tests document limits, not guarantees |

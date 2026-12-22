@@ -153,7 +153,7 @@ It runs the server and the five clients for 20 honest rounds with both defences 
 
 ```
 src/secagg/    the protocol code
-tests/         2,063 tests, about one file per module
+tests/         2,190 tests, about one file per module, plus a fuzz suite
 scripts/       key setup, the server, the client, the demonstration, training,
                the evidence check, the round view
 docs/          the protocol design and the module interfaces
