@@ -55,7 +55,7 @@ Measured on a laptop: DH key generation and exchange 5 ms, RSA-3072 generation 0
 | Field | Bytes | Content |
 |---|---|---|
 | magic | 12 | ASCII `SECAGG-KF-v1` |
-| client id | 1 | 1..5 |
+| id | 1 | 1..5 for a client, 0 for the server (section 12a) |
 | iterations | 4 | 600000 |
 | salt | 16 | random, new on every write |
 | nonce | 12 | random, new on every write |
@@ -66,6 +66,8 @@ Measured on a laptop: DH key generation and exchange 5 ms, RSA-3072 generation 0
 - A wrong password, or a changed byte in the salt, nonce, ciphertext or tag, ends in one error, authentication failed, with no partial output. So does an iteration count changed within the allowed range. A changed magic or client id, and a file given to the wrong client, are rejected by the earlier checks before decryption.
 - A key file is written to a temporary file in the same directory, created with mode `0600`, and then moved over the target in one step. A failed write therefore never damages an existing key file, and the file never exists with wider permissions.
 - **DS-4: key files and passwords never enter the repository.** Key files live in a directory outside the repository (default `~/.secagg/`), mode `0600`. `.gitignore` blocks key files as a second guard. Passwords are typed at a `getpass` prompt. `run_demo.py` asks for the five passwords and gives each one to its child process through standard input, never through command-line arguments or environment variables. Tests generate random passwords at run time.
+
+With the extension of section 12a the server has a key of its own: `server.key` in the same format with id 0, and its public half in `server.pub` (DER), which the clients read from their own disk.
 
 **Roster.** `roster.json` holds the five public keys (DER, base64) by client id. The setup script writes it; each client reads it from its own disk at start. A roster in which two clients have the same key is rejected.
 **DS-5: a client never accepts a public key, a roster, or a participant list from the network as trusted.** The setup script stands in for the public key infrastructure that the paper names as a necessary assumption.
@@ -90,6 +92,8 @@ Frame: 4-byte length, then 1-byte type, then the body. The length counts the typ
 | 9 | `ABORT` | both | `r`, id (0 when the server sends it). No reason code; the reason goes to the local log |
 
 Nothing here is encrypted, on purpose: key adverts and fingerprints are public and signed, and the update is hidden by its masks.
+
+With the extension of section 12a switched on, three bodies are longer: `ROUND_MSG` ends with the server's signature (384 bytes more), each `FINGERPRINT` ends with the server's signature that the client received (841 bytes instead of 457), and `FINGERPRINT_LIST` holds five of those.
 
 The server sends `ROUND_START` only after all five clients have said `HELLO`.
 

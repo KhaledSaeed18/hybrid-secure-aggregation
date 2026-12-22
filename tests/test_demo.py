@@ -70,9 +70,9 @@ def child_processes(pattern):
     return found
 
 
-def test_there_are_exactly_the_eight_documented_scenarios():
-    """Design section 11: the rows of the table."""
-    assert set(demo.SCENARIOS) == set(EXPECTED)
+def test_there_are_exactly_the_ten_documented_scenarios():
+    """Design section 11 and interfaces, demo.py additions: eight rows and two signed ones."""
+    assert set(demo.SCENARIOS) == set(EXPECTED) | {"honest-signed", "attack-evidence"}
 
 
 def test_the_honest_scenario_has_no_attack():
@@ -278,6 +278,89 @@ def test_run_training_with_a_wrong_password_raises_and_leaves_no_process(keys):
     try:
         with pytest.raises(demo.DemoError):
             demo.run_training(home, wrong, 3, timeout=20.0)
+        assert child_processes(str(home)) == set()
+    finally:
+        for pid in child_processes(str(home)):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+
+
+# --- signed round messages (interfaces, keys on disk and scripts)
+
+# name -> (attack, defence A, defence B, signed)
+SIGNED_SCENARIOS = {
+    "honest-signed": (None, True, True, True),
+    "attack-evidence": ("suppression", True, True, True),
+}
+
+
+@pytest.fixture(scope="module")
+def signed_keys(tmp_path_factory):
+    """(home, passwords) of one set of keys with a server key."""
+    home = tmp_path_factory.mktemp("demo-signed") / "home"
+    passwords = {i: secrets.token_urlsafe(16) for i in (0, *IDS)}
+    enrol.create_keys(home, passwords)
+    return home, passwords
+
+
+@pytest.mark.parametrize("name", EXPECTED)
+def test_a_scenario_of_the_table_is_not_signed(name):
+    """Interfaces, demo.py additions: Scenario.signed is False by default."""
+    assert demo.SCENARIOS[name].signed is False
+
+
+@pytest.mark.parametrize("name", SIGNED_SCENARIOS)
+def test_a_signed_scenario_has_the_documented_attack_and_defences(name):
+    """Interfaces, demo.py additions: the two signed scenarios."""
+    scenario = demo.SCENARIOS[name]
+    settings = (scenario.attack, scenario.defence_a, scenario.defence_b, scenario.signed)
+    assert settings == SIGNED_SCENARIOS[name]
+    assert scenario.title
+
+
+def test_an_honest_signed_round_completes_and_leaves_no_evidence(signed_keys):
+    """Interfaces, demo.py additions: honest-signed."""
+    home, passwords = signed_keys
+    result = demo.run_scenario("honest-signed", home, passwords, timeout=30.0)
+    assert result.completed is True
+    assert result.uploads == 5
+    assert result.sum_equals_true_sum is True
+    assert result.evidence_records == 0
+
+
+def test_an_attacked_signed_round_stops_and_leaves_five_records(signed_keys):
+    """Interfaces, demo.py additions: attack-evidence."""
+    home, passwords = signed_keys
+    result = demo.run_scenario("attack-evidence", home, passwords, timeout=30.0)
+    assert result.completed is False
+    assert result.uploads == 0
+    assert result.evidence_records == 5
+
+
+def test_an_unsigned_scenario_reports_no_number_of_records(signed_keys):
+    """Interfaces, demo.py additions: evidence_records is None."""
+    home, passwords = signed_keys
+    result = demo.run_scenario("honest", home, passwords, timeout=30.0)
+    assert result.evidence_records is None
+
+
+@pytest.mark.parametrize("name", SIGNED_SCENARIOS)
+def test_a_signed_scenario_without_the_server_password_is_a_value_error(signed_keys, name):
+    """Interfaces, demo.py additions: passwords[0] is required."""
+    home, passwords = signed_keys
+    without = {i: passwords[i] for i in IDS}
+    with pytest.raises(ValueError):
+        demo.run_scenario(name, home, without, timeout=30.0)
+
+
+def test_a_wrong_server_password_raises_and_leaves_no_process(signed_keys):
+    """Interfaces, demo.py additions: the server cannot start, and the rest is cleaned up."""
+    home, passwords = signed_keys
+    wrong = dict(passwords)
+    wrong[0] = secrets.token_urlsafe(16)
+    try:
+        with pytest.raises(demo.DemoError):
+            demo.run_scenario("honest-signed", home, wrong, timeout=20.0)
         assert child_processes(str(home)) == set()
     finally:
         for pid in child_processes(str(home)):

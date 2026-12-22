@@ -23,10 +23,24 @@ class MaliciousServer(Server):
     """A server that isolates one target. Only round_message_for differs."""
 
     def __init__(
-        self, weights, learning_rate, target_id, *, variant="suppression", expect_fingerprints=True
+        self,
+        weights,
+        learning_rate,
+        target_id,
+        *,
+        variant="suppression",
+        expect_fingerprints=True,
+        signing_key=None,
     ):
         """Take the arguments of Server, the client to attack and the kind of attack."""
-        super().__init__(weights, learning_rate, expect_fingerprints=expect_fingerprints)
+        # With a signing key this server signs each of its different messages, because the
+        # clients refuse an unsigned one. That is what gives them evidence (section 12a).
+        super().__init__(
+            weights,
+            learning_rate,
+            expect_fingerprints=expect_fingerprints,
+            signing_key=signing_key,
+        )
         if target_id not in CLIENT_IDS:
             raise ValueError("target id must be 1..5")
         if variant not in VARIANTS:

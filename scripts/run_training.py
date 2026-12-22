@@ -2,14 +2,13 @@
 
 import argparse
 import pathlib
-import signal
 import sys
 
 REPOSITORY = pathlib.Path(__file__).resolve().parents[1]
 # Lets the script run from any directory without installing the package.
 sys.path.insert(0, str(REPOSITORY / "src"))
 
-from secagg.demo import STOP_SIGNALS, DemoError, run_training
+from secagg.demo import DemoError, install_stop_handlers, run_training
 from secagg.enrol import default_home, read_passwords
 from secagg.params import N_CLIENTS
 
@@ -81,17 +80,6 @@ def write_plot(result, path: pathlib.Path) -> None:
     pyplot.close(figure)
 
 
-def stop_like_ctrl_c(signal_number, frame) -> None:
-    """Signal handler: raise the exception of Ctrl-C, so that run_training cleans up.
-
-    Without a handler these signals end the program at once and the processes stay behind.
-    A second signal is ignored, because it would interrupt the cleaning up.
-    """
-    for number in STOP_SIGNALS:
-        signal.signal(number, signal.SIG_IGN)
-    raise KeyboardInterrupt
-
-
 def run(args: argparse.Namespace) -> bool:
     """Train and print. Return True if all rounds completed and the two models agree."""
     # Checked first, so that a bad path does not waste a whole run.
@@ -113,8 +101,7 @@ def run(args: argparse.Namespace) -> bool:
 
 def main() -> int:
     args = parse_arguments()
-    for number in STOP_SIGNALS:
-        signal.signal(number, stop_like_ctrl_c)
+    install_stop_handlers()
     try:
         return 0 if run(args) else 1
     except (DemoError, OSError, ValueError) as error:

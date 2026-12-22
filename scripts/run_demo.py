@@ -2,7 +2,6 @@
 
 import argparse
 import pathlib
-import signal
 import sys
 
 # Lets the script run from any directory without installing the package.
@@ -11,13 +10,14 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 from secagg.data import IMAGE_SIDE, default_sample
 from secagg.demo import (
     SCENARIOS,
-    STOP_SIGNALS,
     DemoError,
     as_expected,
+    install_stop_handlers,
     render_image,
     run_scenario,
 )
 from secagg.enrol import default_home, read_passwords
+from secagg.errors import KeyFileError
 from secagg.params import CLIENT_IDS, N_CLIENTS
 
 DEFAULT_SCENARIOS = ["honest", "attack", "attack-defence-a", "attack-defence-b", "lr-attack"]
@@ -30,7 +30,7 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--home", type=pathlib.Path, default=default_home(),
                         help="directory of the key files and the roster (default: %(default)s)")
     parser.add_argument("--same-password", action="store_true",
-                        help="ask once; all five key files have the same password")
+                        help="ask once; all key files have the same password")
     # "extend" lets the option be repeated as well as given several names at once.
     parser.add_argument("--scenario", nargs="+", action="extend", choices=SCENARIOS,
                         metavar="NAME", help="one or more of: " + ", ".join(SCENARIOS))
@@ -85,6 +85,9 @@ def print_result(result, target: int) -> None:
     if result.reconstructed is not None:
         print(f"  Largest pixel error:          {result.reconstruction_error:.1e}")
         print_images(result.reconstructed, target)
+    if result.evidence_records is not None:
+        # A client writes a record only after checking it, and each file was checked again here.
+        print(f"  Evidence records:             {result.evidence_records} written and verified")
     print(f"  As the design expects:        {in_words(as_expected(result))}")
     print()
 
@@ -108,20 +111,13 @@ def print_table(results) -> None:
         ))
 
 
-def stop_like_ctrl_c(signal_number, frame) -> None:
-    """Signal handler: raise the exception of Ctrl-C, so that run_scenario cleans up.
-
-    Without a handler these signals end the program at once and the processes stay behind.
-    A second signal is ignored, because it would interrupt the cleaning up.
-    """
-    for number in STOP_SIGNALS:
-        signal.signal(number, signal.SIG_IGN)
-    raise KeyboardInterrupt
-
-
 def run(args: argparse.Namespace) -> bool:
     """Run the chosen scenarios. Return True if all of them gave the expected result."""
-    passwords = read_passwords(same_password=args.same_password, confirm=False)
+    # Only a signed scenario needs the server's password (section 12a).
+    with_server = any(SCENARIOS[name].signed for name in args.scenario)
+    passwords = read_passwords(
+        same_password=args.same_password, confirm=False, with_server=with_server
+    )
     results = []
     for number, name in enumerate(args.scenario, start=1):
         print(f"[{number}/{len(args.scenario)}] {name}: {SCENARIOS[name].title}", flush=True)
@@ -134,11 +130,10 @@ def run(args: argparse.Namespace) -> bool:
 
 def main() -> int:
     args = parse_arguments()
-    for number in STOP_SIGNALS:
-        signal.signal(number, stop_like_ctrl_c)
+    install_stop_handlers()
     try:
         return 0 if run(args) else 1
-    except (DemoError, OSError, ValueError) as error:
+    except (DemoError, KeyFileError, OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

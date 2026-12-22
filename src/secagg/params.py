@@ -7,6 +7,7 @@ Every client has these values built in.
 # --- parties
 N_CLIENTS = 5
 CLIENT_IDS = (1, 2, 3, 4, 5)
+SERVER_ID = 0                  # the server's id in an ABORT and in its own key file
 
 # --- asymmetric parts: about 128-bit strength
 DH_BYTES = 384                 # a 3072-bit Diffie-Hellman value, left-padded with zeros
@@ -33,6 +34,7 @@ LABEL_KEX = b"secagg/kex/v1"    # signed key advert
 LABEL_KEYS = b"secagg/keys/v1"  # key-list hash T
 LABEL_FP = b"secagg/fp/v1"      # signed fingerprint
 LABEL_MASK = b"secagg/mask/v1"  # HKDF info for a mask key
+LABEL_MODEL = b"secagg/model/v1"  # round message signed by the server (section 12a)
 
 # --- number encoding (section 8)
 MODULUS_BITS = 32
@@ -60,6 +62,9 @@ ROUNDMSG_BYTES = ROUNDMSG_HEADER_BYTES + 8 * D  # 203,656
 # DS-15: with weights this small and a sample in [0, 1] the update is always finite. So
 # whether a client aborts never depends on its private sample.
 WEIGHT_LIMIT = 1.0e6
+
+# --- evidence record (section 12a)
+EVIDENCE_MAGIC = b"SECAGG-EV-v1"
 
 # --- transport (section 4)
 MAX_FRAME_BYTES = 16 * 1024 * 1024

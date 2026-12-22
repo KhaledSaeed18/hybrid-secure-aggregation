@@ -362,3 +362,36 @@ def test_a_failed_overwrite_leaves_the_original_file_and_nothing_else(
     loaded = load_key_file(path, OWNER, password)
     assert private_der(loaded) == private_der(signing_keys[OWNER])
     assert list(tmp_path.iterdir()) == [path]
+
+
+# --- the server's key file (id 0)
+
+
+@pytest.fixture(scope="module")
+def server_saved(tmp_path_factory, outsider_key, password):
+    """The bytes of one key file written by save_key_file with the server's id."""
+    path = tmp_path_factory.mktemp("server-key") / "server.key"
+    save_key_file(path, outsider_key, params.SERVER_ID, password)
+    return path.read_bytes()
+
+
+def test_a_key_file_saved_with_the_server_id_loads_again(
+    tmp_path, server_saved, outsider_key, password
+):
+    """Interfaces, keys on disk: save_key_file and load_key_file accept the id 0."""
+    assert params.SERVER_ID == 0
+    assert server_saved[12] == 0
+    loaded = load_key_file(write(tmp_path, server_saved), params.SERVER_ID, password)
+    assert private_der(loaded) == private_der(outsider_key)
+
+
+def test_the_servers_key_file_does_not_load_as_a_client(tmp_path, server_saved, password):
+    """Design section 3: the id in the file must equal the expected id."""
+    with pytest.raises(KeyFileError):
+        load_key_file(write(tmp_path, server_saved), 1, password)
+
+
+def test_a_clients_key_file_does_not_load_as_the_server(tmp_path, saved, password):
+    """Design section 3: the id in the file must equal the expected id."""
+    with pytest.raises(KeyFileError):
+        load_key_file(write(tmp_path, saved), params.SERVER_ID, password)

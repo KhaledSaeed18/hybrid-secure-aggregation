@@ -26,8 +26,11 @@ import numpy as np
 from secagg.attack import ATTACKED_POSITIONS, reconstruct_input, recover_target_update
 from secagg.data import IMAGE_SIDE, default_sample
 from secagg.encoding import add_mod
+from secagg.enrol import load_roster, load_server_public_key
+from secagg.errors import ProtocolError
+from secagg.evidence import parse_evidence, verify_evidence
 from secagg.model import init_weights
-from secagg.params import CLIENT_IDS, N_CLIENTS
+from secagg.params import CLIENT_IDS, N_CLIENTS, SERVER_ID
 from secagg.training import TrainingHistory, history_from_sums, max_difference, train_plain
 
 SCRIPTS = pathlib.Path(__file__).resolve().parents[2] / "scripts"
@@ -61,6 +64,7 @@ class Scenario:
     attack: str | None  # None, "suppression" or "learning_rate"
     defence_a: bool
     defence_b: bool
+    signed: bool = False  # signed round messages and evidence (section 12a)
 
 
 SCENARIOS = {
@@ -76,6 +80,12 @@ SCENARIOS = {
     "lr-attack-defence-b": Scenario(
         "Learning-rate attack, defence B", "learning_rate", False, True
     ),
+    "honest-signed": Scenario(
+        "Honest server, signed round messages", None, True, True, signed=True
+    ),
+    "attack-evidence": Scenario(
+        "Suppression attack, signed round messages", "suppression", True, True, signed=True
+    ),
 }
 
 
@@ -90,6 +100,7 @@ class ScenarioResult:
     sum_equals_target_update: bool | None  # None when there is no sum or no attack
     reconstruction_error: float | None     # largest pixel error; None unless the attack worked
     reconstructed: np.ndarray | None       # the rebuilt 784 values, when available
+    evidence_records: int | None = None    # valid records written; None if not signed
 
 
 @dataclass(frozen=True)
@@ -125,13 +136,16 @@ def run_scenario(
         raise ValueError("target id must be 1 to 5")
     _check_passwords(passwords)
     scenario = SCENARIOS[name]
+    if scenario.signed and SERVER_ID not in passwords:
+        raise ValueError("a signed scenario also needs the server's password")
     deadline = time.monotonic() + timeout
 
     with _temporary_directory() as dump:
         server_lines = _run_processes(
-            _server_arguments(scenario, target_id, dump),
+            _server_arguments(scenario, target_id, home, dump),
             _client_options(scenario, dump),
             home, passwords, python, deadline, echo,
+            server_password=passwords[SERVER_ID] if scenario.signed else None,
         )
         uploads = None
         for line in server_lines:
@@ -139,7 +153,10 @@ def run_scenario(
                 uploads = int(match[1])
         if uploads is None:
             raise DemoError("the server ended without a result")
-        return _compare(name, target_id, uploads, pathlib.Path(dump))
+        result = _compare(name, target_id, uploads, pathlib.Path(dump))
+        if scenario.signed:
+            result.evidence_records = _count_evidence(pathlib.Path(dump), home)
+        return result
 
 
 def run_training(
@@ -186,8 +203,9 @@ def run_training(
 
 
 def _check_passwords(passwords: dict[int, str]) -> None:
-    if set(passwords) != set(CLIENT_IDS):
-        raise ValueError("passwords must hold exactly the client ids 1 to 5")
+    # The server's password may be there too. Only a signed scenario uses it.
+    if set(passwords) - {SERVER_ID} != set(CLIENT_IDS):
+        raise ValueError("passwords must hold the client ids 1 to 5, and 0 only for the server")
 
 
 def _load_sums(dump: pathlib.Path, rounds: int) -> list[np.ndarray]:
@@ -203,16 +221,20 @@ def _load_sums(dump: pathlib.Path, rounds: int) -> list[np.ndarray]:
 
 
 def _run_processes(
-    server_arguments, client_options, home, passwords, python, deadline, echo
+    server_arguments, client_options, home, passwords, python, deadline, echo,
+    *, server_password=None,
 ) -> list[str]:
     """Run one server and five clients to their end. Return the lines the server printed.
 
+    server_password is given only if the server signs, because only then does it read one.
     No process is left when this function ends, also when it ends with an exception.
     """
     processes = {}  # name -> process
     server_lines = []
     try:
-        _start(processes, SERVER, python, "run_server.py", server_arguments)
+        process = _start(processes, SERVER, python, "run_server.py", server_arguments)
+        if server_password is not None:
+            _send_password(process, server_password)
         for sender, line in _output_lines(processes, deadline):
             if echo is not None:
                 echo(f"{sender}: {line}")
@@ -258,13 +280,15 @@ def _signals_held_back():
             signal.raise_signal(arrived[0])  # now it does what the caller has set up
 
 
-def _server_arguments(scenario: Scenario, target_id: int, dump: str) -> list[str]:
+def _server_arguments(scenario: Scenario, target_id: int, home, dump: str) -> list[str]:
     """Return the command line of the server. Port 0: the system picks a free one."""
     arguments = ["--port", "0", "--learning-rate", str(LEARNING_RATE), "--dump", dump]
     if scenario.attack is not None:
         arguments += ["--attack", scenario.attack, "--target", str(target_id)]
     if not scenario.defence_b:
         arguments.append("--no-fingerprints")
+    if scenario.signed:
+        arguments += ["--signed", "--home", str(home)]
     return arguments
 
 
@@ -275,6 +299,8 @@ def _client_options(scenario: Scenario, dump: str) -> list[str]:
         options.append("--no-defence-a")
     if not scenario.defence_b:
         options.append("--no-defence-b")
+    if scenario.signed:
+        options += ["--signed", "--evidence", dump]
     return options
 
 
@@ -283,10 +309,17 @@ def _start_clients(processes, python, port, home, passwords, options) -> None:
     for client_id in CLIENT_IDS:
         arguments = ["--id", str(client_id), "--port", port, "--home", str(home), *options]
         process = _start(processes, f"client {client_id}", python, "run_client.py", arguments)
-        # DS-4: standard input only. Other programs can see arguments and environment.
-        # If the process has already ended, its exit status tells the reason later.
-        with contextlib.suppress(BrokenPipeError):
-            process.stdin.write(passwords[client_id].encode("utf-8") + b"\n")
+        _send_password(process, passwords[client_id])
+
+
+def _send_password(process: subprocess.Popen, password: str) -> None:
+    """Give a process its password on standard input.
+
+    DS-4: never in another way. Other programs can see arguments and environment.
+    """
+    # If the process has already ended, its exit status tells the reason later.
+    with contextlib.suppress(BrokenPipeError):
+        process.stdin.write(password.encode("utf-8") + b"\n")
 
 
 def _start(processes, name: str, python: str, script: str, arguments) -> subprocess.Popen:
@@ -402,9 +435,28 @@ def _compare(name: str, target_id: int, uploads: int, dump: pathlib.Path) -> Sce
     return result
 
 
+def _count_evidence(dump: pathlib.Path, home) -> int:
+    """Count the evidence records that hold for somebody who has only the public keys."""
+    roster = load_roster(home)
+    server_key = load_server_public_key(home)
+    valid = 0
+    for client_id in CLIENT_IDS:
+        file = dump / evidence_file_name(client_id, ROUND)
+        if not file.exists():
+            continue
+        with contextlib.suppress(ProtocolError):  # a malformed record does not count
+            valid += verify_evidence(parse_evidence(file.read_bytes()), server_key, roster)
+    return valid
+
+
 def as_expected(result: ScenarioResult) -> bool:
     """Say whether a result is the one that the table of section 11 gives."""
     scenario = SCENARIOS[result.scenario]
+    if scenario.signed:
+        # Section 12a: every client can prove the attack, and an honest server leaves nothing.
+        expected_records = 0 if scenario.attack is None else N_CLIENTS
+        if result.evidence_records != expected_records:
+            return False
     if scenario.attack is not None and scenario.defence_b:
         # The fingerprints differ, so every client stops before it uploads.
         return not result.completed and result.uploads == 0
@@ -423,6 +475,26 @@ def as_expected(result: ScenarioResult) -> bool:
     )
 
 
+# --- stopping
+
+
+def stop_like_ctrl_c(signal_number, frame) -> None:
+    """Signal handler: raise the exception of Ctrl-C, so that the processes are cleaned up.
+
+    Without a handler these signals end the program at once and the processes stay behind.
+    A second signal is ignored, because it would interrupt the cleaning up.
+    """
+    for number in STOP_SIGNALS:
+        signal.signal(number, signal.SIG_IGN)
+    raise KeyboardInterrupt
+
+
+def install_stop_handlers() -> None:
+    """Make SIGTERM and SIGHUP act like Ctrl-C. run_demo.py and run_training.py call this."""
+    for number in STOP_SIGNALS:
+        signal.signal(number, stop_like_ctrl_c)
+
+
 # --- text output
 
 
@@ -434,6 +506,11 @@ def uploads_line(round_no: int, uploads: int) -> str:
 def listening_line(port: int) -> str:
     """Return the line that LISTENING_LINE reads. The server script prints it."""
     return f"listening on 127.0.0.1 port {port}"
+
+
+def evidence_file_name(client_id: int, round_no: int) -> str:
+    """Return the name of an evidence file. The client script writes it."""
+    return f"evidence-client{client_id}-round{round_no}.bin"
 
 
 def save_dump(path: pathlib.Path, array: np.ndarray) -> None:

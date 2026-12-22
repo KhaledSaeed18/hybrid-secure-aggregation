@@ -9,6 +9,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
 from secagg.attack import VARIANTS, MaliciousServer
 from secagg.demo import listening_line, save_dump, uploads_line
+from secagg.enrol import default_home, load_server_key, read_password
+from secagg.errors import KeyFileError
 from secagg.model import init_weights
 from secagg.net import open_listener, serve
 from secagg.params import CLIENT_IDS
@@ -24,6 +26,12 @@ def parse_arguments() -> argparse.Namespace:
                         help="the client to attack (used only with --attack)")
     parser.add_argument("--no-fingerprints", action="store_true",
                         help="use this when the clients run with --no-defence-b")
+    parser.add_argument("--signed", action="store_true",
+                        help="sign every round message; the password of the server's key is "
+                        "asked for at the terminal, or read as one line from standard input")
+    parser.add_argument("--home", type=pathlib.Path, default=default_home(),
+                        help="directory of the server's key, used only with --signed "
+                        "(default: %(default)s)")
     parser.add_argument("--seed", type=int, default=0, help="seed of the starting weights")
     parser.add_argument("--learning-rate", type=float, default=0.1)
     parser.add_argument("--dump", type=pathlib.Path, metavar="DIR",
@@ -39,10 +47,15 @@ def build_server(args: argparse.Namespace) -> Server:
     """Build the honest server, or the malicious one if an attack was chosen."""
     weights = init_weights(args.seed)
     expect_fingerprints = not args.no_fingerprints
+    signing_key = None
+    if args.signed:
+        signing_key = load_server_key(args.home, read_password("Password for the server: "))
     if args.attack is None:
-        return Server(weights, args.learning_rate, expect_fingerprints=expect_fingerprints)
+        return Server(weights, args.learning_rate, expect_fingerprints=expect_fingerprints,
+                      signing_key=signing_key)
     return MaliciousServer(weights, args.learning_rate, args.target,
-                           variant=args.attack, expect_fingerprints=expect_fingerprints)
+                           variant=args.attack, expect_fingerprints=expect_fingerprints,
+                           signing_key=signing_key)
 
 
 def run(args: argparse.Namespace) -> None:
@@ -63,7 +76,7 @@ def main() -> int:
     args = parse_arguments()
     try:
         run(args)
-    except (OSError, OverflowError, ValueError) as error:  # OverflowError: port too large
+    except (KeyFileError, OSError, OverflowError, ValueError) as error:  # OverflowError: bad port
         print(f"error: {error}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

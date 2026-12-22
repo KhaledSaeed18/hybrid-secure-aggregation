@@ -9,6 +9,7 @@ import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import dh, padding
 
+from secagg import kex
 from secagg.errors import ProtocolError
 from secagg.group15 import G, P
 from secagg.kex import (
@@ -426,3 +427,29 @@ def test_an_advert_cannot_be_made_for_a_round_or_id_out_of_range(
         make_advert(round_no, client_id, new_dh_key(), signing_keys[3])
     with pytest.raises(ValueError):
         advert_signed_bytes(round_no, client_id, pubs[3])
+
+
+# --- the public value of an advert (interfaces, "params.py and kex.py (additions)")
+
+
+def test_advert_public_value_is_bytes_9_to_393_of_a_real_advert(signing_keys):
+    """Interfaces, kex.advert_public_value: the 384 bytes of the DH public value."""
+    key = new_dh_key()
+    advert = make_advert(ROUND, 3, key, signing_keys[3])
+    value = kex.advert_public_value(advert)
+    assert value == advert[9:393]
+    assert value == dh_public_bytes(key)
+
+
+@pytest.mark.parametrize("length", [776, 778])
+def test_advert_public_value_refuses_a_body_of_the_wrong_length(length):
+    """Interfaces, kex.advert_public_value: ProtocolError unless len(body) == 777."""
+    with pytest.raises(ProtocolError):
+        kex.advert_public_value(bytes(length))
+
+
+def test_advert_public_value_does_not_check_the_signature(signing_keys):
+    """Interfaces, kex.advert_public_value: no signature check."""
+    advert = make_advert(ROUND, 3, new_dh_key(), signing_keys[3])
+    damaged = advert[:-1] + bytes([advert[-1] ^ 1])
+    assert kex.advert_public_value(damaged) == advert[9:393]

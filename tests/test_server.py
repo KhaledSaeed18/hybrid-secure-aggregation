@@ -3,10 +3,16 @@
 The server does not verify signatures, so the bodies here carry random bytes where a
 client would put public values, hashes and signatures. No client is needed.
 """
+import hashlib
+
 import numpy as np
 import pytest
 
+from secagg.attack import MaliciousServer
 from secagg.encoding import add_mod, decode_sum
+from secagg.evidence import verify_model
+from secagg.identity import generate_signing_key
+from secagg.kex import key_list_hash
 from secagg.model import flatten, init_weights
 from secagg.roundmsg import RoundMessage, encode, parse
 from secagg.server import Server, ServerState
@@ -418,3 +424,96 @@ def test_a_body_shorter_than_a_round_number_aborts_the_round(step, msg_type, len
     server = server_at(step)
     body = (ROUND - 1).to_bytes(8, "big")[:length]
     assert_aborted(server, server.handle(1, msg_type, body))
+
+
+# --- signed round messages (design section 12a; interfaces, "server.py and client.py")
+
+SIGNED_ROUNDMSG_BYTES = 204_040
+ROUNDMSG_BYTES = 203_656
+SIGNED_FINGERPRINT_BYTES = 841
+
+
+@pytest.fixture(scope="module")
+def server_signing_key():
+    """One signing key for the server, generated once for this file."""
+    return generate_signing_key()
+
+
+def signed_entry(client_id):
+    """A FINGERPRINT body of 841 bytes: the server does not look inside."""
+    filler = np.random.default_rng(400 + client_id).bytes(SIGNED_FINGERPRINT_BYTES - 9)
+    return header(ROUND, client_id) + filler
+
+
+def round_messages(server):
+    """Start a round, send the five adverts, return the ROUND_MSG body of each client."""
+    server.start_round(ROUND)
+    sent = send_all(server, MsgType.KEY_ADVERT, advert)
+    assert [sent[c][1][0] for c in IDS] == [MsgType.ROUND_MSG] * 5
+    return {client_id: sent[client_id][1][1] for client_id in IDS}
+
+
+def signed_by_server(body, public_key):
+    """Whether the last 384 bytes sign the rest of a ROUND_MSG body for this key list."""
+    t = key_list_hash(ROUND, {c: advert(c)[9:393] for c in IDS})
+    h = hashlib.sha256(body[:-384]).digest()
+    return verify_model(ROUND, t, h, body[-384:], public_key)
+
+
+def test_without_a_signing_key_the_round_message_is_not_signed():
+    """Interfaces: a Server without signing_key behaves as before."""
+    server = make_server()
+    bodies = round_messages(server)
+    for client_id in IDS:
+        assert len(bodies[client_id]) == ROUNDMSG_BYTES
+        assert bodies[client_id] == server.round_message_for(client_id)
+
+
+@pytest.mark.parametrize("expect_fingerprints", [True, False])
+def test_a_signing_server_appends_its_signature_to_the_round_message(
+    server_signing_key, expect_fingerprints
+):
+    """Design section 12a: the message of client c, then the signature over r, T and h."""
+    server = make_server(signing_key=server_signing_key, expect_fingerprints=expect_fingerprints)
+    bodies = round_messages(server)
+    for client_id in IDS:
+        body = bodies[client_id]
+        assert len(body) == SIGNED_ROUNDMSG_BYTES
+        assert body[:ROUNDMSG_BYTES] == server.round_message_for(client_id)
+        assert signed_by_server(body, server_signing_key.public_key())
+
+
+def test_a_signing_server_relays_the_long_fingerprints_in_id_order(server_signing_key):
+    """Interfaces: 841-byte bodies are relayed unchanged as a list of 4205 bytes."""
+    server = make_server(signing_key=server_signing_key)
+    round_messages(server)
+    sent = send_all(server, MsgType.FINGERPRINT, signed_entry)
+    body = b"".join(signed_entry(client_id) for client_id in IDS)
+    assert len(body) == 4205
+    assert sent == {client_id: [(MsgType.FINGERPRINT_LIST, body)] for client_id in IDS}
+    assert server.state == ServerState.WAIT_UPDATES
+
+
+def test_a_signing_server_aborts_on_a_short_fingerprint(server_signing_key):
+    """Interfaces: with signing_key a 457-byte FINGERPRINT is a failed check."""
+    server = make_server(signing_key=server_signing_key)
+    round_messages(server)
+    assert_aborted(server, server.handle(1, MsgType.FINGERPRINT, fingerprint_entry(1)))
+
+
+def test_a_server_without_a_signing_key_aborts_on_a_long_fingerprint():
+    """Interfaces: without signing_key a FINGERPRINT has 457 bytes."""
+    server = server_at("fingerprints")
+    assert_aborted(server, server.handle(1, MsgType.FINGERPRINT, signed_entry(1)))
+
+
+def test_a_malicious_server_signs_each_of_its_different_messages(server_signing_key):
+    """Interfaces: MaliciousServer inherits the signing."""
+    server = MaliciousServer(
+        init_weights(1), LEARNING_RATE, 1, signing_key=server_signing_key
+    )
+    bodies = round_messages(server)
+    assert bodies[1][:ROUNDMSG_BYTES] != bodies[2][:ROUNDMSG_BYTES]
+    for client_id in (1, 2):
+        assert len(bodies[client_id]) == SIGNED_ROUNDMSG_BYTES
+        assert signed_by_server(bodies[client_id], server_signing_key.public_key())

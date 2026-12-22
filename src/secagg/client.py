@@ -12,7 +12,13 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from secagg.encoding import decode_sum, encode_update
 from secagg.errors import ProtocolError
-from secagg.fingerprints import check_fingerprint_list, make_fingerprint
+from secagg.evidence import (
+    SIGNED_FINGERPRINT_BYTES,
+    SIGNED_ROUNDMSG_BYTES,
+    find_evidence,
+    verify_model,
+)
+from secagg.fingerprints import FINGERPRINT_BYTES, check_fingerprint_list, make_fingerprint
 from secagg.identity import Roster, public_key_to_der
 from secagg.kex import (
     ROUND_BYTES,
@@ -24,7 +30,7 @@ from secagg.kex import (
 )
 from secagg.masks import apply_masks, derive_mask_key, mask_vector
 from secagg.model import compute_update
-from secagg.params import CLIENT_IDS, D, N_IN, N_OUT
+from secagg.params import CLIENT_IDS, D, N_CLIENTS, N_IN, N_OUT, ROUNDMSG_BYTES
 from secagg.roundmsg import fingerprint, parse
 from secagg.wire import MsgType, bytes_to_vector, pack_id, pack_round, vector_to_bytes
 
@@ -79,8 +85,13 @@ class Client:
         *,
         defence_a: bool = True,
         defence_b: bool = True,
+        server_key: rsa.RSAPublicKey | None = None,
     ):
-        """Check the local configuration. Raises ValueError if any part of it is wrong."""
+        """Check the local configuration. Raises ValueError if any part of it is wrong.
+
+        With server_key, the client accepts only round messages signed by the server and
+        keeps evidence of different ones (section 12a).
+        """
         if client_id not in CLIENT_IDS:
             raise ValueError("client id must be 1 to 5")
         # With a wrong key, the other clients would reject everything this client signs.
@@ -88,11 +99,14 @@ class Client:
         if own_public != public_key_to_der(roster.public_key(client_id)):
             raise ValueError("the signing key does not match the roster entry")
         _check_sample(sample)
+        if server_key is not None and not isinstance(server_key, rsa.RSAPublicKey):
+            raise ValueError("the server key must be an RSA public key")
 
         self.client_id = client_id
         # DS-1: the switches are set here and nowhere else, so no message can change them.
         self.defence_a = defence_a
         self.defence_b = defence_b
+        self._server_key = server_key  # DS-1 and DS-5: also only from here
         self._signing_key = signing_key
         self._roster = roster  # DS-5: from our own disk, never from the network
         self._x = sample[0].copy()  # a copy, so the caller cannot change it later
@@ -105,6 +119,7 @@ class Client:
         self.uploaded = False
         self.abort_reason = None
         self.encoded_update = None  # test-only hook (section 8); never sent
+        self.evidence = None  # public data, so it is kept after an abort (section 12a)
         self._erase_round()
 
     # --- the two entry points
@@ -172,6 +187,7 @@ class Client:
         self.last_round = round_no
         self.uploaded = False
         self.encoded_update = None
+        self.evidence = None
         self._dh_key = new_dh_key()  # new in every round, so every mask key is new (DS-9)
         self._own_advert = make_advert(
             round_no, self.client_id, self._dh_key, self._signing_key
@@ -194,8 +210,18 @@ class Client:
         DS-6: both calls get the same received bytes and nothing is encoded again. So h
         stands for exactly the message that we train on.
         """
+        if self._server_key is not None:
+            if len(body) != SIGNED_ROUNDMSG_BYTES:
+                raise ProtocolError("the signed round message has the wrong length")
+            # From here on, body is the round message alone, as without the extension.
+            body, self._server_signature = body[:ROUNDMSG_BYTES], body[ROUNDMSG_BYTES:]
         self._h = fingerprint(body)
         self._round_msg = parse(body, self.last_round)
+        # Section 12a: the server must have signed our own h and T, not values it names.
+        if self._server_key is not None and not verify_model(
+            self.last_round, self._t, self._h, self._server_signature, self._server_key
+        ):
+            raise ProtocolError("the round message has an invalid server signature")
         if not self.defence_b:
             return self._upload()
         # Step 3, first half: tell the other clients, signed, what we received.
@@ -203,7 +229,10 @@ class Client:
             self.last_round, self.client_id, self._h, self._t, self._signing_key
         )
         self.state = ClientState.WAIT_FP_LIST
-        return [(MsgType.FINGERPRINT, self._own_fingerprint)]
+        entry = self._own_fingerprint
+        if self._server_key is not None:
+            entry += self._server_signature  # so that the others can keep it as evidence
+        return [(MsgType.FINGERPRINT, entry)]
 
     def _on_fingerprint_list(self, body: bytes) -> Outgoing:
         """Step 3, second half: upload only if all five clients signed our h and our T.
@@ -211,6 +240,9 @@ class Client:
         The check raises on any difference, so the upload cannot be reached without it.
         After an upload it would be too late to notice an attack.
         """
+        if self._server_key is not None:
+            # First, because the check below ends the round when an entry differs.
+            body = self._keep_evidence(body)
         check_fingerprint_list(
             body,
             self.last_round,
@@ -221,6 +253,32 @@ class Client:
             self._roster,
         )
         return self._upload()
+
+    def _keep_evidence(self, body: bytes) -> bytes:
+        """Look for evidence in a signed fingerprint list and store it (section 12a).
+
+        Returns the list without the server's signatures, for the check of defence B.
+        """
+        if len(body) != N_CLIENTS * SIGNED_FINGERPRINT_BYTES:
+            raise ProtocolError("the signed fingerprint list has the wrong length")
+        entries = []
+        for index in range(N_CLIENTS):
+            entry = body[index * SIGNED_FINGERPRINT_BYTES : (index + 1) * SIGNED_FINGERPRINT_BYTES]
+            entries.append((entry[:FINGERPRINT_BYTES], entry[FINGERPRINT_BYTES:]))
+        plain_list = b"".join(fingerprint_body for fingerprint_body, _ in entries)
+
+        # Our own statement comes from our memory, not from the server, which could have
+        # changed it to spoil the record.
+        entries[self.client_id - 1] = (self._own_fingerprint, self._server_signature)
+        # DS-16: the result is only stored. Even an unexpected error must not change what the
+        # client does, so every exception is caught here, unlike in handle.
+        try:
+            self.evidence = find_evidence(
+                self.last_round, self.client_id, entries, self._server_key, self._roster
+            )
+        except Exception:
+            self.evidence = None
+        return plain_list
 
     def _on_result(self, body: bytes) -> Outgoing:
         """Step 5: decode the sum. Its value cannot be checked (section 1, not goals)."""
@@ -291,3 +349,4 @@ class Client:
         self._h = None
         self._round_msg = None
         self._own_fingerprint = None
+        self._server_signature = None

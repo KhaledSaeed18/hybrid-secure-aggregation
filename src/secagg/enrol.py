@@ -2,6 +2,7 @@
 
 The setup step stands in for a public key infrastructure: it writes the five encrypted
 key files and the roster of public keys that every client reads from its own disk (DS-5).
+On request it also creates the server's signing key (section 12a).
 """
 
 import getpass
@@ -13,9 +14,14 @@ import tempfile
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from secagg.errors import KeyFileError
-from secagg.identity import Roster, generate_signing_key, public_key_to_der
+from secagg.identity import (
+    Roster,
+    generate_signing_key,
+    public_key_from_der,
+    public_key_to_der,
+)
 from secagg.keystore import load_key_file, save_key_file
-from secagg.params import CLIENT_IDS
+from secagg.params import CLIENT_IDS, SERVER_ID
 
 HOME_VARIABLE = "SECAGG_HOME"
 MIN_PASSWORD_LENGTH = 8
@@ -40,6 +46,16 @@ def roster_path(home) -> pathlib.Path:
     return pathlib.Path(home) / "roster.json"
 
 
+def server_key_path(home) -> pathlib.Path:
+    """Return the path of the server's encrypted key file."""
+    return pathlib.Path(home) / "server.key"
+
+
+def server_public_path(home) -> pathlib.Path:
+    """Return the path of the server's public key."""
+    return pathlib.Path(home) / "server.pub"
+
+
 def _open_to_others(home: pathlib.Path) -> bool:
     """Say whether group or others have any access. Raises OSError if home is missing."""
     return bool(home.stat().st_mode & 0o077)
@@ -48,18 +64,24 @@ def _open_to_others(home: pathlib.Path) -> bool:
 def create_keys(home, passwords: dict[int, str], *, overwrite: bool = False) -> Roster:
     """Generate five signing keys and write five encrypted key files and the roster.
 
-    Everything is checked before the first write. The six files are then prepared in a
+    If `passwords` also holds SERVER_ID, the server gets a key file and a public key file
+    as well (section 12a).
+
+    Everything is checked before the first write. The files are then prepared in a
     temporary directory inside `home`, so an error during preparation (a full disk, for
     example) changes no existing file. After that they are moved into place one by one. Each
-    move is atomic, so no file is ever half written, but the six moves together are not: if
+    move is atomic, so no file is ever half written, but the moves together are not: if
     the program is stopped between two of them, old and new files are mixed.
     """
     home = pathlib.Path(home)
-    if set(passwords) != set(CLIENT_IDS):
-        raise ValueError("passwords must hold exactly the client ids 1 to 5")
+    with_server = SERVER_ID in passwords
+    if set(passwords) - {SERVER_ID} != set(CLIENT_IDS):
+        raise ValueError("passwords must hold the client ids 1 to 5, and 0 only for the server")
     if any(len(password) < MIN_PASSWORD_LENGTH for password in passwords.values()):
         raise ValueError(f"each password must have at least {MIN_PASSWORD_LENGTH} characters")
     targets = [key_file_path(home, client_id) for client_id in CLIENT_IDS] + [roster_path(home)]
+    if with_server:
+        targets += [server_key_path(home), server_public_path(home)]
     if not overwrite:
         for target in targets:
             if target.exists():
@@ -74,6 +96,12 @@ def create_keys(home, passwords: dict[int, str], *, overwrite: bool = False) -> 
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     keys = {client_id: generate_signing_key() for client_id in CLIENT_IDS}
     roster = Roster({client_id: key.public_key() for client_id, key in keys.items()})
+    if with_server:
+        server_key = generate_signing_key()
+        server_public = public_key_to_der(server_key.public_key())
+        # As in the roster: a party with the same key could sign for the other one.
+        if any(server_public == public_key_to_der(key.public_key()) for key in keys.values()):
+            raise ValueError("the server and a client have the same public key")
 
     # Inside home, because a move is one step only within one file system.
     with tempfile.TemporaryDirectory(dir=home, prefix=".setup-") as staging:
@@ -81,25 +109,33 @@ def create_keys(home, passwords: dict[int, str], *, overwrite: bool = False) -> 
             path = key_file_path(staging, client_id)
             save_key_file(path, keys[client_id], client_id, passwords[client_id])
         roster.save(roster_path(staging))
+        if with_server:
+            path = server_key_path(staging)
+            save_key_file(path, server_key, SERVER_ID, passwords[SERVER_ID])
+            server_public_path(staging).write_bytes(server_public)
         for target in targets:
             os.replace(pathlib.Path(staging) / target.name, target)
     return roster
+
+
+def load_roster(home) -> Roster:
+    """Load the public keys of the five clients. Every failure raises KeyFileError."""
+    try:
+        # Whoever can write to the directory could replace the roster, which we trust (DS-5).
+        if _open_to_others(pathlib.Path(home)):
+            raise KeyFileError("the key directory is accessible by group or others")
+        return Roster.load(roster_path(home))
+    except OSError as error:
+        raise KeyFileError("cannot read the roster file") from error
+    except ValueError as error:
+        raise KeyFileError(f"malformed roster file: {error}") from error
 
 
 def load_identity(home, client_id: int, password: str) -> tuple[rsa.RSAPrivateKey, Roster]:
     """Load a client's private key and the roster. Every failure raises KeyFileError."""
     if client_id not in CLIENT_IDS:
         raise KeyFileError("client id must be 1 to 5")
-    try:
-        # Whoever can write to the directory could replace the roster, which we trust (DS-5).
-        if _open_to_others(pathlib.Path(home)):
-            raise KeyFileError("the key directory is accessible by group or others")
-        roster = Roster.load(roster_path(home))
-    except OSError as error:
-        raise KeyFileError("cannot read the roster file") from error
-    except ValueError as error:
-        raise KeyFileError(f"malformed roster file: {error}") from error
-
+    roster = load_roster(home)
     private_key = load_key_file(key_file_path(home, client_id), client_id, password)
     # Section 3: the key must be the one the other clients know. Otherwise they would
     # reject everything this client signs.
@@ -107,6 +143,31 @@ def load_identity(home, client_id: int, password: str) -> tuple[rsa.RSAPrivateKe
     if own_public != public_key_to_der(roster.public_key(client_id)):
         raise KeyFileError("the private key does not match the roster")
     return private_key, roster
+
+
+def load_server_public_key(home) -> rsa.RSAPublicKey:
+    """Load the server's public key. Every failure raises KeyFileError.
+
+    Like the roster it comes from our own disk, never from the server (DS-5).
+    """
+    try:
+        if _open_to_others(pathlib.Path(home)):
+            raise KeyFileError("the key directory is accessible by group or others")
+        return public_key_from_der(server_public_path(home).read_bytes())
+    except OSError as error:
+        raise KeyFileError("cannot read the server's public key file") from error
+    except ValueError as error:
+        raise KeyFileError(f"malformed server public key file: {error}") from error
+
+
+def load_server_key(home, password: str) -> rsa.RSAPrivateKey:
+    """Load the server's private signing key. Every failure raises KeyFileError."""
+    public_key = load_server_public_key(home)
+    private_key = load_key_file(server_key_path(home), SERVER_ID, password)
+    # The clients check with server.pub, so they would refuse anything this key signs.
+    if public_key_to_der(private_key.public_key()) != public_key_to_der(public_key):
+        raise KeyFileError("the server's private key does not match its public key")
+    return private_key
 
 
 def read_password(prompt: str) -> str:
@@ -134,8 +195,12 @@ def read_password(prompt: str) -> str:
     return password
 
 
-def read_passwords(*, same_password: bool, confirm: bool) -> dict[int, str]:
+def read_passwords(
+    *, same_password: bool, confirm: bool, with_server: bool = False
+) -> dict[int, str]:
     """Read the passwords of the five clients, or one password for all of them.
+
+    With with_server, the server's password is read last, or is the common one too.
 
     With confirm, each one is typed twice at a terminal, because a typing error in a new
     password would lock the key file. Piped input has no typing errors and is read once.
@@ -148,6 +213,12 @@ def read_passwords(*, same_password: bool, confirm: bool) -> dict[int, str]:
         return password
 
     if same_password:
-        password = read_one("all five clients")
-        return {client_id: password for client_id in CLIENT_IDS}
-    return {client_id: read_one(f"client {client_id}") for client_id in CLIENT_IDS}
+        password = read_one("all five clients" + (" and the server" if with_server else ""))
+        passwords = {client_id: password for client_id in CLIENT_IDS}
+        if with_server:
+            passwords[SERVER_ID] = password
+        return passwords
+    passwords = {client_id: read_one(f"client {client_id}") for client_id in CLIENT_IDS}
+    if with_server:
+        passwords[SERVER_ID] = read_one("the server")
+    return passwords

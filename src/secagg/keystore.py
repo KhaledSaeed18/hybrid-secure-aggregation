@@ -1,7 +1,8 @@
 """Encrypted storage of the RSA private key (specification, section 3).
 
 DS-3: a private key exists on disk only inside the file written here. Layout:
-magic(12) | client id(1) | iterations(4) | salt(16) | nonce(12) | ciphertext and tag
+magic(12) | id(1) | iterations(4) | salt(16) | nonce(12) | ciphertext and tag
+The id is that of the client, or 0 for the server's key (section 12a).
 """
 
 import contextlib
@@ -24,6 +25,7 @@ from secagg.params import (
     PBKDF2_ITERATIONS,
     PBKDF2_MAX_ITERATIONS,
     PBKDF2_SALT_BYTES,
+    SERVER_ID,
 )
 
 # The first four header fields, big-endian without padding. They are the associated data.
@@ -90,8 +92,8 @@ def save_key_file(path, private_key: rsa.RSAPrivateKey, client_id: int, password
     is readable but cannot be changed without failing the tag. Salt and nonce are new on
     every write, because GCM is broken if a key and nonce pair is ever used twice.
     """
-    if client_id not in CLIENT_IDS:
-        raise ValueError("client id must be 1 to 5")
+    if client_id != SERVER_ID and client_id not in CLIENT_IDS:
+        raise ValueError("the id must be 1 to 5, or 0 for the server")
     # Unencrypted here only because the whole encoding is encrypted by AES-GCM below.
     der = private_key.private_bytes(
         serialization.Encoding.DER,
@@ -127,7 +129,7 @@ def load_key_file(path, expected_id: int, password: str) -> rsa.RSAPrivateKey:
     _, client_id, iterations, salt = _HEADER.unpack(header)
 
     if client_id != expected_id:
-        raise KeyFileError("the key file belongs to another client")
+        raise KeyFileError("the key file belongs to another party")
     if not PBKDF2_ITERATIONS <= iterations <= PBKDF2_MAX_ITERATIONS:
         raise KeyFileError("iteration count out of range")
 

@@ -8,6 +8,7 @@ import stat
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from secagg import enrol
@@ -239,3 +240,193 @@ def test_load_identity_refuses_a_home_that_others_can_access(home_copy, password
             enrol.load_identity(home_copy, 1, password)
     finally:
         home_copy.chmod(0o700)
+
+
+# --- the server's key (interfaces, keys on disk and scripts)
+
+SERVER = 0
+ALL_IDS = (SERVER, *IDS)
+SERVER_FILES = {"server.key", "server.pub"}
+
+
+def make_server_home(base):
+    """(home, passwords, roster) of one set of keys with a server key."""
+    home = base / "home"
+    passwords = {i: secrets.token_urlsafe(16) for i in ALL_IDS}
+    roster = enrol.create_keys(home, passwords)
+    return home, passwords, roster
+
+
+@pytest.fixture(scope="module")
+def with_server(tmp_path_factory):
+    return make_server_home(tmp_path_factory.mktemp("enrol-server"))
+
+
+@pytest.fixture(scope="module")
+def other_server(tmp_path_factory):
+    """A second, unrelated set of keys with a server key."""
+    return make_server_home(tmp_path_factory.mktemp("enrol-other-server"))
+
+
+@pytest.fixture
+def server_copy(with_server, tmp_path):
+    """A private copy of the key directory with a server key that a test may damage."""
+    target = tmp_path / "server-copy"
+    shutil.copytree(with_server[0], target)
+    return target
+
+
+def test_the_server_key_file_is_named_server_key(tmp_path):
+    """Interfaces, keys on disk: server_key_path."""
+    assert enrol.server_key_path(tmp_path) == tmp_path / "server.key"
+
+
+def test_the_server_public_key_file_is_named_server_pub(tmp_path):
+    """Interfaces, keys on disk: server_public_path."""
+    assert enrol.server_public_path(tmp_path) == tmp_path / "server.pub"
+
+
+def test_create_keys_with_a_server_password_writes_the_server_files_too(with_server):
+    """Interfaces, keys on disk: create_keys with the ids 0..5."""
+    assert {path.name for path in with_server[0].iterdir()} == FILE_NAMES | SERVER_FILES
+
+
+def test_the_server_key_file_has_mode_0600(with_server):
+    """Interfaces, keys on disk: server.key has mode 0600."""
+    path = enrol.server_key_path(with_server[0])
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_create_keys_without_a_server_password_writes_no_server_file(created):
+    """Interfaces, keys on disk: the server's key is made only when passwords holds id 0."""
+    assert not enrol.server_key_path(created[0]).exists()
+    assert not enrol.server_public_path(created[0]).exists()
+
+
+@pytest.mark.parametrize("ids", [(0, 1, 2, 3, 4), (0, 1, 2, 3, 4, 5, 6), (0,)],
+                         ids=["zero_to_four", "zero_to_six", "server_only"])
+def test_create_keys_refuses_other_sets_of_ids_that_hold_the_server(tmp_path, ids):
+    """Interfaces, keys on disk: passwords hold exactly ids 1..5 or exactly 0..5."""
+    passwords = {i: secrets.token_urlsafe(16) for i in ids}
+    with pytest.raises(ValueError):
+        enrol.create_keys(tmp_path / "home", passwords)
+
+
+def test_create_keys_refuses_a_server_password_of_seven_characters(tmp_path):
+    """Interfaces, keys on disk: each password has at least 8 characters."""
+    passwords = {i: secrets.token_urlsafe(16) for i in ALL_IDS}
+    passwords[SERVER] = secrets.token_urlsafe(16)[:7]
+    with pytest.raises(ValueError):
+        enrol.create_keys(tmp_path / "home", passwords)
+
+
+@pytest.mark.parametrize("name", sorted(SERVER_FILES))
+def test_one_existing_server_file_stops_create_keys_before_it_writes(home_copy, name):
+    """Interfaces, keys on disk: the existence check covers the two server files."""
+    (home_copy / name).write_bytes(b"already here")
+    before = contents(home_copy)
+    passwords = {i: secrets.token_urlsafe(16) for i in ALL_IDS}
+    with pytest.raises(FileExistsError):
+        enrol.create_keys(home_copy, passwords, overwrite=False)
+    assert contents(home_copy) == before
+
+
+def test_load_server_key_returns_the_private_half_of_the_server_public_key(with_server):
+    """Interfaces, keys on disk: load_server_key and load_server_public_key agree."""
+    home, passwords, _ = with_server
+    key = enrol.load_server_key(home, passwords[SERVER])
+    assert isinstance(key, rsa.RSAPrivateKey)
+    assert public_key_to_der(key.public_key()) == public_key_to_der(
+        enrol.load_server_public_key(home))
+
+
+def test_server_pub_holds_the_der_public_key_of_the_server(with_server):
+    """Interfaces, keys on disk: server.pub is the DER SubjectPublicKeyInfo."""
+    home, passwords, _ = with_server
+    key = enrol.load_server_key(home, passwords[SERVER])
+    assert enrol.server_public_path(home).read_bytes() == public_key_to_der(key.public_key())
+
+
+def test_the_server_public_key_differs_from_all_five_client_keys(with_server):
+    """Interfaces, keys on disk: the server's key is its own."""
+    home, _, roster = with_server
+    server = public_key_to_der(enrol.load_server_public_key(home))
+    assert server not in {public_key_to_der(roster.public_key(i)) for i in IDS}
+
+
+def test_a_wrong_server_password_is_a_key_file_error(with_server):
+    """Interfaces, keys on disk: load_server_key raises KeyFileError on any failure."""
+    with pytest.raises(KeyFileError):
+        enrol.load_server_key(with_server[0], secrets.token_urlsafe(16))
+
+
+@pytest.mark.parametrize("name", sorted(SERVER_FILES))
+def test_load_server_key_with_a_missing_server_file_is_a_key_file_error(
+    server_copy, with_server, name
+):
+    """Interfaces, keys on disk: load_server_key needs server.key and server.pub."""
+    (server_copy / name).unlink()
+    with pytest.raises(KeyFileError):
+        enrol.load_server_key(server_copy, with_server[1][SERVER])
+
+
+def test_a_server_key_that_does_not_match_server_pub_is_a_key_file_error(
+    server_copy, with_server, other_server
+):
+    """Interfaces, keys on disk: the key must match server.pub."""
+    shutil.copyfile(enrol.server_public_path(other_server[0]),
+                    enrol.server_public_path(server_copy))
+    with pytest.raises(KeyFileError):
+        enrol.load_server_key(server_copy, with_server[1][SERVER])
+
+
+def test_a_client_key_file_in_place_of_the_server_key_is_a_key_file_error(
+    server_copy, with_server
+):
+    """Design section 3: the password is right for the file, but its id is a client's."""
+    shutil.copyfile(enrol.key_file_path(server_copy, 1), enrol.server_key_path(server_copy))
+    with pytest.raises(KeyFileError):
+        enrol.load_server_key(server_copy, with_server[1][1])
+
+
+def test_load_server_key_refuses_a_home_that_others_can_access(server_copy, with_server):
+    """Interfaces, keys on disk: the directory check of load_identity."""
+    server_copy.chmod(0o755)
+    try:
+        with pytest.raises(KeyFileError):
+            enrol.load_server_key(server_copy, with_server[1][SERVER])
+    finally:
+        server_copy.chmod(0o700)
+
+
+def test_load_server_public_key_refuses_a_home_that_others_can_access(server_copy):
+    """Interfaces, keys on disk: both loading functions apply the directory check."""
+    server_copy.chmod(0o755)
+    try:
+        with pytest.raises(KeyFileError):
+            enrol.load_server_public_key(server_copy)
+    finally:
+        server_copy.chmod(0o700)
+
+
+def test_a_missing_server_pub_is_a_key_file_error(server_copy):
+    """Interfaces, keys on disk: load_server_public_key."""
+    enrol.server_public_path(server_copy).unlink()
+    with pytest.raises(KeyFileError):
+        enrol.load_server_public_key(server_copy)
+
+
+def test_a_server_pub_of_random_bytes_is_a_key_file_error(server_copy):
+    """Interfaces, keys on disk: server.pub must hold a public key."""
+    enrol.server_public_path(server_copy).write_bytes(secrets.token_bytes(422))
+    with pytest.raises(KeyFileError):
+        enrol.load_server_public_key(server_copy)
+
+
+def test_a_server_pub_with_a_2048_bit_key_is_a_key_file_error(server_copy):
+    """Interfaces, keys on disk: the public key must be RSA-3072."""
+    small = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    enrol.server_public_path(server_copy).write_bytes(small.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo))
+    with pytest.raises(KeyFileError):
+        enrol.load_server_public_key(server_copy)

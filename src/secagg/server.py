@@ -10,19 +10,26 @@ broken message from entering the round.
 import enum
 
 import numpy as np
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from secagg.encoding import add_mod, decode_sum
+from secagg.evidence import SIGNED_FINGERPRINT_BYTES, sign_model
 from secagg.fingerprints import FINGERPRINT_BYTES
-from secagg.kex import ADVERT_BYTES, ID_BYTES, ROUND_BYTES
+from secagg.kex import (
+    ADVERT_BYTES,
+    ID_BYTES,
+    ROUND_BYTES,
+    advert_public_value,
+    key_list_hash,
+)
 from secagg.masks import ELEMENT_BYTES
 from secagg.model import unflatten
-from secagg.params import CLIENT_IDS, D, N_CLIENTS
-from secagg.roundmsg import RoundMessage, encode
+from secagg.params import CLIENT_IDS, D, N_CLIENTS, SERVER_ID
+from secagg.roundmsg import RoundMessage, encode, fingerprint
 from secagg.wire import MsgType, bytes_to_vector, pack_id, pack_round, vector_to_bytes
 
 PerClient = dict[int, list[tuple[MsgType, bytes]]]  # messages to send, by client id
 
-SERVER_ID = 0  # the id field of an ABORT that the server sends (section 4)
 PREFIX_BYTES = ROUND_BYTES + ID_BYTES  # every client message begins with r and id
 
 
@@ -46,18 +53,23 @@ EXPECTED = {
 class Server:
     """Runs rounds with five clients and adds up their masked updates."""
 
-    def __init__(self, weights, learning_rate, *, expect_fingerprints=True):
+    def __init__(self, weights, learning_rate, *, expect_fingerprints=True, signing_key=None):
         """Take the starting model (W1, b1, W2, b2) and the learning rate.
 
         expect_fingerprints is the server's own setting for defence B. The server
-        never tells the clients their switches (DS-1).
+        never tells the clients their switches (DS-1). With signing_key, an RSA private key,
+        the server signs every round message (section 12a).
         """
         self.weights = tuple(array.copy() for array in weights)
         self.learning_rate = learning_rate
         # Encode once now: weights of a wrong shape or type must fail here with a
         # ValueError and not later inside handle, which never raises.
         encode(RoundMessage(0, learning_rate, *self.weights))
+        # Checked now for the same reason.
+        if signing_key is not None and not isinstance(signing_key, rsa.RSAPrivateKey):
+            raise ValueError("the signing key must be an RSA private key")
         self._expect_fingerprints = expect_fingerprints
+        self._signing_key = signing_key
         self.state = ServerState.IDLE
         self.round_no = None
         self.raw_sum = None
@@ -100,6 +112,9 @@ class Server:
             return self._abort(f"client {client_id} aborted")
 
         expected_type, expected_length = EXPECTED[self.state]
+        if self._signing_key is not None and self.state is ServerState.WAIT_FINGERPRINTS:
+            # Each client passes on the signature it received from us (section 12a).
+            expected_length = SIGNED_FINGERPRINT_BYTES
         if msg_type != expected_type:
             return self._abort(f"unexpected message type from client {client_id}")
         if len(body) != expected_length:
@@ -137,10 +152,12 @@ class Server:
     def _finish_step(self) -> PerClient:
         """All five messages of a step are here: answer them and move on."""
         # The lists carry the entries in the order of the ids, not of arrival (section 4).
-        in_order = b"".join(self._bodies[client_id] for client_id in CLIENT_IDS)
+        bodies = self._bodies
+        in_order = b"".join(bodies[client_id] for client_id in CLIENT_IDS)
         self._bodies = {}
 
         if self.state is ServerState.WAIT_ADVERTS:
+            round_messages = self._round_message_bodies(bodies)
             if self._expect_fingerprints:
                 self.state = ServerState.WAIT_FINGERPRINTS
             else:
@@ -148,7 +165,7 @@ class Server:
             return {
                 client_id: [
                     (MsgType.KEY_LIST, in_order),
-                    (MsgType.ROUND_MSG, self.round_message_for(client_id)),
+                    (MsgType.ROUND_MSG, round_messages[client_id]),
                 ]
                 for client_id in CLIENT_IDS
             }
@@ -162,6 +179,22 @@ class Server:
         self.state = ServerState.IDLE
         body = pack_round(self.round_no) + vector_to_bytes(self.raw_sum)
         return self._to_all(MsgType.RESULT, body)
+
+    def _round_message_bodies(self, adverts: dict[int, bytes]) -> dict[int, bytes]:
+        """Return the ROUND_MSG body for each client, signed if the server has a key.
+
+        The signature covers T, so it belongs to the fresh DH keys of this run (section 12a).
+        """
+        messages = {client_id: self.round_message_for(client_id) for client_id in CLIENT_IDS}
+        if self._signing_key is None:
+            return messages
+        pubs = {client_id: advert_public_value(adverts[client_id]) for client_id in CLIENT_IDS}
+        t = key_list_hash(self.round_no, pubs)
+        return {
+            client_id: message
+            + sign_model(self.round_no, t, fingerprint(message), self._signing_key)
+            for client_id, message in messages.items()
+        }
 
     def _abort(self, reason: str) -> PerClient:
         """Stop the round and tell all five clients. The reason stays local (section 4)."""

@@ -12,14 +12,19 @@ import numpy as np
 import pytest
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+from secagg.attack import MaliciousServer
 from secagg.client import Client, ClientState
-from secagg.encoding import encode_update
+from secagg.data import default_sample
+from secagg.encoding import add_mod, encode_update
+from secagg.evidence import verify_evidence
 from secagg.group15 import P
-from secagg.identity import sign, verify
+from secagg.identity import generate_signing_key, sign, verify
 from secagg.kex import dh_public_bytes, make_advert, new_dh_key
+from secagg.local import run_round
 from secagg.model import compute_update, init_weights
 from secagg.params import D
 from secagg.roundmsg import RoundMessage, encode, parse
+from secagg.server import Server
 from secagg.wire import MsgType
 
 IDS = (1, 2, 3, 4, 5)
@@ -1041,3 +1046,292 @@ def test_a_round_after_an_abort_uses_a_new_dh_value(server):
     client.on_timeout()
     second = server.start(client, ROUND + 1)
     assert first.pubs[OWN] != second.pubs[OWN]
+
+
+# --- signed round messages and evidence (design section 12a; interfaces, "server.py and client.py")
+
+
+@pytest.fixture(scope="module")
+def model_key():
+    """The signing key of the server, generated once for this file."""
+    return generate_signing_key()
+
+
+def server_signature(key, round_no, t, h):
+    """The server's signature from the formula of section 12a."""
+    return sign(key, b"secagg/model/v1" + round_bytes(round_no) + t + h)
+
+
+def waiting_signed_client(server, model_key, **switches):
+    """A client with server_key that waits for ROUND_MSG, and what a server knows."""
+    client = server.new_client(server_key=model_key.public_key(), **switches)
+    seen = server.advance(client, WAIT_ROUND_MSG)
+    seen.signature = server_signature(model_key, ROUND, seen.t, seen.h)
+    return client, seen
+
+
+def assert_refused(client, replies):
+    """The client aborted the round and uploaded nothing."""
+    assert replies == abort_reply()
+    assert client.state is IDLE
+    assert client.uploaded is False
+    assert client.encoded_update is None
+    assert client.evidence is None
+
+
+@pytest.mark.parametrize("kind", ["string", "bytes", "private key"])
+def test_a_server_key_that_is_no_rsa_public_key_is_refused(
+    kind, signing_keys, roster, model_key
+):
+    """Interfaces: ValueError if server_key is not an RSA public key."""
+    bad = {"string": "server", "bytes": b"server", "private key": model_key}[kind]
+    with pytest.raises(ValueError):
+        Client(1, signing_keys[1], roster, sample_of(1), server_key=bad)
+
+
+def test_a_correctly_signed_round_message_is_accepted(server, model_key):
+    """Interfaces: the signature over r, T and h verifies, so the client sends FINGERPRINT."""
+    client, seen = waiting_signed_client(server, model_key)
+    replies = client.handle(MsgType.ROUND_MSG, seen.message + seen.signature)
+    only_body(replies, MsgType.FINGERPRINT)
+    assert client.state is WAIT_FP_LIST
+
+
+def test_an_unsigned_round_message_is_refused(server, model_key):
+    """Interfaces: a client with server_key aborts on an unsigned message."""
+    client, seen = waiting_signed_client(server, model_key)
+    assert_refused(client, client.handle(MsgType.ROUND_MSG, seen.message))
+
+
+def test_a_signature_with_one_bit_changed_is_refused(server, model_key):
+    """Design section 12a: the signature must verify."""
+    client, seen = waiting_signed_client(server, model_key)
+    damaged = seen.signature[:-1] + bytes([seen.signature[-1] ^ 1])
+    assert_refused(client, client.handle(MsgType.ROUND_MSG, seen.message + damaged))
+
+
+def test_a_signature_by_another_key_is_refused(server, model_key, outsider_key):
+    """DS-5: only the server key from the client's own disk counts."""
+    client, seen = waiting_signed_client(server, model_key)
+    forged = server_signature(outsider_key, ROUND, seen.t, seen.h)
+    assert_refused(client, client.handle(MsgType.ROUND_MSG, seen.message + forged))
+
+
+@pytest.mark.parametrize("wrong", ["round", "key list"])
+def test_a_genuine_signature_for_another_run_is_refused(server, model_key, wrong):
+    """Design section 12a: T and r tie the signature to this run of this round."""
+    client, seen = waiting_signed_client(server, model_key)
+    if wrong == "round":
+        old = server_signature(model_key, ROUND - 1, seen.t, seen.h)
+    else:
+        other_t = hash_of_keys(ROUND, {**seen.pubs, 1: dh_public_bytes(new_dh_key())})
+        old = server_signature(model_key, ROUND, other_t, seen.h)
+    assert_refused(client, client.handle(MsgType.ROUND_MSG, seen.message + old))
+
+
+def test_a_round_message_with_one_byte_changed_is_refused(server, model_key):
+    """Design section 12a: the signature covers h of the received round message."""
+    client, seen = waiting_signed_client(server, model_key)
+    # The lowest byte of the last weight: the message stays well formed.
+    changed = seen.message[:-1] + bytes([seen.message[-1] ^ 1])
+    assert_refused(client, client.handle(MsgType.ROUND_MSG, changed + seen.signature))
+
+
+def test_a_client_without_server_key_refuses_a_signed_round_message(server, model_key):
+    """Interfaces: without server_key the signed message has the wrong length."""
+    client = server.new_client()
+    seen = server.advance(client, WAIT_ROUND_MSG)
+    signature = server_signature(model_key, ROUND, seen.t, seen.h)
+    replies = client.handle(MsgType.ROUND_MSG, seen.message + signature)
+    assert replies == abort_reply()
+    assert client.uploaded is False
+
+
+def test_the_long_fingerprint_is_the_usual_one_followed_by_the_server_signature(
+    server, model_key, public_keys
+):
+    """Design section 12a: 457 bytes of section 6, then the signature that was received."""
+    client, seen = waiting_signed_client(server, model_key)
+    replies = client.handle(MsgType.ROUND_MSG, seen.message + seen.signature)
+    body = only_body(replies, MsgType.FINGERPRINT)
+    assert len(body) == 841
+    fields = round_bytes(ROUND) + bytes([OWN]) + seen.h + seen.t
+    assert body[:73] == fields
+    assert verify(public_keys[OWN], b"secagg/fp/v1" + fields, body[73:457])
+    assert body[457:] == seen.signature
+
+
+def signed_list(server, model_key, client, seen):
+    """Drive the client past ROUND_MSG and return the honest list of 841-byte entries."""
+    replies = client.handle(MsgType.ROUND_MSG, seen.message + seen.signature)
+    seen.own_entry = only_body(replies, MsgType.FINGERPRINT)[:457]
+    entries = server.entries(seen)
+    return b"".join(entries[i] + seen.signature for i in IDS)
+
+
+def test_an_honest_list_of_long_fingerprints_is_accepted(server, model_key):
+    """Interfaces: the list has 5 x 841 bytes; the client then uploads and has no evidence."""
+    client, seen = waiting_signed_client(server, model_key)
+    body = signed_list(server, model_key, client, seen)
+    only_body(client.handle(MsgType.FINGERPRINT_LIST, body), MsgType.MASKED_UPDATE)
+    assert client.evidence is None
+
+
+@pytest.mark.parametrize("wrong", ["short entries", "one byte short", "one byte long"])
+def test_a_fingerprint_list_of_the_wrong_length_is_refused(server, model_key, wrong):
+    """Interfaces: with server_key FINGERPRINT_LIST must be 5 x 841 bytes."""
+    client, seen = waiting_signed_client(server, model_key)
+    body = signed_list(server, model_key, client, seen)
+    if wrong == "short entries":
+        body = b"".join(body[k * 841 : k * 841 + 457] for k in range(5))
+    elif wrong == "one byte short":
+        body = body[:-1]
+    else:
+        body = body + bytes(1)
+    assert_refused(client, client.handle(MsgType.FINGERPRINT_LIST, body))
+
+
+# --- whole signed rounds
+
+
+def signed_clients(signing_keys, roster, model_key, **switches):
+    """Five clients that hold the public key of the server."""
+    return {
+        i: Client(
+            i,
+            signing_keys[i],
+            roster,
+            default_sample(i),
+            server_key=model_key.public_key(),
+            **switches,
+        )
+        for i in IDS
+    }
+
+
+def honest_signing_server(model_key, **options):
+    return Server(init_weights(3), 0.1, signing_key=model_key, **options)
+
+
+def attacking_server(model_key, variant="suppression"):
+    return MaliciousServer(init_weights(3), 0.1, 1, variant=variant, signing_key=model_key)
+
+
+def assert_stopped_before_upload(outcome, clients):
+    """No sum, and no client uploaded anything."""
+    assert outcome.completed is False
+    assert outcome.uploads == {}
+    assert outcome.aborted_clients == set(IDS)
+    assert not any(client.uploaded for client in clients.values())
+
+
+def assert_holds_evidence(client, round_no, model_key, roster):
+    """The client's record is accepted and begins with the client's own statement."""
+    record = client.evidence
+    assert record is not None
+    assert verify_evidence(record, model_key.public_key(), roster) is True
+    assert record.round_no == round_no
+    assert record.first.client_id == client.client_id
+    assert record.first.h != record.second.h
+
+
+@pytest.mark.parametrize("defence_b", [True, False])
+def test_an_honest_signed_round_gives_the_true_sum_and_no_evidence(
+    signing_keys, roster, model_key, defence_b
+):
+    """Design section 12a: the extension changes nothing else; with B off it still works."""
+    server = honest_signing_server(model_key, expect_fingerprints=defence_b)
+    clients = signed_clients(signing_keys, roster, model_key, defence_b=defence_b)
+    outcome = run_round(server, clients, 1)
+    assert outcome.completed is True
+    expected = add_mod([clients[i].encoded_update for i in IDS])
+    assert np.array_equal(outcome.raw_sum, expected)
+    assert [clients[i].evidence for i in IDS] == [None] * 5
+
+
+def test_signed_clients_refuse_the_message_of_a_server_with_another_key(
+    signing_keys, roster, model_key, outsider_key
+):
+    """Design section 12a: every client aborts and nothing is uploaded."""
+    server = honest_signing_server(outsider_key)
+    clients = signed_clients(signing_keys, roster, model_key)
+    assert_stopped_before_upload(run_round(server, clients, 1), clients)
+
+
+@pytest.mark.parametrize("variant", ["suppression", "learning_rate"])
+def test_every_client_holds_evidence_after_the_attack(
+    signing_keys, roster, model_key, variant
+):
+    """Design section 12a: defence B stops the round and each client can prove why."""
+    server = attacking_server(model_key, variant)
+    clients = signed_clients(signing_keys, roster, model_key)
+    outcome = run_round(server, clients, 1)
+    assert_stopped_before_upload(outcome, clients)
+    for client in clients.values():
+        assert_holds_evidence(client, 1, model_key, roster)
+
+
+def test_damaged_server_signatures_lose_evidence_but_never_cause_an_upload(
+    signing_keys, roster, model_key
+):
+    """DS-16: the upload decision is that of defence B, with or without evidence."""
+    server = attacking_server(model_key)
+    clients = signed_clients(signing_keys, roster, model_key)
+
+    def damage(client_id, msg_type, body):
+        if msg_type != MsgType.FINGERPRINT_LIST:
+            return body
+        # The last byte of an entry belongs to its server signature. Clients 2 to 5 differ
+        # only from client 1; client 1 differs from all, so it still has another entry.
+        entry = 2 if client_id == 1 else 1
+        at = entry * 841 - 1
+        return body[:at] + bytes([body[at] ^ 1]) + body[at + 1 :]
+
+    outcome = run_round(server, clients, 1, tamper=damage)
+    assert_stopped_before_upload(outcome, clients)
+    assert_holds_evidence(clients[1], 1, model_key, roster)
+    assert clients[1].evidence.second.client_id == 3
+    assert [clients[i].evidence for i in (2, 3, 4, 5)] == [None] * 4
+
+
+def test_a_damaged_server_signature_in_the_list_does_not_stop_an_honest_round(
+    signing_keys, roster, model_key
+):
+    """DS-16: finding evidence or not changes no decision."""
+    server = honest_signing_server(model_key)
+    clients = signed_clients(signing_keys, roster, model_key)
+
+    def damage(client_id, msg_type, body):
+        if msg_type != MsgType.FINGERPRINT_LIST:
+            return body
+        at = (2 if client_id == 1 else 1) * 841 - 1
+        return body[:at] + bytes([body[at] ^ 1]) + body[at + 1 :]
+
+    outcome = run_round(server, clients, 1, tamper=damage)
+    assert outcome.completed is True
+    assert [clients[i].evidence for i in IDS] == [None] * 5
+
+
+def test_an_attacked_round_after_an_honest_one_leaves_evidence(
+    signing_keys, roster, model_key
+):
+    """Interfaces: evidence is that of the current or most recent round."""
+    clients = signed_clients(signing_keys, roster, model_key)
+    first = run_round(honest_signing_server(model_key), clients, 1)
+    assert first.completed is True
+    assert [clients[i].evidence for i in IDS] == [None] * 5
+    second = run_round(attacking_server(model_key), clients, 2)
+    assert second.completed is False
+    for client in clients.values():
+        assert_holds_evidence(client, 2, model_key, roster)
+
+
+def test_evidence_is_cleared_when_the_next_round_starts(signing_keys, roster, model_key):
+    """Interfaces: kept after the abort, set to None when a round starts."""
+    clients = signed_clients(signing_keys, roster, model_key)
+    run_round(attacking_server(model_key), clients, 1)
+    client = clients[2]
+    assert client.state is IDLE
+    assert client.evidence is not None
+    only_body(client.handle(MsgType.ROUND_START, round_bytes(2)), MsgType.KEY_ADVERT)
+    assert client.evidence is None

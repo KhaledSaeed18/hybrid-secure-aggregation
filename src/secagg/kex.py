@@ -90,6 +90,17 @@ def make_advert(
     return pack_round(round_no) + encode_id(client_id) + pub + signature
 
 
+def advert_public_value(body: bytes) -> bytes:
+    """Return the 384 bytes of the DH public value in a KEY_ADVERT body.
+
+    There is no signature check here. The server uses this to compute T, and it relays
+    adverts without verifying them; the clients verify them in check_key_list.
+    """
+    if len(body) != ADVERT_BYTES:
+        raise ProtocolError("a key advert has the wrong length")
+    return body[ROUND_BYTES + ID_BYTES : -SIG_BYTES]
+
+
 def check_key_list(
     body: bytes, round_no: int, own_id: int, own_advert: bytes, roster: Roster
 ) -> dict[int, bytes]:
@@ -108,7 +119,7 @@ def check_key_list(
         entry = body[index * ADVERT_BYTES : (index + 1) * ADVERT_BYTES]
         entry_round = entry[:ROUND_BYTES]
         entry_id = entry[ROUND_BYTES : ROUND_BYTES + ID_BYTES]
-        pub = entry[ROUND_BYTES + ID_BYTES : -SIG_BYTES]
+        pub = advert_public_value(entry)
         signature = entry[-SIG_BYTES:]
 
         if entry_id != encode_id(j):

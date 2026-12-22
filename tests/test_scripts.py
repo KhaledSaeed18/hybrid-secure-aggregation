@@ -564,3 +564,289 @@ def test_run_training_with_a_wrong_password_gives_a_one_line_error(keys, tmp_pat
     )
     assert_one_line_error(status, output)
     assert password not in output
+
+
+# --- signed round messages (interfaces, keys on disk and scripts)
+
+SERVER_FILES = {"server.key", "server.pub"}
+EVIDENCE_NAMES = [f"evidence-client{i}-round0.bin" for i in IDS]
+
+
+@pytest.fixture(scope="module")
+def signed_keys(tmp_path_factory):
+    """(home, password) of one set of keys with a server key, all opened by one password."""
+    home = tmp_path_factory.mktemp("scripts-signed") / "home"
+    password = secrets.token_urlsafe(16)
+    enrol.create_keys(home, dict.fromkeys((0, *IDS), password))
+    return home, password
+
+
+def test_setup_keys_with_server_key_creates_the_server_files_too(tmp_path):
+    """Interfaces, setup_keys.py --server-key with one password for all."""
+    home = tmp_path / "home"
+    password = secrets.token_urlsafe(16)
+    status, output = run_script(
+        "setup_keys.py", ["--home", home, "--same-password", "--server-key"], tmp_path,
+        password + "\n",
+    )
+    assert status == 0, output
+    assert {path.name for path in home.iterdir()} == FILE_NAMES | SERVER_FILES
+    assert password not in output
+    enrol.load_server_key(home, password)
+
+
+def test_setup_keys_reads_the_server_password_as_the_sixth_line(tmp_path):
+    """Interfaces, setup_keys.py --server-key: each key opens only with its own password."""
+    home = tmp_path / "home"
+    passwords = {i: secrets.token_urlsafe(16) for i in (*IDS, 0)}
+    status, output = run_script(
+        "setup_keys.py", ["--home", home, "--server-key"], tmp_path,
+        "".join(passwords[i] + "\n" for i in (*IDS, 0)),
+    )
+    assert status == 0, output
+    assert not any(password in output for password in passwords.values())
+    for client_id in IDS:
+        enrol.load_identity(home, client_id, passwords[client_id])
+        for wrong in (passwords[0], passwords[client_id % 5 + 1]):
+            with pytest.raises(KeyFileError):
+                enrol.load_identity(home, client_id, wrong)
+    enrol.load_server_key(home, passwords[0])
+    for client_id in IDS:
+        with pytest.raises(KeyFileError):
+            enrol.load_server_key(home, passwords[client_id])
+
+
+def test_setup_keys_without_server_key_creates_no_server_file(setup_run):
+    """Interfaces, setup_keys.py: the server's key is made only on request."""
+    home, _, status, output = setup_run
+    assert status == 0, output
+    assert not SERVER_FILES & {path.name for path in home.iterdir()}
+
+
+@pytest.fixture(scope="module")
+def signed_demo_run(signed_keys, tmp_path_factory):
+    """One run of run_demo.py for the two signed scenarios: (status, output)."""
+    home, password = signed_keys
+    base = tmp_path_factory.mktemp("run-signed-demo")
+    args = ["--home", home, "--same-password", "--scenario", "honest-signed", "attack-evidence"]
+    environment = pytest.MonkeyPatch()
+    environment.setenv("SECAGG_HOME", str(base / "unused-home"))
+    environment.setenv("PYTHONDONTWRITEBYTECODE", "1")
+    try:
+        return run_script("run_demo.py", args, base, password + "\n", timeout=90)
+    finally:
+        environment.undo()
+
+
+def test_run_demo_runs_the_two_signed_scenarios_when_they_are_named(signed_demo_run):
+    """Interfaces, demo.py additions: both run and give the expected result."""
+    status, output = signed_demo_run
+    assert status == 0, output
+    assert "honest-signed" in output
+    assert "attack-evidence" in output
+
+
+def test_run_demo_says_how_many_records_were_written(signed_demo_run):
+    """Interfaces, demo.py additions: run_demo.py prints the number of records."""
+    _, output = signed_demo_run
+    assert any("5" in line and "record" in line.lower() for line in output.splitlines()), output
+
+
+def test_run_demo_prints_plain_text_for_the_signed_scenarios(signed_demo_run, signed_keys):
+    """DS-4: no escape codes, no traceback and no password in the output."""
+    _, output = signed_demo_run
+    assert "\x1b" not in output
+    assert "Traceback" not in output
+    assert signed_keys[1] not in output
+
+
+def test_run_demo_by_default_needs_no_server_key(keys, tmp_path):
+    """Interfaces, demo.py additions: the signed scenarios run only when they are named."""
+    home, password = keys
+    status, output = run_script(
+        "run_demo.py", ["--home", home, "--same-password"], tmp_path, password + "\n",
+        timeout=90,
+    )
+    assert status == 0, output
+    assert "honest-signed" not in output
+    assert "attack-evidence" not in output
+
+
+def test_run_demo_of_a_signed_scenario_without_a_server_key_fails_cleanly(keys, tmp_path):
+    """Interfaces, scripts: a missing key file is a handled error."""
+    home, password = keys
+    status, output = run_script(
+        "run_demo.py", ["--home", home, "--same-password", "--scenario", "attack-evidence"],
+        tmp_path, password + "\n",
+    )
+    assert status == 1, output
+    assert "Traceback" not in output
+    assert password not in output
+
+
+def signed_round(base, home, password, server_args):
+    """One signed round by hand: (exit statuses, outputs, evidence directory).
+
+    The server is first in both lists. It finds the key directory through SECAGG_HOME.
+    """
+    evidence = base / "evidence"
+    evidence.mkdir()
+    port = free_port()
+    processes = []
+    outputs = []
+    environment = pytest.MonkeyPatch()
+    environment.setenv("SECAGG_HOME", str(home))
+    environment.setenv("PYTHONDONTWRITEBYTECODE", "1")
+
+    def give_password(process):
+        process.stdin.write(password + "\n")
+        process.stdin.close()
+        process.stdin = None
+
+    try:
+        server = launch("run_server.py", ["--port", port, "--signed", *server_args], base)
+        processes.append(server)
+        give_password(server)
+        wait_until_listening(port, server)
+        for client_id in IDS:
+            client = launch(
+                "run_client.py",
+                ["--id", client_id, "--port", port, "--home", home, "--signed",
+                 "--evidence", evidence],
+                base,
+            )
+            processes.append(client)
+            give_password(client)
+        for process in processes:
+            output, _ = process.communicate(timeout=45)
+            outputs.append(output)
+    finally:
+        environment.undo()
+        for process in processes:
+            kill_group(process)
+    return [process.returncode for process in processes], outputs, evidence
+
+
+@pytest.fixture(scope="module")
+def attacked_round(signed_keys, tmp_path_factory):
+    """One attacked signed round with client 1 as the target."""
+    base = tmp_path_factory.mktemp("attacked-round")
+    return signed_round(base, *signed_keys, ["--attack", "suppression", "--target", 1])
+
+
+@pytest.fixture(scope="module")
+def honest_round(signed_keys, tmp_path_factory):
+    """One honest signed round."""
+    return signed_round(tmp_path_factory.mktemp("honest-round"), *signed_keys, [])
+
+
+def record_path(attacked_round, client_id):
+    _, outputs, evidence = attacked_round
+    path = evidence / f"evidence-client{client_id}-round0.bin"
+    assert path.is_file(), outputs
+    return path
+
+
+def verify(path, home, cwd):
+    """Run verify_evidence.py with nothing on standard input: no password is needed."""
+    return run_script("verify_evidence.py", [path, "--home", home], cwd, timeout=30)
+
+
+def test_an_attacked_signed_round_leaves_one_record_per_client(attacked_round):
+    """Interfaces, run_client.py --evidence: five files of 1,654 bytes."""
+    _, outputs, evidence = attacked_round
+    sizes = {path.name: path.stat().st_size for path in evidence.iterdir()}
+    assert sizes == dict.fromkeys(EVIDENCE_NAMES, 1654), outputs
+
+
+def test_an_honest_signed_round_by_hand_succeeds(honest_round):
+    """Interfaces, run_server.py and run_client.py --signed."""
+    statuses, outputs, _ = honest_round
+    assert statuses == [0] * 6, outputs
+
+
+def test_an_honest_signed_round_leaves_no_record(honest_round):
+    """Interfaces, run_client.py --evidence: written only when there is evidence."""
+    _, outputs, evidence = honest_round
+    assert list(evidence.iterdir()) == [], outputs
+
+
+def test_verify_evidence_accepts_a_record_and_names_the_round_and_clients(
+    attacked_round, signed_keys, tmp_path
+):
+    """Interfaces, verify_evidence.py: the record of client 3 names clients 3 and 1."""
+    status, output = verify(record_path(attacked_round, 3), signed_keys[0], tmp_path)
+    assert status == 0, output
+    lines = output.lower().splitlines()
+
+    def named(number, word):
+        pattern = rf"(?<![0-9a-f]){number}(?![0-9a-f])"
+        return any(word in line and re.search(pattern, line) for line in lines)
+
+    assert named(0, "round"), output
+    assert named(3, "client"), output
+    assert named(1, "client"), output
+
+
+def test_verify_evidence_prints_the_start_of_both_fingerprints(
+    attacked_round, signed_keys, tmp_path
+):
+    """Interfaces, verify_evidence.py: the first 16 hex digits of each fingerprint."""
+    path = record_path(attacked_round, 2)
+    record = path.read_bytes()
+    status, output = verify(path, signed_keys[0], tmp_path)
+    assert status == 0, output
+    # Design section 12a: the two h start at bytes 53 and 854 of a record.
+    for start in (53, 854):
+        assert record[start:start + 8].hex() in output.lower()
+
+
+def test_verify_evidence_rejects_a_record_with_one_changed_byte(
+    attacked_round, signed_keys, tmp_path
+):
+    """Interfaces, verify_evidence.py: exit status 1 if the record does not verify."""
+    record = bytearray(record_path(attacked_round, 1).read_bytes())
+    record[len(record) // 2] ^= 1
+    changed = tmp_path / "changed.bin"
+    changed.write_bytes(bytes(record))
+    status, output = verify(changed, signed_keys[0], tmp_path)
+    assert status == 1, output
+    assert "Traceback" not in output
+
+
+def test_verify_evidence_of_a_missing_file_fails_cleanly(signed_keys, tmp_path):
+    """Interfaces, verify_evidence.py: exit status 1 if the file cannot be read."""
+    status, output = verify(tmp_path / "missing.bin", signed_keys[0], tmp_path)
+    assert_one_line_error(status, output)
+
+
+def test_run_client_refuses_evidence_without_signed(signed_keys, tmp_path):
+    """Interfaces, run_client.py: --evidence without --signed is a usage error."""
+    home, password = signed_keys
+    # A port that accepts: a client that missed the error would connect and wait.
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        status, output = run_script(
+            "run_client.py",
+            ["--id", 1, "--port", listener.getsockname()[1], "--home", home,
+             "--evidence", tmp_path],
+            tmp_path, password + "\n", timeout=30,
+        )
+    assert status != 0, output
+    assert "Traceback" not in output
+    assert password not in output
+
+
+def test_run_server_with_a_wrong_server_password_gives_a_one_line_error(
+    signed_keys, tmp_path, monkeypatch
+):
+    """Interfaces, run_server.py --signed: a wrong password is a handled error."""
+    monkeypatch.setenv("SECAGG_HOME", str(signed_keys[0]))
+    password = secrets.token_urlsafe(16)
+    status, output = run_script(
+        "run_server.py", ["--port", free_port(), "--signed"], tmp_path, password + "\n",
+        timeout=30,
+    )
+    assert_one_line_error(status, output)
+    assert password not in output
