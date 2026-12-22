@@ -1,0 +1,305 @@
+"""The demonstration: one server and five clients as real processes (design section 11).
+
+Each scenario starts six processes, lets them run one round, and compares the numbers they
+wrote to a temporary directory. Those files stand in for the test-only hook of section 8.
+A real server would never see the clients' files.
+"""
+
+import contextlib
+import os
+import pathlib
+import re
+import selectors
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass
+
+import numpy as np
+
+from secagg.attack import ATTACKED_POSITIONS, reconstruct_input, recover_target_update
+from secagg.data import IMAGE_SIDE, default_sample
+from secagg.encoding import add_mod
+from secagg.params import CLIENT_IDS, N_CLIENTS
+
+SCRIPTS = pathlib.Path(__file__).resolve().parents[2] / "scripts"
+SERVER = "server"
+LEARNING_RATE = 0.1
+ROUND = 0          # each scenario runs one round with new processes
+STOP_SECONDS = 5   # how long a process gets to end before it is killed
+
+# The rebuilt pixels differ from the real ones only by the rounding of the fixed-point
+# encoding (section 8). One percent of the pixel range [0, 1] is far above that.
+MAX_RECONSTRUCTION_ERROR = 0.01
+
+# Two lines that the server process prints and run_scenario reads.
+LISTENING_LINE = re.compile(r"listening on 127\.0\.0\.1 port (\d+)")
+UPLOADS_LINE = re.compile(r"round \d+: masked updates received: (\d+)")
+
+
+class DemoError(Exception):
+    """A process of the demonstration failed or did not finish in time."""
+
+
+@dataclass(frozen=True)
+class Scenario:
+    """The settings of one row of the table in section 11."""
+
+    title: str
+    attack: str | None  # None, "suppression" or "learning_rate"
+    defence_a: bool
+    defence_b: bool
+
+
+SCENARIOS = {
+    "honest": Scenario("Honest server, both defences on", None, True, True),
+    "attack": Scenario("Suppression attack, no defence", "suppression", False, False),
+    "attack-defence-a": Scenario("Suppression attack, defence A", "suppression", True, False),
+    "attack-defence-b": Scenario("Suppression attack, defence B", "suppression", False, True),
+    "attack-both": Scenario("Suppression attack, both defences", "suppression", True, True),
+    "lr-attack": Scenario("Learning-rate attack, no defence", "learning_rate", False, False),
+    "lr-attack-defence-a": Scenario(
+        "Learning-rate attack, defence A", "learning_rate", True, False
+    ),
+    "lr-attack-defence-b": Scenario(
+        "Learning-rate attack, defence B", "learning_rate", False, True
+    ),
+}
+
+
+@dataclass
+class ScenarioResult:
+    """What one scenario produced."""
+
+    scenario: str
+    completed: bool
+    uploads: int                           # how many masked updates the server received
+    sum_equals_true_sum: bool | None       # None when there is no sum
+    sum_equals_target_update: bool | None  # None when there is no sum or no attack
+    reconstruction_error: float | None     # largest pixel error; None unless the attack worked
+    reconstructed: np.ndarray | None       # the rebuilt 784 values, when available
+
+
+def run_scenario(
+    name: str,
+    home,
+    passwords: dict[int, str],
+    *,
+    target_id: int = 1,
+    python: str = sys.executable,
+    timeout: float = 60.0,
+    echo=None,
+) -> ScenarioResult:
+    """Run one scenario with six processes and compare the numbers they wrote.
+
+    Raises DemoError if a process fails or the run takes longer than `timeout`. On every
+    path the processes are stopped and the temporary directory is deleted.
+    """
+    if name not in SCENARIOS:
+        raise ValueError("unknown scenario")
+    if target_id not in CLIENT_IDS:
+        raise ValueError("target id must be 1 to 5")
+    if set(passwords) != set(CLIENT_IDS):
+        raise ValueError("passwords must hold exactly the client ids 1 to 5")
+    scenario = SCENARIOS[name]
+    deadline = time.monotonic() + timeout
+
+    with tempfile.TemporaryDirectory(prefix="secagg-demo-") as dump:
+        processes = {}  # name -> process
+        uploads = None
+        try:
+            arguments = _server_arguments(scenario, target_id, dump)
+            processes[SERVER] = _start(python, "run_server.py", arguments)
+            for sender, line in _output_lines(processes, deadline):
+                if echo is not None:
+                    echo(f"{sender}: {line}")
+                if sender != SERVER:
+                    continue
+                # The clients start only now, when there is a port to connect to.
+                if match := LISTENING_LINE.fullmatch(line):
+                    _start_clients(processes, python, scenario, match[1], home, passwords, dump)
+                if match := UPLOADS_LINE.fullmatch(line):
+                    uploads = int(match[1])
+        finally:
+            _stop(processes)
+        if uploads is None:
+            raise DemoError("the server ended without a result")
+        return _compare(name, target_id, uploads, pathlib.Path(dump))
+
+
+# --- the processes
+
+
+def _server_arguments(scenario: Scenario, target_id: int, dump: str) -> list[str]:
+    """Return the command line of the server. Port 0: the system picks a free one."""
+    arguments = ["--port", "0", "--learning-rate", str(LEARNING_RATE), "--dump", dump]
+    if scenario.attack is not None:
+        arguments += ["--attack", scenario.attack, "--target", str(target_id)]
+    if not scenario.defence_b:
+        arguments.append("--no-fingerprints")
+    return arguments
+
+
+def _start_clients(processes, python, scenario, port, home, passwords, dump) -> None:
+    """Start the five clients and give each one its own password."""
+    for client_id in CLIENT_IDS:
+        arguments = ["--id", str(client_id), "--port", port, "--home", str(home), "--dump", dump]
+        if not scenario.defence_a:
+            arguments.append("--no-defence-a")
+        if not scenario.defence_b:
+            arguments.append("--no-defence-b")
+        process = _start(python, "run_client.py", arguments)
+        processes[f"client {client_id}"] = process
+        # DS-4: standard input only. Other programs can see arguments and environment.
+        # If the process has already ended, its exit status tells the reason later.
+        with contextlib.suppress(BrokenPipeError):
+            process.stdin.write(passwords[client_id].encode("utf-8") + b"\n")
+
+
+def _start(python: str, script: str, arguments: list[str]) -> subprocess.Popen:
+    """Start one script. Its error output goes to the same pipe as its normal output."""
+    # -u: lines arrive when they are printed. utf8: the password is read as it was written.
+    command = [python, "-u", "-X", "utf8", str(SCRIPTS / script), *arguments]
+    return subprocess.Popen(
+        command,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        bufsize=0,
+    )
+
+
+def _output_lines(processes: dict[str, subprocess.Popen], deadline: float):
+    """Yield (process name, line) until every process has ended.
+
+    The caller may add processes while this runs. Raises DemoError at the deadline, or as
+    soon as one process fails, because the others would wait for it.
+    """
+    unfinished_line = {}  # process name -> bytes after its last newline
+    last_line = {}
+    ended = set()
+    while len(ended) < len(processes):
+        remaining = deadline - time.monotonic()
+        with selectors.DefaultSelector() as selector:
+            for name, process in processes.items():
+                if name not in ended:
+                    selector.register(process.stdout, selectors.EVENT_READ, name)
+            ready = selector.select(max(0, remaining))
+        if remaining <= 0 or not ready:
+            raise DemoError("the processes did not finish in time")
+        for key, _ in ready:
+            name = key.data
+            chunk = os.read(key.fd, 65536)
+            if not chunk:  # the process closed its output, so it is ending
+                ended.add(name)
+                _check_exit(name, processes[name], last_line.get(name, "no message"))
+                continue
+            *lines, rest = (unfinished_line.get(name, b"") + chunk).split(b"\n")
+            unfinished_line[name] = rest
+            for line in lines:
+                last_line[name] = line.decode("utf-8", "replace")
+                yield name, last_line[name]
+
+
+def _check_exit(name: str, process: subprocess.Popen, last_line: str) -> None:
+    """Raise DemoError unless the process ended with status 0."""
+    try:
+        status = process.wait(STOP_SECONDS)
+    except subprocess.TimeoutExpired:
+        raise DemoError(f"{name} did not end") from None
+    if status != 0:
+        # The scripts print one line before they exit with status 1.
+        raise DemoError(f"{name}: {last_line.removeprefix('error: ')}")
+
+
+def _stop(processes: dict[str, subprocess.Popen]) -> None:
+    """Stop every process that still runs, and close the pipes."""
+    for process in processes.values():
+        if process.poll() is None:
+            process.terminate()
+    for process in processes.values():
+        try:
+            process.wait(STOP_SECONDS)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+        process.stdin.close()
+        process.stdout.close()
+
+
+# --- the comparison
+
+
+def _compare(name: str, target_id: int, uploads: int, dump: pathlib.Path) -> ScenarioResult:
+    """Compare the server's sum with the updates the clients really used.
+
+    The comparisons are exact integer equalities, with no tolerance (section 8).
+    """
+    result = ScenarioResult(name, False, uploads, None, None, None, None)
+    sum_file = dump / f"sum-round{ROUND}.npy"
+    if not sum_file.exists():
+        return result  # the round was aborted
+    result.completed = True
+    raw_sum = np.load(sum_file)
+    updates = {
+        client_id: np.load(dump / f"update-client{client_id}-round{ROUND}.npy")
+        for client_id in CLIENT_IDS
+    }
+    result.sum_equals_true_sum = np.array_equal(raw_sum, add_mod(list(updates.values())))
+
+    attack = SCENARIOS[name].attack
+    if attack is None:
+        return result
+    # The suppression attack cannot remove the other clients' b2 values (section 10).
+    positions = ATTACKED_POSITIONS if attack == "suppression" else slice(None)
+    result.sum_equals_target_update = np.array_equal(
+        raw_sum[positions], updates[target_id][positions]
+    )
+    if result.sum_equals_target_update:
+        # From here on only the sum is used, which is all that a real server has.
+        rebuilt = reconstruct_input(recover_target_update(raw_sum), LEARNING_RATE)
+        real_image, _ = default_sample(target_id)
+        result.reconstructed = rebuilt
+        result.reconstruction_error = float(np.abs(rebuilt - real_image).max())
+    return result
+
+
+def as_expected(result: ScenarioResult) -> bool:
+    """Say whether a result is the one that the table of section 11 gives."""
+    scenario = SCENARIOS[result.scenario]
+    if scenario.attack is not None and scenario.defence_b:
+        # The fingerprints differ, so every client stops before it uploads.
+        return not result.completed and result.uploads == 0
+    if not result.completed or result.uploads != N_CLIENTS:
+        return False
+    if scenario.attack is None:
+        return result.sum_equals_true_sum is True
+    if scenario.defence_a:
+        # The masks between the target and the others do not cancel.
+        return result.sum_equals_true_sum is False and result.sum_equals_target_update is False
+    # No defence: the masks cancel and the sum is the target's update.
+    return (
+        result.sum_equals_true_sum is True
+        and result.sum_equals_target_update is True
+        and result.reconstruction_error <= MAX_RECONSTRUCTION_ERROR
+    )
+
+
+# --- text output
+
+
+def uploads_line(round_no: int, uploads: int) -> str:
+    """Return the line that UPLOADS_LINE reads. The server script prints it."""
+    return f"round {round_no}: masked updates received: {uploads}"
+
+
+def listening_line(port: int) -> str:
+    """Return the line that LISTENING_LINE reads. The server script prints it."""
+    return f"listening on 127.0.0.1 port {port}"
+
+
+def render_image(x: np.ndarray) -> str:
+    """Draw a picture of 784 values as 28 lines of text."""
+    rows = np.asarray(x).reshape(IMAGE_SIDE, IMAGE_SIDE)
+    return "\n".join("".join("#" if value >= 0.5 else "." for value in row) for row in rows)
