@@ -10,9 +10,11 @@ import os
 import pathlib
 import re
 import selectors
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 
@@ -28,6 +30,10 @@ SERVER = "server"
 LEARNING_RATE = 0.1
 ROUND = 0          # each scenario runs one round with new processes
 STOP_SECONDS = 5   # how long a process gets to end before it is killed
+
+# Besides Ctrl-C, these ask a program to end. SIGHUP is sent when the terminal is closed, and
+# not every platform has it.
+STOP_SIGNALS = [getattr(signal, name) for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name)]
 
 # The rebuilt pixels differ from the real ones only by the rounding of the fixed-point
 # encoding (section 8). One percent of the pixel range [0, 1] is far above that.
@@ -93,8 +99,10 @@ def run_scenario(
 ) -> ScenarioResult:
     """Run one scenario with six processes and compare the numbers they wrote.
 
-    Raises DemoError if a process fails or the run takes longer than `timeout`. On every
-    path the processes are stopped and the temporary directory is deleted.
+    Raises DemoError if a process fails or the run takes longer than `timeout`. The processes
+    are stopped and the temporary directory is deleted on a normal end, on every exception
+    and on Ctrl-C. SIGTERM and SIGHUP are covered only if the caller turns them into an
+    exception, as run_demo.py does. SIGKILL cannot be handled, so it leaves both behind.
     """
     if name not in SCENARIOS:
         raise ValueError("unknown scenario")
@@ -105,12 +113,14 @@ def run_scenario(
     scenario = SCENARIOS[name]
     deadline = time.monotonic() + timeout
 
-    with tempfile.TemporaryDirectory(prefix="secagg-demo-") as dump:
+    with _signals_held_back():
+        directory = tempfile.TemporaryDirectory(prefix="secagg-demo-")
+    with directory as dump:
         processes = {}  # name -> process
         uploads = None
         try:
             arguments = _server_arguments(scenario, target_id, dump)
-            processes[SERVER] = _start(python, "run_server.py", arguments)
+            _start(processes, SERVER, python, "run_server.py", arguments)
             for sender, line in _output_lines(processes, deadline):
                 if echo is not None:
                     echo(f"{sender}: {line}")
@@ -122,13 +132,38 @@ def run_scenario(
                 if match := UPLOADS_LINE.fullmatch(line):
                     uploads = int(match[1])
         finally:
-            _stop(processes)
+            with _signals_held_back():
+                _stop(processes)
         if uploads is None:
             raise DemoError("the server ended without a result")
         return _compare(name, target_id, uploads, pathlib.Path(dump))
 
 
 # --- the processes
+
+
+@contextlib.contextmanager
+def _signals_held_back():
+    """Let a signal that asks us to end take effect only after the block.
+
+    Its exception could otherwise strike when a process or directory exists already but is
+    not yet noted down, and nobody would clean it up. A child does not inherit this: starting
+    a program sets every handled signal back to its default.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield  # Python runs signal handlers only in the main thread
+        return
+    arrived = []
+    old_handlers = {}
+    for number in [signal.SIGINT, *STOP_SIGNALS]:
+        old_handlers[number] = signal.signal(number, lambda number, frame: arrived.append(number))
+    try:
+        yield
+    finally:
+        for number, handler in old_handlers.items():
+            signal.signal(number, handler)
+        if arrived:
+            signal.raise_signal(arrived[0])  # now it does what the caller has set up
 
 
 def _server_arguments(scenario: Scenario, target_id: int, dump: str) -> list[str]:
@@ -149,25 +184,29 @@ def _start_clients(processes, python, scenario, port, home, passwords, dump) -> 
             arguments.append("--no-defence-a")
         if not scenario.defence_b:
             arguments.append("--no-defence-b")
-        process = _start(python, "run_client.py", arguments)
-        processes[f"client {client_id}"] = process
+        process = _start(processes, f"client {client_id}", python, "run_client.py", arguments)
         # DS-4: standard input only. Other programs can see arguments and environment.
         # If the process has already ended, its exit status tells the reason later.
         with contextlib.suppress(BrokenPipeError):
             process.stdin.write(passwords[client_id].encode("utf-8") + b"\n")
 
 
-def _start(python: str, script: str, arguments: list[str]) -> subprocess.Popen:
-    """Start one script. Its error output goes to the same pipe as its normal output."""
+def _start(processes, name: str, python: str, script: str, arguments) -> subprocess.Popen:
+    """Start one script and add it to `processes`, so that it will be stopped.
+
+    Its error output goes to the same pipe as its normal output.
+    """
     # -u: lines arrive when they are printed. utf8: the password is read as it was written.
     command = [python, "-u", "-X", "utf8", str(SCRIPTS / script), *arguments]
-    return subprocess.Popen(
-        command,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        bufsize=0,
-    )
+    with _signals_held_back():
+        processes[name] = subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            bufsize=0,
+        )
+    return processes[name]
 
 
 def _output_lines(processes: dict[str, subprocess.Popen], deadline: float):
@@ -297,6 +336,18 @@ def uploads_line(round_no: int, uploads: int) -> str:
 def listening_line(port: int) -> str:
     """Return the line that LISTENING_LINE reads. The server script prints it."""
     return f"listening on 127.0.0.1 port {port}"
+
+
+def save_dump(path: pathlib.Path, array: np.ndarray) -> None:
+    """Write an array to a file that only the owner can read. Both scripts use it for --dump.
+
+    An encoded update is what the masks are there to hide, so its file is private from the
+    moment it exists. numpy.save with a path would create it with the default mode.
+    """
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "wb") as file:
+        os.fchmod(descriptor, 0o600)  # a file left by an earlier run keeps its old mode
+        np.save(file, array)
 
 
 def render_image(x: np.ndarray) -> str:

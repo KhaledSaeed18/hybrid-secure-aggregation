@@ -7,10 +7,8 @@ import sys
 # Lets the script run from any directory without installing the package.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
-import numpy as np
-
 from secagg.attack import VARIANTS, MaliciousServer
-from secagg.demo import listening_line, uploads_line
+from secagg.demo import listening_line, save_dump, uploads_line
 from secagg.model import init_weights
 from secagg.net import open_listener, serve
 from secagg.params import CLIENT_IDS
@@ -57,7 +55,7 @@ def run(args: argparse.Namespace) -> None:
                          on_event=lambda text: print(text, flush=True))
     for outcome in outcomes:
         if args.dump is not None and outcome.completed:
-            np.save(args.dump / f"sum-round{outcome.round_no}.npy", outcome.raw_sum)
+            save_dump(args.dump / f"sum-round{outcome.round_no}.npy", outcome.raw_sum)
         print(uploads_line(outcome.round_no, len(outcome.received_updates)))
 
 

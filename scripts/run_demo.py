@@ -2,13 +2,21 @@
 
 import argparse
 import pathlib
+import signal
 import sys
 
 # Lets the script run from any directory without installing the package.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
 from secagg.data import IMAGE_SIDE, default_sample
-from secagg.demo import SCENARIOS, DemoError, as_expected, render_image, run_scenario
+from secagg.demo import (
+    SCENARIOS,
+    STOP_SIGNALS,
+    DemoError,
+    as_expected,
+    render_image,
+    run_scenario,
+)
 from secagg.enrol import default_home, read_passwords
 from secagg.params import CLIENT_IDS, N_CLIENTS
 
@@ -100,6 +108,17 @@ def print_table(results) -> None:
         ))
 
 
+def stop_like_ctrl_c(signal_number, frame) -> None:
+    """Signal handler: raise the exception of Ctrl-C, so that run_scenario cleans up.
+
+    Without a handler these signals end the program at once and the processes stay behind.
+    A second signal is ignored, because it would interrupt the cleaning up.
+    """
+    for number in STOP_SIGNALS:
+        signal.signal(number, signal.SIG_IGN)
+    raise KeyboardInterrupt
+
+
 def run(args: argparse.Namespace) -> bool:
     """Run the chosen scenarios. Return True if all of them gave the expected result."""
     passwords = read_passwords(same_password=args.same_password, confirm=False)
@@ -115,6 +134,8 @@ def run(args: argparse.Namespace) -> bool:
 
 def main() -> int:
     args = parse_arguments()
+    for number in STOP_SIGNALS:
+        signal.signal(number, stop_like_ctrl_c)
     try:
         return 0 if run(args) else 1
     except (DemoError, OSError, ValueError) as error:

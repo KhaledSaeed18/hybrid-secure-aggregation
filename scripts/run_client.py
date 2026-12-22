@@ -7,10 +7,9 @@ import sys
 # Lets the script run from any directory without installing the package.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
-import numpy as np
-
 from secagg.client import Client
 from secagg.data import default_sample
+from secagg.demo import save_dump
 from secagg.enrol import default_home, load_identity, read_password
 from secagg.errors import KeyFileError
 from secagg.net import connect, run_client
@@ -31,7 +30,7 @@ class DumpingClient(Client):
         replies = super().handle(msg_type, body)
         if any(reply_type == MsgType.MASKED_UPDATE for reply_type, _ in replies):
             name = f"update-client{self.client_id}-round{self.last_round}.npy"
-            np.save(self.dump_directory / name, self.encoded_update)
+            save_dump(self.dump_directory / name, self.encoded_update)
         return replies
 
 
@@ -66,8 +65,11 @@ def run(args: argparse.Namespace) -> None:
         args.dump.mkdir(parents=True, exist_ok=True)
         client.dump_directory = args.dump
     # run_client closes the socket on every path.
-    run_client(client, connect(args.host, args.port),
-               on_event=lambda text: print(text, flush=True))
+    ended_idle = run_client(client, connect(args.host, args.port),
+                            on_event=lambda text: print(text, flush=True))
+    if not ended_idle:
+        # An OSError, so main prints it as one line and exits with status 1.
+        raise ConnectionError("the connection broke in the middle of a round")
 
 
 def main() -> int:

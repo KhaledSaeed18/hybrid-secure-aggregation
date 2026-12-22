@@ -8,8 +8,10 @@ import contextlib
 import os
 import re
 import secrets
+import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -18,10 +20,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from secagg import enrol
+from secagg import enrol, wire
 from secagg.encoding import add_mod
 from secagg.errors import KeyFileError
 from secagg.params import D
+from secagg.wire import MsgType, pack_id, pack_round
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 IDS = (1, 2, 3, 4, 5)
@@ -167,7 +170,7 @@ def test_setup_keys_does_not_replace_files_without_overwrite(setup_run, tmp_path
 def test_setup_keys_replaces_the_files_with_overwrite(keys, tmp_path):
     """Design section 3: --overwrite makes new keys."""
     home = tmp_path / "home"
-    home.mkdir()
+    home.mkdir(mode=0o700)
     for name in FILE_NAMES:
         (home / name).write_bytes(b"old")
     password = secrets.token_urlsafe(16)
@@ -349,7 +352,7 @@ def wait_until_listening(port, server):
 
 
 def test_a_round_started_by_hand_dumps_updates_that_add_up_to_the_sum(keys, tmp_path):
-    """Design section 11, honest: six processes started from another directory."""
+    """Design section 11, honest, from another directory; interfaces: dump files are 0600."""
     home, password = keys
     dump = tmp_path / "dump"
     dump.mkdir()
@@ -383,3 +386,102 @@ def test_a_round_started_by_hand_dumps_updates_that_add_up_to_the_sum(keys, tmp_
     updates = [np.load(dump / f"update-client{i}-round0.npy") for i in IDS]
     assert total.dtype == np.uint32 and total.shape == (D,)
     assert np.array_equal(add_mod(updates), total)
+    names = ["sum-round0.npy"] + [f"update-client{i}-round0.npy" for i in IDS]
+    assert {name: stat.S_IMODE((dump / name).stat().st_mode) for name in names} == dict.fromkeys(
+        names, 0o600
+    )
+
+
+def test_run_client_exits_with_status_1_when_the_connection_breaks_in_a_round(keys, tmp_path):
+    """Interface, run_client.py: a broken round is an error, without a traceback."""
+    home, password = keys
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(30)
+        port = listener.getsockname()[1]
+        process = launch("run_client.py", ["--id", 1, "--port", port, "--home", home], tmp_path)
+        try:
+            process.stdin.write(password + "\n")
+            process.stdin.close()
+            process.stdin = None
+            connection, _ = listener.accept()
+            with connection:
+                assert wire.recv_frame(connection, 20) == (MsgType.HELLO, pack_id(1))
+                wire.send_frame(connection, MsgType.ROUND_START, pack_round(0))
+                assert wire.recv_frame(connection, 20)[0] == MsgType.KEY_ADVERT
+            output, _ = process.communicate(timeout=20)
+        finally:
+            kill_group(process)
+    assert process.returncode == 1, output
+    assert "Traceback" not in output
+    assert password not in output
+    lines = message_lines(output)
+    assert len(lines) <= 10 and all(len(line) < 300 for line in lines), output
+
+
+# --- run_demo.py and signals
+
+
+def children_of_the_demo(home, temp):
+    """{pid: command} of the client and server scripts that belong to one demonstration run.
+
+    A client has the key directory on its command line, the server a path in the
+    temporary directory.
+    """
+    listing = subprocess.run(["ps", "-A", "-ww", "-o", "pid=,command="],
+                             capture_output=True, text=True, timeout=10)
+    found = {}
+    for line in listing.stdout.splitlines():
+        pid, _, command = line.strip().partition(" ")
+        if ("run_client.py" in command or "run_server.py" in command) and (
+            str(home) in command or str(temp) in command
+        ):
+            found[int(pid)] = command
+    return found
+
+
+@pytest.mark.parametrize("signal_number", [signal.SIGTERM, signal.SIGHUP],
+                         ids=["SIGTERM", "SIGHUP"])
+def test_a_signal_stops_run_demo_its_children_and_removes_its_files(
+    keys, tmp_path, monkeypatch, signal_number
+):
+    """Interface, run_demo.py: these signals are treated like Ctrl-C."""
+    home = tmp_path / "home"
+    shutil.copytree(keys[0], home)
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setenv("TMPDIR", str(temp))
+    args = ["--home", home, "--same-password", "--scenario", "honest",
+            "--scenario", "attack", "--scenario", "attack-defence-b"]
+    # The output goes to a file, so that a full pipe cannot stall the script.
+    with open(tmp_path / "output.txt", "w+") as log:
+        process = subprocess.Popen(
+            [sys.executable, str(SCRIPTS / "run_demo.py"), *map(str, args)],
+            cwd=tmp_path, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
+            text=True, start_new_session=True,
+        )
+        try:
+            process.stdin.write(keys[1] + "\n")
+            process.stdin.close()
+            deadline = time.monotonic() + 60
+            commands = ""
+            while not ("run_server.py" in commands and "run_client.py" in commands):
+                assert process.poll() is None, "run_demo ended before its children were seen"
+                assert time.monotonic() < deadline, "no child process appeared"
+                time.sleep(0.02)
+                commands = " ".join(children_of_the_demo(home, temp).values())
+
+            process.send_signal(signal_number)
+            process.wait(timeout=10)
+
+            deadline = time.monotonic() + 2
+            while children_of_the_demo(home, temp) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert children_of_the_demo(home, temp) == {}
+            assert [path.name for path in temp.iterdir() if path.name.startswith("secagg")] == []
+        finally:
+            kill_group(process)
+            for pid in children_of_the_demo(home, temp):
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
