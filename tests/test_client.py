@@ -313,6 +313,25 @@ def test_a_malformed_sample_is_refused(x, label, signing_keys, roster):
         Client(1, signing_keys[1], roster, (x, label))
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [float(np.nextafter(1.0, 2.0)), -5e-324, np.nan, np.inf, -np.inf],
+    ids=["above 1", "below 0", "NaN", "infinity", "minus infinity"],
+)
+def test_a_sample_value_outside_0_to_1_is_refused(bad, signing_keys, roster):
+    """Interface, client.py constructor (DS-15): every value of x is in [0, 1]."""
+    x = np.full(784, 0.5)
+    x[783] = bad
+    with pytest.raises(ValueError):
+        Client(1, signing_keys[1], roster, (x, 1))
+
+
+@pytest.mark.parametrize("value", [0.0, 1.0])
+def test_a_sample_at_either_end_of_the_range_is_accepted(value, signing_keys, roster):
+    """Interface, client.py constructor: 0 and 1 are allowed values."""
+    assert Client(1, signing_keys[1], roster, (np.full(784, value), 1)).state is IDLE
+
+
 # --- one normal round, step by step
 
 
@@ -689,22 +708,14 @@ def test_a_bad_round_message_aborts_the_round(make_message, defence_b, server):
 
 
 @pytest.mark.parametrize("defence_b", [True, False])
-def test_weights_that_make_the_update_not_finite_abort_without_upload(defence_b, server):
-    """Section 8: the weights are finite, so only the check of the update can catch this."""
+def test_weights_that_would_overflow_abort_at_the_round_message_without_upload(defence_b, server):
+    """DS-15: the parser refuses them, so no fingerprint is signed and nothing is uploaded."""
     huge = tuple(np.full(array.shape, 1e300) for array in init_weights(1))
     message = message_bytes(weights=huge)
-    m = parse(message, ROUND)  # accepted
-    update = compute_update(m.W1, m.b1, m.W2, m.b2, m.learning_rate, *sample_of(OWN))
-    assert not np.isfinite(update).all()
 
     client = server.new_client(defence_b=defence_b)
-    if defence_b:
-        seen = server.advance(client, WAIT_FP_LIST, message=message)
-        last = (MsgType.FINGERPRINT_LIST, server.body(MsgType.FINGERPRINT_LIST, client, seen))
-    else:
-        server.advance(client, WAIT_ROUND_MSG)
-        last = (MsgType.ROUND_MSG, message)
-    assert client.handle(*last) == abort_reply()
+    server.advance(client, WAIT_ROUND_MSG)
+    assert client.handle(MsgType.ROUND_MSG, message) == abort_reply()
     assert client.state is IDLE
     assert client.uploaded is False
     assert client.encoded_update is None

@@ -51,14 +51,15 @@ LEGAL_MESSAGE = {
 
 
 def _check_sample(sample) -> None:
-    """Raise ValueError unless the sample is (784 finite float64 values, label 0..9)."""
+    """Raise ValueError unless the sample is (784 float64 values in [0, 1], label 0..9)."""
     if not isinstance(sample, tuple) or len(sample) != 2:
         raise ValueError("the sample must be a pair (x, label)")
     x, label = sample
     if not isinstance(x, np.ndarray) or x.dtype != np.float64 or x.shape != (N_IN,):
         raise ValueError(f"the input must be a float64 array of shape ({N_IN},)")
-    if not np.isfinite(x).all():
-        raise ValueError("the input contains a value that is not finite")
+    # DS-15 relies on this range. A NaN fails every comparison, so it is refused as well.
+    if not ((x >= 0.0) & (x <= 1.0)).all():
+        raise ValueError("every value of the input must be in [0, 1]")
     # In Python True == 1, so bool is refused by name.
     if isinstance(label, bool) or not isinstance(label, (int, np.integer)):
         raise ValueError("the label must be an integer")
@@ -239,8 +240,8 @@ class Client:
         u = compute_update(
             msg.W1, msg.b1, msg.W2, msg.b2, msg.learning_rate, self._x, self._label
         )
-        # Raises if the server chose weights that make the gradient overflow. Nothing has
-        # been sent at that point.
+        # Raises if the update is not finite. This is a second guard: the limit on the
+        # weights and the range of the sample make it unreachable (DS-15).
         q = encode_update(u)
         y = apply_masks(q, self.client_id, self._make_masks())
 
@@ -280,7 +281,8 @@ class Client:
 
         Without the DH private key, nobody who reads this object later can recompute the
         masks of a finished round. Python cannot overwrite the memory itself; dropping the
-        references is what the language allows.
+        references is what the language allows. The encoded update is kept until the next
+        round starts, because it is the documented test-only hook (section 8).
         """
         self._dh_key = None
         self._own_advert = None
