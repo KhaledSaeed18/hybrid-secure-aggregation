@@ -1,0 +1,62 @@
+"""Protocol constants (design specification, section 2).
+
+DS-1: nothing in this file may be set or changed by a message from the server.
+Every client has these values built in.
+"""
+
+# --- parties
+N_CLIENTS = 5
+CLIENT_IDS = (1, 2, 3, 4, 5)
+
+# --- asymmetric parts: about 128-bit strength
+DH_BYTES = 384                 # a 3072-bit Diffie-Hellman value, left-padded with zeros
+RSA_BITS = 3072
+RSA_PUBLIC_EXPONENT = 65537
+SIG_BYTES = 384                # an RSA-3072 signature
+PSS_SALT_BYTES = 32
+
+# --- symmetric parts and hashing
+HASH_BYTES = 32                # SHA-256
+AES_KEY_BYTES = 32             # AES-256
+CTR_INITIAL_BLOCK = bytes(16)  # safe only because every mask key is used once (DS-9)
+
+# --- key file (section 3)
+KEYFILE_MAGIC = b"SECAGG-KF-v1"
+PBKDF2_ITERATIONS = 600_000
+PBKDF2_SALT_BYTES = 16
+GCM_NONCE_BYTES = 12
+GCM_TAG_BYTES = 16
+
+# --- domain-separation labels: ASCII, no terminator (DS-12)
+LABEL_KEX = b"secagg/kex/v1"    # signed key advert
+LABEL_KEYS = b"secagg/keys/v1"  # key-list hash T
+LABEL_FP = b"secagg/fp/v1"      # signed fingerprint
+LABEL_MASK = b"secagg/mask/v1"  # HKDF info for a mask key
+
+# --- number encoding (section 8)
+MODULUS_BITS = 32
+MODULUS = 1 << MODULUS_BITS    # R: one mask element is exactly 4 keystream bytes
+SCALE_BITS = 24
+SCALE = 1 << SCALE_BITS        # F: fixed-point scale
+CLIP = 16.0                    # C: bound on every element of an update
+# Overflow bound: N_CLIENTS * CLIP * SCALE = 5 * 2^28 < 2^31, so a sum never wraps.
+assert N_CLIENTS * int(CLIP) * SCALE < MODULUS // 2
+
+# --- model (section 9)
+N_IN = 784
+N_HIDDEN = 32
+N_OUT = 10
+D = N_HIDDEN * N_IN + N_HIDDEN + N_OUT * N_HIDDEN + N_OUT  # 25,450 parameters
+ACTIVATION_RELU = 1
+LOSS_SOFTMAX_CROSS_ENTROPY = 1
+LOCAL_STEPS = 1
+BATCH_SIZE = 1
+
+# --- round message (section 5)
+ROUNDMSG_MAGIC = b"SECAGG-RM-v1"
+ROUNDMSG_HEADER_BYTES = 56
+ROUNDMSG_BYTES = ROUNDMSG_HEADER_BYTES + 8 * D  # 203,656
+
+# --- transport (section 4)
+MAX_FRAME_BYTES = 16 * 1024 * 1024
+TIMEOUT_SECONDS = 10.0
