@@ -57,6 +57,9 @@ BATCH_SIZE = 1
 ROUNDMSG_MAGIC = b"SECAGG-RM-v1"
 ROUNDMSG_HEADER_BYTES = 56
 ROUNDMSG_BYTES = ROUNDMSG_HEADER_BYTES + 8 * D  # 203,656
+# DS-15: with weights this small and a sample in [0, 1] the update is always finite. So
+# whether a client aborts never depends on its private sample.
+WEIGHT_LIMIT = 1.0e6
 
 # --- transport (section 4)
 MAX_FRAME_BYTES = 16 * 1024 * 1024

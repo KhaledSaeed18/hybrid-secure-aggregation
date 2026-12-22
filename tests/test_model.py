@@ -282,3 +282,26 @@ def test_unflatten_returns_copies_of_the_vector():
     for array in unflatten(v):
         array[...] = 1.0
     assert not v.any()
+
+
+def weights_at_the_limit(signs):
+    """Weights whose absolute value is WEIGHT_LIMIT everywhere."""
+    if signs == "positive":
+        return [np.full(shape, params.WEIGHT_LIMIT) for shape in SHAPES]
+    if signs == "negative":
+        return [np.full(shape, -params.WEIGHT_LIMIT) for shape in SHAPES]
+    rng = np.random.default_rng(15)
+    return [params.WEIGHT_LIMIT * rng.choice([-1.0, 1.0], size=shape) for shape in SHAPES]
+
+
+@pytest.mark.parametrize("x", [np.ones(784), np.zeros(784), sample(1)],
+                         ids=["ones", "zeros", "random"])
+@pytest.mark.parametrize("signs", ["positive", "negative", "random"])
+def test_weights_at_the_limit_give_a_finite_update_that_can_be_encoded(signs, x):
+    """DS-15: whether a client aborts never depends on its sample."""
+    weights = weights_at_the_limit(signs)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        u = compute_update(*weights, 1.0, x, LABEL)
+        assert np.all(np.isfinite(u))
+        assert encode_update(u).shape == (params.D,)

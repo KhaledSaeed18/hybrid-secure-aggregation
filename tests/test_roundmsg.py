@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from secagg.errors import ProtocolError
+from secagg.params import WEIGHT_LIMIT
 from secagg.roundmsg import RoundMessage, encode, fingerprint, parse
 
 ROUND = 0x0102030405060708
@@ -257,10 +258,35 @@ def test_a_non_finite_weight_in_any_array_is_rejected(offset, bad):
     assert_rejected(patched(offset, struct.pack(">d", bad)))
 
 
-def test_very_large_finite_weights_are_accepted_by_the_parser():
-    """Section 5: the parser only asks for finite values."""
-    got = parse(patched(W1_AT, struct.pack(">d", 1e308)), ROUND)
-    assert got.W1[0, 0] == 1e308
+def test_the_weight_limit_is_one_million():
+    """DS-15 and design section 5: the largest absolute value of a weight."""
+    assert WEIGHT_LIMIT == 1.0e6
+
+
+# the first and the last value of each of the four arrays
+WEIGHT_PLACES = {
+    "W1_first": W1_AT, "W1_last": B1_AT - 8,
+    "b1_first": B1_AT, "b1_last": W2_AT - 8,
+    "W2_first": W2_AT, "W2_last": B2_AT - 8,
+    "b2_first": B2_AT, "b2_last": TOTAL - 8,
+}
+JUST_ABOVE = float(np.nextafter(1.0e6, np.inf))
+
+
+@pytest.mark.parametrize("value", [JUST_ABOVE, -JUST_ABOVE], ids=["positive", "negative"])
+@pytest.mark.parametrize("offset", list(WEIGHT_PLACES.values()), ids=list(WEIGHT_PLACES))
+def test_a_weight_just_above_the_limit_is_rejected(offset, value):
+    """DS-15: no weight may be larger than 10^6 in absolute value."""
+    assert_rejected(patched(offset, struct.pack(">d", value)))
+
+
+@pytest.mark.parametrize("value", [1.0e6, -1.0e6], ids=["positive", "negative"])
+@pytest.mark.parametrize("offset", list(WEIGHT_PLACES.values()), ids=list(WEIGHT_PLACES))
+def test_a_weight_exactly_at_the_limit_is_accepted(offset, value):
+    """DS-15: the limit itself is allowed."""
+    got = parse(patched(offset, struct.pack(">d", value)), ROUND)
+    values = np.concatenate([got.W1.ravel(), got.b1, got.W2.ravel(), got.b2])
+    assert values[(offset - W1_AT) // 8] == value
 
 
 def test_fingerprint_is_sha256_of_the_exact_bytes():

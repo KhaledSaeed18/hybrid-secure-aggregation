@@ -77,7 +77,8 @@ def unflatten(v: np.ndarray):
 
 def compute_update(W1, b1, W2, b2, learning_rate: float, x, label: int) -> np.ndarray:
     """Return the update u = -learning_rate * gradient as one vector (section 8)."""
-    # Weights sent by the server are finite but may be huge. A result that is not finite
-    # is rejected afterwards by encode_update, so the warning carries no information.
+    # Weights that passed the check of the round message cannot overflow here (DS-15). This
+    # function does not check them itself. A result that is not finite is rejected
+    # afterwards by encode_update, so the warning carries no information.
     with np.errstate(over="ignore", invalid="ignore"):
         return -learning_rate * flatten(*gradient(W1, b1, W2, b2, x, label))

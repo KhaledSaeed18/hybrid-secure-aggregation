@@ -20,6 +20,7 @@ from secagg.params import (
     ROUNDMSG_BYTES,
     ROUNDMSG_HEADER_BYTES,
     ROUNDMSG_MAGIC,
+    WEIGHT_LIMIT,
 )
 
 # magic, round, client count, ids, inputs, hidden, outputs, activation, loss,
@@ -112,6 +113,10 @@ def parse(data: bytes, expected_round: int) -> RoundMessage:
         array = array.astype(np.float64).reshape(shape)
         if not np.isfinite(array).all():
             raise ProtocolError("a weight is not finite")
+        # DS-15: a larger weight could make the update overflow for some samples only, and
+        # the abort would then tell the server something about the sample.
+        if (np.abs(array) > WEIGHT_LIMIT).any():
+            raise ProtocolError("a weight is above the limit")
         weights.append(array)
         offset += 8 * size
     return RoundMessage(round_no, learning_rate, *weights)
