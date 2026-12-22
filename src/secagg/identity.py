@@ -1,0 +1,128 @@
+"""Long-term RSA signing keys and the roster of public keys (specification, section 3)."""
+
+import base64
+import json
+
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+from secagg.params import CLIENT_IDS, PSS_SALT_BYTES, RSA_BITS, RSA_PUBLIC_EXPONENT
+
+ROSTER_VERSION = 1
+
+
+def generate_signing_key() -> rsa.RSAPrivateKey:
+    """Create a new RSA-3072 key: about 128-bit strength, matching the DH group (section 2)."""
+    return rsa.generate_private_key(public_exponent=RSA_PUBLIC_EXPONENT, key_size=RSA_BITS)
+
+
+def _pss() -> padding.PSS:
+    """The signature padding of section 2.
+
+    PSS is randomized and has a security proof, unlike the older PKCS#1 v1.5 padding.
+    The salt is as long as the SHA-256 output.
+    """
+    return padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=PSS_SALT_BYTES)
+
+
+def sign(private_key: rsa.RSAPrivateKey, message: bytes) -> bytes:
+    """Sign a message with RSA-PSS and SHA-256. The result is always 384 bytes."""
+    return private_key.sign(message, _pss(), hashes.SHA256())
+
+
+def verify(public_key: rsa.RSAPublicKey, message: bytes, signature: bytes) -> bool:
+    """Return True only if the signature is valid. A bad signature gives False, never an error."""
+    try:
+        public_key.verify(signature, message, _pss(), hashes.SHA256())
+    except InvalidSignature:
+        return False
+    return True
+
+
+def _check_public_key(public_key) -> None:
+    """Raise ValueError unless the key is RSA-3072 with e = 65537.
+
+    The size and exponent are fixed, so a weaker key cannot enter through a file.
+    """
+    if not isinstance(public_key, rsa.RSAPublicKey):
+        raise ValueError("not an RSA public key")
+    if public_key.key_size != RSA_BITS:
+        raise ValueError(f"RSA key must have {RSA_BITS} bits")
+    if public_key.public_numbers().e != RSA_PUBLIC_EXPONENT:
+        raise ValueError(f"RSA public exponent must be {RSA_PUBLIC_EXPONENT}")
+
+
+def public_key_to_der(public_key: rsa.RSAPublicKey) -> bytes:
+    """Encode a public key as SubjectPublicKeyInfo DER."""
+    return public_key.public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+
+
+def public_key_from_der(der: bytes) -> rsa.RSAPublicKey:
+    """Decode a public key. Raises ValueError unless it is RSA-3072 with e = 65537."""
+    try:
+        public_key = serialization.load_der_public_key(der)
+    except UnsupportedAlgorithm as error:
+        raise ValueError("unsupported public key type") from error
+    _check_public_key(public_key)
+    return public_key
+
+
+class Roster:
+    """The public keys of the five clients.
+
+    DS-5: every client reads this from its own disk. It is never accepted from the
+    network, because a server that could choose the keys could pose as any client.
+    """
+
+    def __init__(self, keys: dict[int, rsa.RSAPublicKey]):
+        """Keep a copy of the five keys. Raises ValueError unless the ids are exactly 1..5."""
+        if set(keys) != set(CLIENT_IDS):
+            raise ValueError("a roster must hold exactly the client ids 1 to 5")
+        for public_key in keys.values():
+            _check_public_key(public_key)
+        self._keys = dict(keys)
+
+    def public_key(self, client_id: int) -> rsa.RSAPublicKey:
+        """Return the public key of one client. Raises KeyError for an unknown id."""
+        return self._keys[client_id]
+
+    def save(self, path) -> None:
+        """Write the roster as JSON. It holds public keys only, so it is not encrypted."""
+        clients = {
+            str(i): base64.b64encode(public_key_to_der(self._keys[i])).decode("ascii")
+            for i in CLIENT_IDS
+        }
+        with open(path, "w", encoding="ascii") as file:
+            json.dump({"version": ROSTER_VERSION, "clients": clients}, file, indent=2)
+
+    @classmethod
+    def load(cls, path) -> "Roster":
+        """Read a roster file. Raises ValueError if anything in it is malformed."""
+        with open(path, "rb") as file:
+            data = json.loads(file.read())  # its decoding errors are ValueErrors
+        if not isinstance(data, dict) or set(data) != {"version", "clients"}:
+            raise ValueError("a roster file must hold exactly 'version' and 'clients'")
+        if data["version"] != ROSTER_VERSION:
+            raise ValueError("unknown roster version")
+        clients = data["clients"]
+        if not isinstance(clients, dict) or set(clients) != {str(i) for i in CLIENT_IDS}:
+            raise ValueError("a roster file must hold exactly the client ids 1 to 5")
+        keys = {}
+        for i in CLIENT_IDS:
+            text = clients[str(i)]
+            if not isinstance(text, str):
+                raise ValueError("a roster key must be a base64 string")
+            keys[i] = public_key_from_der(base64.b64decode(text, validate=True))
+        return cls(keys)
+
+    def __eq__(self, other) -> bool:
+        """Two rosters are equal if all five keys have the same DER encoding."""
+        if not isinstance(other, Roster):
+            return NotImplemented
+        return all(
+            public_key_to_der(self._keys[i]) == public_key_to_der(other._keys[i])
+            for i in CLIENT_IDS
+        )
