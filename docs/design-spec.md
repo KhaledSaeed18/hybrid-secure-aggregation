@@ -236,7 +236,10 @@ src/secagg/
   server.py     the honest server                                 (section 6)
   attack.py     the malicious server, recover_target_update, reconstruct_input   (section 10)
   local.py      run_round: a whole round in one process           (DS-11)
-scripts/        setup_keys.py, run_demo.py
+  enrol.py      create_keys, load_identity: keys on disk          (section 3)
+  net.py        serve, run_client: the state machines over TCP    (sections 4 and 6)
+  demo.py       run_scenario: six real processes and the numeric check   (section 11)
+scripts/        setup_keys.py, run_server.py, run_client.py, run_demo.py
 tests/          one test file per module, plus test_rounds.py for section 11
 ```
 

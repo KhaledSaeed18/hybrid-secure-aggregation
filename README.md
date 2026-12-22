@@ -4,7 +4,7 @@ A pairwise-masking secure aggregation protocol built from standard cryptographic
 
 **Author:** Khaled Saeed ([@KhaledSaeed18](https://github.com/KhaledSaeed18))
 
-> **Status: under construction.** The protocol design is written. The code is being built module by module, so the full demonstration cannot be run yet.
+> **Status:** the protocol, the attack and both defences work and are tested, in one process and as six real processes over local sockets. Optional extensions are being added.
 
 ## What it is
 
@@ -47,17 +47,53 @@ python3 -m venv .venv
 .venv/bin/python -m pytest
 ```
 
+## Set up the keys
+
+Each client has an RSA signing key, stored in a password-encrypted key file. Create the five key files and the list of public keys once:
+
+```bash
+.venv/bin/python scripts/setup_keys.py
+```
+
+It asks for a password for each client (at least 8 characters). With `--same-password` it asks once. The files are written to `~/.secagg/`, outside the repository; `--home DIR` or the environment variable `SECAGG_HOME` chooses another place.
+
 ## Run the demonstration
 
-To be written with the code.
+```bash
+.venv/bin/python scripts/run_demo.py
+```
+
+It asks for the passwords, then runs each scenario with one server process and five client processes on a free local port, and prints what happened:
+
+| Scenario | What it shows |
+|---|---|
+| `honest` | The server learns the exact sum of the five updates and nothing else |
+| `attack` | The server sends a rigged model to four clients. The sum is now the update of the fifth alone, and the server rebuilds that client's image from it |
+| `attack-defence-a` | Masks are bound to the round message. They no longer cancel, so the sum is useless to the server |
+| `attack-defence-b` | Clients compare signed fingerprints first. They disagree, and nobody uploads |
+| `lr-attack` | A second form of the attack that changes only the learning rate |
+
+`--scenario NAME` runs chosen scenarios (also `attack-both`, `lr-attack-defence-a`, `lr-attack-defence-b`), and `--target N` picks the attacked client. The script exits with status 0 only if every scenario gave the result the design expects.
+
+The parties can also be started by hand, in six terminals:
+
+```bash
+.venv/bin/python scripts/run_server.py --port 9000
+```
+
+```bash
+.venv/bin/python scripts/run_client.py --id 1 --port 9000
+```
+
+Add `--attack suppression --target 1` to the server for an attacked round, and `--no-defence-a` or `--no-defence-b` to the clients to switch a defence off (with `--no-defence-b` on the clients, start the server with `--no-fingerprints`).
 
 ## Layout
 
 ```
 src/secagg/    the protocol code
 tests/         tests, one file per module
-scripts/       key setup and the demonstration
-docs/          the protocol design
+scripts/       key setup, the server, the client, the demonstration
+docs/          the protocol design and the module interfaces
 ```
 
 ## Keys and secrets
