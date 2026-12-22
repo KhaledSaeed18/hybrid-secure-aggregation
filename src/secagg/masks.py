@@ -8,7 +8,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from secagg.kex import encode_id, encode_round
+from secagg.kex import encode_id
 from secagg.params import (
     AES_KEY_BYTES,
     CLIENT_IDS,
@@ -19,6 +19,7 @@ from secagg.params import (
     LABEL_MASK,
     MODULUS_BITS,
 )
+from secagg.wire import pack_round
 
 ELEMENT_BYTES = MODULUS_BITS // 8  # 4 keystream bytes for one mask element
 
@@ -43,7 +44,7 @@ def derive_mask_key(
         raise ValueError(f"the fingerprint must have {HASH_BYTES} bytes")
 
     # The smaller id comes first, so both clients of the pair build the same info.
-    info = LABEL_MASK + encode_round(round_no) + encode_id(min(i, j)) + encode_id(max(i, j))
+    info = LABEL_MASK + pack_round(round_no) + encode_id(min(i, j)) + encode_id(max(i, j))
     # The flag keeps keys made with and without defence A apart.
     if fingerprint is None:
         info += b"\x00"
@@ -84,7 +85,6 @@ def apply_masks(q: np.ndarray, own_id: int, masks: dict[int, np.ndarray]) -> np.
 
     masked = q.copy()
     for j, mask in masks.items():
-        encode_id(j)
         if mask.dtype != np.uint32 or mask.shape != q.shape:
             raise ValueError("a mask must be a uint32 array of the same length as the update")
         if j > own_id:

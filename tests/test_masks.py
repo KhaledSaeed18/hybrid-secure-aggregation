@@ -283,3 +283,38 @@ def test_masks_do_not_cancel_if_the_defence_switches_are_mixed(fingerprint):
     fingerprints[3] = None
     masked_sum, true_sum = masked_and_true_sum(fingerprints)
     assert not np.array_equal(masked_sum, true_sum)
+
+
+# --- argument limits
+
+
+def test_apply_masks_refuses_anything_but_four_masks():
+    """Section 7, step 4: exactly four masks, one per other client."""
+    q = np.zeros(3, dtype=np.uint32)
+    three_masks = small_masks(3)
+    del three_masks[5]
+    with pytest.raises(ValueError):
+        apply_masks(q, 3, three_masks)
+    with pytest.raises(ValueError):
+        apply_masks(q, 3, {})
+
+
+@pytest.mark.parametrize("length", [16, 31])
+def test_mask_vector_refuses_a_key_that_is_not_32_bytes(length):
+    """Section 7, step 3: AES-256; a 16-byte key would silently select AES-128."""
+    with pytest.raises(ValueError):
+        mask_vector(bytes(length))
+
+
+@pytest.mark.parametrize("round_no, own_id, other_id", [
+    (ROUND, 0, 4),
+    (ROUND, 2, 6),
+    (-1, 2, 4),
+    (2**64, 2, 4),
+])
+def test_derive_mask_key_refuses_a_client_id_or_round_out_of_range(
+    secret, fingerprint, round_no, own_id, other_id
+):
+    """Section 2 and DS-12: ids are 1 to 5 and a round number is 8 unsigned bytes."""
+    with pytest.raises(ValueError):
+        derive_mask_key(secret, round_no, own_id, other_id, fingerprint)
