@@ -58,19 +58,27 @@ def train_plain(weights, learning_rate, samples, rounds) -> TrainingHistory:
     return _history(models, samples)
 
 
-def weights_from_sums(weights, raw_sums) -> list[tuple]:
-    """Return the weights after each sum, computed the way the server does it."""
+def weights_from_sums(weights, raw_sums, counts=None) -> list[tuple]:
+    """Return the weights after each sum, computed the way the server does it.
+
+    counts gives the number of updates in each sum. It is needed only if clients were missing
+    (section 12b); without it every sum has five.
+    """
+    raw_sums = list(raw_sums)
+    counts = [N_CLIENTS] * len(raw_sums) if counts is None else list(counts)
+    if len(counts) != len(raw_sums):
+        raise ValueError("there must be one count for each sum")
     models = []
     vector = flatten(*weights)
-    for raw_sum in raw_sums:
-        vector = vector + decode_sum(raw_sum) / N_CLIENTS
+    for raw_sum, count in zip(raw_sums, counts):
+        vector = vector + decode_sum(raw_sum) / count
         models.append(unflatten(vector))
     return models
 
 
-def history_from_sums(weights, raw_sums, samples) -> TrainingHistory:
+def history_from_sums(weights, raw_sums, samples, counts=None) -> TrainingHistory:
     """Rebuild the history of a protected run from its starting weights and its sums."""
-    return _history([weights, *weights_from_sums(weights, raw_sums)], samples)
+    return _history([weights, *weights_from_sums(weights, raw_sums, counts)], samples)
 
 
 def train_secure(server, clients, samples, rounds, *, first_round=0) -> TrainingHistory:

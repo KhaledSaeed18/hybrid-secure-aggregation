@@ -50,7 +50,7 @@ def dh_public_bytes(dh_private_key: dh.DHPrivateKey) -> bytes:
     return dh_private_key.public_key().public_numbers().y.to_bytes(DH_BYTES, "big")
 
 
-def _decode_public_value(pub: bytes) -> int:
+def decode_public_value(pub: bytes) -> int:
     """Return the public value as an integer, after checking 2 <= pub <= p-2.
 
     The values 0, 1 and p-1 would force a shared secret that anyone can guess.
@@ -126,7 +126,7 @@ def check_key_list(
             raise ProtocolError(f"key list position {j} holds another id")
         if entry_round != pack_round(round_no):
             raise ProtocolError(f"the key advert of client {j} is for another round")
-        _decode_public_value(pub)
+        decode_public_value(pub)
         # The signed bytes are rebuilt from our own round number and the position j, so
         # the signature is checked against what we expect, not against what was claimed.
         signed = advert_signed_bytes(round_no, j, pub)
@@ -144,7 +144,7 @@ def shared_secret(dh_private_key: dh.DHPrivateKey, peer_pub: bytes) -> bytes:
     The range is checked again here, so this function is safe even if a caller forgot to.
     The secret is a group element, not a uniform key: it must go through HKDF before use.
     """
-    y = _decode_public_value(peer_pub)
+    y = decode_public_value(peer_pub)
     with warnings.catch_warnings():
         # Same deprecation warning and same reason as in _dh_numbers (DS-2).
         warnings.simplefilter("ignore", CryptographyDeprecationWarning)

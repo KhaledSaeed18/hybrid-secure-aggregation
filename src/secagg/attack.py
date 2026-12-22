@@ -11,7 +11,8 @@ from secagg.encoding import decode_sum
 from secagg.model import unflatten
 from secagg.params import CLIENT_IDS, D, N_OUT
 from secagg.roundmsg import RoundMessage, encode
-from secagg.server import Server
+from secagg.server import Server, ServerState
+from secagg.wire import MsgType
 
 # W1, b1 and W2. The last N_OUT positions are b2, whose gradient cannot be suppressed.
 ATTACKED_POSITIONS = slice(0, D - N_OUT)
@@ -31,6 +32,8 @@ class MaliciousServer(Server):
         variant="suppression",
         expect_fingerprints=True,
         signing_key=None,
+        recovery=False,
+        expect_defence_a=True,
     ):
         """Take the arguments of Server, the client to attack and the kind of attack."""
         # With a signing key this server signs each of its different messages, because the
@@ -40,6 +43,8 @@ class MaliciousServer(Server):
             learning_rate,
             expect_fingerprints=expect_fingerprints,
             signing_key=signing_key,
+            recovery=recovery,
+            expect_defence_a=expect_defence_a,
         )
         if target_id not in CLIENT_IDS:
             raise ValueError("target id must be 1..5")
@@ -65,6 +70,49 @@ class MaliciousServer(Server):
             # This is why the fingerprint must cover the learning rate too (DS-7).
             learning_rate = 0.0
         return encode(RoundMessage(self.round_no, learning_rate, W1, b1, W2, b2))
+
+
+class DifferencingServer(Server):
+    """Shows the stated limit of dropout recovery (section 12b): it compares two rounds.
+
+    Every client gets the same honest message in each round, so neither defence sees anything
+    wrong. The model never changes, and from the second round on the server ignores the upload
+    of its target and declares it missing. The two sums then differ by the target's update.
+    """
+
+    def __init__(self, weights, learning_rate, target_id, **options):
+        """Take the arguments of Server and the client to isolate. Recovery is always on."""
+        super().__init__(weights, learning_rate, recovery=True, **options)
+        if target_id not in CLIENT_IDS:
+            raise ValueError("target id must be 1..5")
+        self.target_id = target_id
+        self._first_round = None
+
+    def start_round(self, round_no: int):
+        if self._first_round is None:
+            self._first_round = round_no
+        return super().start_round(round_no)
+
+    def handle(self, client_id: int, msg_type: MsgType, body: bytes):
+        ignored = (
+            client_id == self.target_id
+            and msg_type == MsgType.MASKED_UPDATE
+            and self.state is ServerState.WAIT_UPDATES
+            and self.round_no != self._first_round
+        )
+        if ignored:
+            return self.client_gone(client_id)
+        return super().handle(client_id, msg_type, body)
+
+    def apply_result(self) -> None:
+        """Keep the old model, so that every client computes the same update again."""
+
+
+def difference_of_sums(first: np.ndarray, second: np.ndarray) -> np.ndarray:
+    """Subtract two raw sums modulo 2^32."""
+    if first.dtype != np.uint32 or second.dtype != np.uint32:
+        raise ValueError("sums must be uint32 arrays")
+    return first - second
 
 
 def recover_target_update(raw_sum: np.ndarray) -> np.ndarray:

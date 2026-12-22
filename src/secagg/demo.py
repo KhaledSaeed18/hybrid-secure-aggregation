@@ -23,20 +23,25 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from secagg.attack import ATTACKED_POSITIONS, reconstruct_input, recover_target_update
+from secagg.attack import (
+    ATTACKED_POSITIONS,
+    difference_of_sums,
+    reconstruct_input,
+    recover_target_update,
+)
 from secagg.data import IMAGE_SIDE, default_sample
 from secagg.encoding import add_mod
 from secagg.enrol import load_roster, load_server_public_key
 from secagg.errors import ProtocolError
 from secagg.evidence import parse_evidence, verify_evidence
 from secagg.model import init_weights
-from secagg.params import CLIENT_IDS, N_CLIENTS, SERVER_ID
+from secagg.params import CLIENT_IDS, N_CLIENTS, SERVER_ID, THRESHOLD
 from secagg.training import TrainingHistory, history_from_sums, max_difference, train_plain
 
 SCRIPTS = pathlib.Path(__file__).resolve().parents[2] / "scripts"
 SERVER = "server"
 LEARNING_RATE = 0.1
-ROUND = 0          # each scenario runs one round with new processes
+ROUND = 0          # each scenario runs with new processes, and all but one run one round
 STOP_SECONDS = 5   # how long a process gets to end before it is killed
 
 # Besides Ctrl-C, these ask a program to end. SIGHUP is sent when the terminal is closed, and
@@ -50,6 +55,10 @@ MAX_RECONSTRUCTION_ERROR = 0.01
 # Two lines that the server process prints and this module reads.
 LISTENING_LINE = re.compile(r"listening on 127\.0\.0\.1 port (\d+)")
 UPLOADS_LINE = re.compile(r"round \d+: masked updates received: (\d+)")
+SURVIVORS_LINE = re.compile(r"round \d+: updates in the sum: (none|\d(?:, \d)*)")
+
+# The attack of recovery-difference: compare the sums of two rounds with one model.
+DIFFERENCE = "difference"
 
 
 class DemoError(Exception):
@@ -61,10 +70,26 @@ class Scenario:
     """The settings of one row of the table in section 11."""
 
     title: str
-    attack: str | None  # None, "suppression" or "learning_rate"
+    attack: str | None  # None, "suppression", "learning_rate" or "difference"
     defence_a: bool
     defence_b: bool
     signed: bool = False  # signed round messages and evidence (section 12a)
+    recovery: bool = False  # dropout recovery (section 12b)
+    # Clients that stop like a crashed process, before or after their upload.
+    lost_before_upload: tuple[int, ...] = ()
+    lost_after_upload: tuple[int, ...] = ()
+
+    @property
+    def rounds(self) -> int:
+        """How many rounds the scenario needs."""
+        return 2 if self.attack == DIFFERENCE else 1
+
+    def expected_survivors(self, target_id: int = 1) -> tuple[int, ...]:
+        """Return the clients whose updates should be in the sum of the last round."""
+        lost = set(self.lost_before_upload)
+        if self.attack == DIFFERENCE:
+            lost.add(target_id)
+        return tuple(i for i in CLIENT_IDS if i not in lost)
 
 
 SCENARIOS = {
@@ -86,6 +111,37 @@ SCENARIOS = {
     "attack-evidence": Scenario(
         "Suppression attack, signed round messages", "suppression", True, True, signed=True
     ),
+    "recovery": Scenario(
+        "Dropout recovery, nobody missing", None, True, True, recovery=True
+    ),
+    "recovery-one-missing": Scenario(
+        "Dropout recovery, one client lost before its upload", None, True, True,
+        recovery=True, lost_before_upload=(3,),
+    ),
+    "recovery-two-missing": Scenario(
+        "Dropout recovery, two clients lost before their uploads", None, True, True,
+        recovery=True, lost_before_upload=(2, 5),
+    ),
+    "recovery-three-missing": Scenario(
+        "Dropout recovery, three clients lost: too many", None, True, True,
+        recovery=True, lost_before_upload=(1, 3, 4),
+    ),
+    "recovery-lost-after-upload": Scenario(
+        "Dropout recovery, one client lost after its upload", None, True, True,
+        recovery=True, lost_after_upload=(4,),
+    ),
+    "recovery-attack-defence-a": Scenario(
+        "Suppression attack with recovery on, defence A", "suppression", True, False,
+        recovery=True,
+    ),
+    "recovery-attack-defence-b": Scenario(
+        "Suppression attack with recovery on, defence B", "suppression", False, True,
+        recovery=True,
+    ),
+    "recovery-difference": Scenario(
+        "A limit of recovery: the difference of two sums", DIFFERENCE, True, True,
+        recovery=True,
+    ),
 }
 
 
@@ -101,6 +157,7 @@ class ScenarioResult:
     reconstruction_error: float | None     # largest pixel error; None unless the attack worked
     reconstructed: np.ndarray | None       # the rebuilt 784 values, when available
     evidence_records: int | None = None    # valid records written; None if not signed
+    survivors: tuple[int, ...] | None = None  # updates in the sum; None without recovery or sum
 
 
 @dataclass(frozen=True)
@@ -145,15 +202,19 @@ def run_scenario(
             _server_arguments(scenario, target_id, home, dump),
             _client_options(scenario, dump),
             home, passwords, python, deadline, echo,
+            extra_options=_crash_options(scenario),
             server_password=passwords[SERVER_ID] if scenario.signed else None,
         )
         uploads = None
-        for line in server_lines:
+        survivors = None
+        for line in server_lines:  # the last round counts
             if match := UPLOADS_LINE.fullmatch(line):
                 uploads = int(match[1])
+            if match := SURVIVORS_LINE.fullmatch(line):
+                survivors = None if match[1] == "none" else tuple(map(int, match[1].split(", ")))
         if uploads is None:
             raise DemoError("the server ended without a result")
-        result = _compare(name, target_id, uploads, pathlib.Path(dump))
+        result = _compare(name, target_id, uploads, survivors, pathlib.Path(dump))
         if scenario.signed:
             result.evidence_records = _count_evidence(pathlib.Path(dump), home)
         return result
@@ -222,11 +283,12 @@ def _load_sums(dump: pathlib.Path, rounds: int) -> list[np.ndarray]:
 
 def _run_processes(
     server_arguments, client_options, home, passwords, python, deadline, echo,
-    *, server_password=None,
+    *, server_password=None, extra_options=None,
 ) -> list[str]:
     """Run one server and five clients to their end. Return the lines the server printed.
 
     server_password is given only if the server signs, because only then does it read one.
+    client_options are for all clients; extra_options maps a client id to further ones.
     No process is left when this function ends, also when it ends with an exception.
     """
     processes = {}  # name -> process
@@ -243,7 +305,8 @@ def _run_processes(
             server_lines.append(line)
             # The clients start only now, when there is a port to connect to.
             if match := LISTENING_LINE.fullmatch(line):
-                _start_clients(processes, python, match[1], home, passwords, client_options)
+                _start_clients(processes, python, match[1], home, passwords, client_options,
+                               extra_options or {})
     finally:
         with _signals_held_back():
             _stop(processes)
@@ -289,6 +352,12 @@ def _server_arguments(scenario: Scenario, target_id: int, home, dump: str) -> li
         arguments.append("--no-fingerprints")
     if scenario.signed:
         arguments += ["--signed", "--home", str(home)]
+    if scenario.recovery:
+        arguments.append("--recovery")
+        if not scenario.defence_a:
+            arguments.append("--no-defence-a")
+    if scenario.rounds > 1:
+        arguments += ["--rounds", str(scenario.rounds)]
     return arguments
 
 
@@ -301,13 +370,23 @@ def _client_options(scenario: Scenario, dump: str) -> list[str]:
         options.append("--no-defence-b")
     if scenario.signed:
         options += ["--signed", "--evidence", dump]
+    if scenario.recovery:
+        options.append("--recovery")
     return options
 
 
-def _start_clients(processes, python, port, home, passwords, options) -> None:
+def _crash_options(scenario: Scenario) -> dict[int, list[str]]:
+    """Return the options that make chosen clients stop in the middle of the round."""
+    before = {i: ["--crash", "before-upload"] for i in scenario.lost_before_upload}
+    after = {i: ["--crash", "after-upload"] for i in scenario.lost_after_upload}
+    return before | after
+
+
+def _start_clients(processes, python, port, home, passwords, options, extra_options) -> None:
     """Start the five clients and give each one its own password."""
     for client_id in CLIENT_IDS:
-        arguments = ["--id", str(client_id), "--port", port, "--home", str(home), *options]
+        arguments = ["--id", str(client_id), "--port", port, "--home", str(home), *options,
+                     *extra_options.get(client_id, [])]
         process = _start(processes, f"client {client_id}", python, "run_client.py", arguments)
         _send_password(process, passwords[client_id])
 
@@ -401,24 +480,36 @@ def _stop(processes: dict[str, subprocess.Popen]) -> None:
 # --- the comparison
 
 
-def _compare(name: str, target_id: int, uploads: int, dump: pathlib.Path) -> ScenarioResult:
+def _compare(
+    name: str, target_id: int, uploads: int, survivors, dump: pathlib.Path
+) -> ScenarioResult:
     """Compare the server's sum with the updates the clients really used.
 
-    The comparisons are exact integer equalities, with no tolerance (section 8).
+    The comparisons are exact integer equalities, with no tolerance (section 8). The true sum
+    is the sum over the clients that the server counted: all five without recovery.
     """
-    result = ScenarioResult(name, False, uploads, None, None, None, None)
-    sum_file = dump / f"sum-round{ROUND}.npy"
+    result = ScenarioResult(name, False, uploads, None, None, None, None, survivors=survivors)
+    last_round = ROUND + SCENARIOS[name].rounds - 1
+    sum_file = dump / f"sum-round{last_round}.npy"
     if not sum_file.exists():
         return result  # the round was aborted
     result.completed = True
     raw_sum = np.load(sum_file)
     updates = {
-        client_id: np.load(dump / f"update-client{client_id}-round{ROUND}.npy")
+        client_id: np.load(dump / f"update-client{client_id}-round{last_round}.npy")
         for client_id in CLIENT_IDS
+        if survivors is None or client_id in survivors
     }
     result.sum_equals_true_sum = np.array_equal(raw_sum, add_mod(list(updates.values())))
 
     attack = SCENARIOS[name].attack
+    if attack == DIFFERENCE:
+        # From here on raw_sum is what this server computes: the first sum minus the second.
+        first_file = dump / f"sum-round{ROUND}.npy"
+        if not first_file.exists():
+            return result
+        raw_sum = difference_of_sums(np.load(first_file), raw_sum)
+        updates[target_id] = np.load(dump / f"update-client{target_id}-round{ROUND}.npy")
     if attack is None:
         return result
     # The suppression attack cannot remove the other clients' b2 values (section 10).
@@ -449,18 +540,36 @@ def _count_evidence(dump: pathlib.Path, home) -> int:
     return valid
 
 
-def as_expected(result: ScenarioResult) -> bool:
-    """Say whether a result is the one that the table of section 11 gives."""
+def as_expected(result: ScenarioResult, target_id: int = 1) -> bool:
+    """Say whether a result is the one that section 11, 12a or 12b gives.
+
+    The target matters only for recovery-difference, where it is the client left out.
+    """
     scenario = SCENARIOS[result.scenario]
     if scenario.signed:
         # Section 12a: every client can prove the attack, and an honest server leaves nothing.
         expected_records = 0 if scenario.attack is None else N_CLIENTS
         if result.evidence_records != expected_records:
             return False
+    if scenario.recovery and result.completed:
+        if result.survivors != scenario.expected_survivors(target_id):
+            return False
+    if scenario.attack == DIFFERENCE:
+        # The limit that section 12b states: this is expected to work.
+        return (
+            result.uploads == N_CLIENTS - 1
+            and result.sum_equals_true_sum is True
+            and result.sum_equals_target_update is True
+            and result.reconstruction_error <= MAX_RECONSTRUCTION_ERROR
+        )
     if scenario.attack is not None and scenario.defence_b:
         # The fingerprints differ, so every client stops before it uploads.
         return not result.completed and result.uploads == 0
-    if not result.completed or result.uploads != N_CLIENTS:
+    expected_uploads = len(scenario.expected_survivors(target_id))
+    if expected_uploads < THRESHOLD:
+        # The server may give up before the last upload arrives, so their number can vary.
+        return not result.completed and result.uploads <= expected_uploads
+    if not result.completed or result.uploads != expected_uploads:
         return False
     if scenario.attack is None:
         return result.sum_equals_true_sum is True
@@ -506,6 +615,12 @@ def uploads_line(round_no: int, uploads: int) -> str:
 def listening_line(port: int) -> str:
     """Return the line that LISTENING_LINE reads. The server script prints it."""
     return f"listening on 127.0.0.1 port {port}"
+
+
+def survivors_line(round_no: int, survivors) -> str:
+    """Return the line that SURVIVORS_LINE reads. The server prints it only with recovery."""
+    names = ", ".join(map(str, survivors)) if survivors else "none"
+    return f"round {round_no}: updates in the sum: {names}"
 
 
 def evidence_file_name(client_id: int, round_no: int) -> str:

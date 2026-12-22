@@ -24,6 +24,7 @@ It is a hybrid cryptographic application:
 | Asymmetric | RSA-3072 signatures with PSS | Authenticates key-agreement values and fingerprints |
 | Symmetric | AES-256 in CTR mode | The keystream used as the mask that hides each update |
 | Symmetric | AES-256-GCM with PBKDF2 | Encrypts each stored private key |
+| Symmetric | AES-256-GCM | With dropout recovery: encrypts the secret shares on their way |
 | Hash | SHA-256, HKDF | Fingerprint of the round message; mask key derivation |
 
 The full design, with every byte layout and the reason for each parameter, is in [docs/design-spec.md](docs/design-spec.md).
@@ -42,7 +43,7 @@ An attacked round with defence B: the server sends different round messages, the
 
 ## What it does not protect against
 
-The defences mitigate model inconsistency only. The authors of the paper call them heuristic and say they do not stop all attacks; this project claims the same. The system does not protect against a server that sends the same malicious model to every client, returns a false sum, or stops the protocol, or against what the sum itself reveals. A round stops if any client is missing.
+The defences mitigate model inconsistency only. The authors of the paper call them heuristic and say they do not stop all attacks; this project claims the same. The system does not protect against a server that sends the same malicious model to every client, returns a false sum, or stops the protocol, or against what the sum itself reveals. A round stops if any client is missing, unless dropout recovery is switched on.
 
 ## Install
 
@@ -119,6 +120,27 @@ In the attacked round nobody uploads, and each of the five clients writes a reco
 
 The record is best effort: a server that withholds the fingerprints is still stopped, but leaves no proof. The design explains the limits.
 
+## Finish a round without missing clients
+
+Normally one missing client ends the round, because its masks stay in the sum. With dropout recovery on, every client shares its round secrets among all clients (Shamir's scheme, any three of five), encrypted for each receiver. If up to two clients disappear after the fingerprint step, the others help the server to remove exactly their masks, and the server gets the exact sum of the updates that arrived. It follows Bonawitz et al., "Practical Secure Aggregation for Privacy-Preserving Machine Learning", ACM CCS 2017.
+
+```bash
+.venv/bin/python scripts/run_demo.py --scenario recovery recovery-one-missing recovery-two-missing recovery-three-missing recovery-lost-after-upload
+```
+
+| Scenario | What it shows |
+|---|---|
+| `recovery` | Nobody is missing: the exact sum of five |
+| `recovery-one-missing`, `recovery-two-missing` | The exact sum of the other four, or three |
+| `recovery-three-missing` | Too many are missing: the round is aborted and there is no sum |
+| `recovery-lost-after-upload` | A client that uploads and then disappears stays in the sum |
+| `recovery-attack-defence-a`, `recovery-attack-defence-b` | The attack fails as it does without recovery |
+| `recovery-difference` | **A limit:** the server repeats a model, leaves one client out of the second round, and subtracts the two sums |
+
+By hand, start the server and all clients with `--recovery`. `--crash before-upload` or `--crash after-upload` makes a client stop in the middle of the round.
+
+Recovery is off by default because of that limit. The server decides who counts as missing, so over two rounds with the same model it can learn the update of a single client, with both defences on. Recovery also adds about 13 kB per client to every round.
+
 ## Train over several rounds
 
 ```bash
@@ -131,7 +153,7 @@ It runs the server and the five clients for 20 honest rounds with both defences 
 
 ```
 src/secagg/    the protocol code
-tests/         tests, one file per module
+tests/         2,063 tests, about one file per module
 scripts/       key setup, the server, the client, the demonstration, training,
                the evidence check, the round view
 docs/          the protocol design and the module interfaces

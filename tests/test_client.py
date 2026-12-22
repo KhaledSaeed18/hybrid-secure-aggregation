@@ -228,6 +228,13 @@ class HandServer:
             MsgType.MASKED_UPDATE: r + own + bytes(4 * D),
             MsgType.RESULT: r + bytes(4 * D),
             MsgType.ABORT: r + b"\x00",
+            # Well-formed only in a round with dropout recovery, so never legal here.
+            MsgType.SHARES: r + own + bytes(4 * 796),
+            MsgType.SHARE_LIST: r + bytes(4 * 796),
+            MsgType.SURVIVORS: r + b"\x01" * 5,
+            MsgType.SURVIVOR_SIG: r + own + b"\x01" * 5 + bytes(384),
+            MsgType.UNMASK_REQUEST: r + b"\x01" * 5 + bytes(5 * 384),
+            MsgType.UNMASK_SHARES: r + own + bytes(5 * 384),
         }[msg_type]
 
 
@@ -935,7 +942,7 @@ def test_no_message_changes_the_defence_switches(defence_a, defence_b, server):
 # --- handle never raises
 
 
-@pytest.mark.parametrize("state", list(ClientState), ids=lambda state: state.name)
+@pytest.mark.parametrize("state", (IDLE, *RUNNING_STATES), ids=lambda state: state.name)
 def test_handle_never_raises_for_damaged_bodies(state, server):
     """Interface: handle never raises. With B on no damaged body leads to an upload."""
     rng = np.random.default_rng(list(ClientState).index(state))

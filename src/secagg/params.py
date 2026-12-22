@@ -35,6 +35,11 @@ LABEL_KEYS = b"secagg/keys/v1"  # key-list hash T
 LABEL_FP = b"secagg/fp/v1"      # signed fingerprint
 LABEL_MASK = b"secagg/mask/v1"  # HKDF info for a mask key
 LABEL_MODEL = b"secagg/model/v1"  # round message signed by the server (section 12a)
+LABEL_KEX2 = b"secagg/kex2/v1"    # signed advert with two public values (section 12b)
+LABEL_KEYS2 = b"secagg/keys2/v1"  # key-list hash T over both public values
+LABEL_SHARE = b"secagg/share/v1"  # channel key and associated data of a share pair
+LABEL_SELF = b"secagg/self/v1"    # HKDF info for the key of a self mask
+LABEL_ALIVE = b"secagg/alive/v1"  # signed survivor list
 
 # --- number encoding (section 8)
 MODULUS_BITS = 32
@@ -66,6 +71,16 @@ WEIGHT_LIMIT = 1.0e6
 # --- evidence record (section 12a)
 EVIDENCE_MAGIC = b"SECAGG-EV-v1"
 
+# --- dropout recovery (section 12b)
+THRESHOLD = 3                  # t: any three shares rebuild a secret, two reveal nothing
+# DS-21: two different survivor lists would need 2t signatures, and there are only n clients.
+assert 2 * THRESHOLD > N_CLIENTS
+SEED_BYTES = 32                # b_i, the seed of a self mask
+SHARE_BYTES = 384              # one Shamir share, an integer below q
+
 # --- transport (section 4)
 MAX_FRAME_BYTES = 16 * 1024 * 1024
 TIMEOUT_SECONDS = 10.0
+# With recovery the server may first wait 10 s for a silent client, so the others wait longer
+# for the three messages that follow an upload (section 12b, time limits).
+RECOVERY_WAIT_SECONDS = 30.0

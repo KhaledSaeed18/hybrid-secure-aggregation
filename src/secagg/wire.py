@@ -19,7 +19,7 @@ LENGTH = struct.Struct(">I")
 
 
 class MsgType(enum.IntEnum):
-    """The message types of section 4."""
+    """The message types of section 4, and of section 12b from 10 on."""
 
     HELLO = 0
     ROUND_START = 1
@@ -31,6 +31,13 @@ class MsgType(enum.IntEnum):
     MASKED_UPDATE = 7
     RESULT = 8
     ABORT = 9
+    # Only in a round with dropout recovery (section 12b).
+    SHARES = 10
+    SHARE_LIST = 11
+    SURVIVORS = 12
+    SURVIVOR_SIG = 13
+    UNMASK_REQUEST = 14
+    UNMASK_SHARES = 15
 
 
 def pack_frame(msg_type: MsgType, body: bytes) -> bytes:

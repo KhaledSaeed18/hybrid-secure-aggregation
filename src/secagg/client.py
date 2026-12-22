@@ -6,6 +6,7 @@ nothing about sockets (DS-11).
 """
 
 import enum
+import os
 
 import numpy as np
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -30,7 +31,22 @@ from secagg.kex import (
 )
 from secagg.masks import apply_masks, derive_mask_key, mask_vector
 from secagg.model import compute_update
-from secagg.params import CLIENT_IDS, D, N_CLIENTS, N_IN, N_OUT, ROUNDMSG_BYTES
+from secagg.params import CLIENT_IDS, D, N_CLIENTS, N_IN, N_OUT, ROUNDMSG_BYTES, SEED_BYTES
+from secagg.recovery import (
+    check_key_list2,
+    check_survivors,
+    check_unmask_request,
+    key_list_hash2,
+    make_advert2,
+    make_survivor_sig,
+    open_share_list,
+    release_shares,
+    seal_shares,
+    self_mask,
+    share_secrets,
+    sign_survivors,
+    survivors_of,
+)
 from secagg.roundmsg import fingerprint, parse
 from secagg.wire import MsgType, bytes_to_vector, pack_id, pack_round, vector_to_bytes
 
@@ -45,6 +61,10 @@ class ClientState(enum.Enum):
     WAIT_ROUND_MSG = "wait for the round message"
     WAIT_FP_LIST = "wait for the fingerprint list"
     WAIT_RESULT = "wait for the result"
+    # Only with dropout recovery (section 12b).
+    WAIT_SHARE_LIST = "wait for the share list"
+    WAIT_SURVIVORS = "wait for the survivor list"
+    WAIT_UNMASK_REQUEST = "wait for the unmask request"
 
 
 # DS-13: during a round, exactly one message type is legal in each state.
@@ -53,7 +73,17 @@ LEGAL_MESSAGE = {
     ClientState.WAIT_ROUND_MSG: MsgType.ROUND_MSG,
     ClientState.WAIT_FP_LIST: MsgType.FINGERPRINT_LIST,
     ClientState.WAIT_RESULT: MsgType.RESULT,
+    ClientState.WAIT_SHARE_LIST: MsgType.SHARE_LIST,
+    ClientState.WAIT_SURVIVORS: MsgType.SURVIVORS,
+    ClientState.WAIT_UNMASK_REQUEST: MsgType.UNMASK_REQUEST,
 }
+
+# With recovery on, the server may be waiting for a silent client in these states.
+PATIENT_STATES = (
+    ClientState.WAIT_SURVIVORS,
+    ClientState.WAIT_UNMASK_REQUEST,
+    ClientState.WAIT_RESULT,
+)
 
 
 def _check_sample(sample) -> None:
@@ -86,11 +116,13 @@ class Client:
         defence_a: bool = True,
         defence_b: bool = True,
         server_key: rsa.RSAPublicKey | None = None,
+        recovery: bool = False,
     ):
         """Check the local configuration. Raises ValueError if any part of it is wrong.
 
         With server_key, the client accepts only round messages signed by the server and
-        keeps evidence of different ones (section 12a).
+        keeps evidence of different ones (section 12a). With recovery, a round can finish
+        without up to two clients that disappear (section 12b).
         """
         if client_id not in CLIENT_IDS:
             raise ValueError("client id must be 1 to 5")
@@ -106,6 +138,7 @@ class Client:
         # DS-1: the switches are set here and nowhere else, so no message can change them.
         self.defence_a = defence_a
         self.defence_b = defence_b
+        self.recovery = recovery
         self._server_key = server_key  # DS-1 and DS-5: also only from here
         self._signing_key = signing_key
         self._roster = roster  # DS-5: from our own disk, never from the network
@@ -115,6 +148,8 @@ class Client:
         self.state = ClientState.IDLE
         self.last_round = -1  # so that round 0 is acceptable
         self.result = None
+        self.average = None
+        self.survivors = None  # whose updates are in the sum; public, so kept after a round
         self.completed_rounds = 0
         self.uploaded = False
         self.abort_reason = None
@@ -143,6 +178,11 @@ class Client:
         if self.state is ClientState.IDLE:
             return []
         return self._abort("timeout")
+
+    @property
+    def waits_longer(self) -> bool:
+        """Whether the longer time limit of section 12b holds for the next message."""
+        return self.recovery and self.state in PATIENT_STATES
 
     # --- one method for each state
 
@@ -179,6 +219,12 @@ class Client:
             return self._on_round_msg(body)
         if self.state is ClientState.WAIT_FP_LIST:
             return self._on_fingerprint_list(body)
+        if self.state is ClientState.WAIT_SHARE_LIST:
+            return self._on_share_list(body)
+        if self.state is ClientState.WAIT_SURVIVORS:
+            return self._on_survivors(body)
+        if self.state is ClientState.WAIT_UNMASK_REQUEST:
+            return self._on_unmask_request(body)
         return self._on_result(body)
 
     def _start_round(self, round_no: int) -> Outgoing:
@@ -188,19 +234,57 @@ class Client:
         self.uploaded = False
         self.encoded_update = None
         self.evidence = None
+        self.survivors = None
         self._dh_key = new_dh_key()  # new in every round, so every mask key is new (DS-9)
-        self._own_advert = make_advert(
-            round_no, self.client_id, self._dh_key, self._signing_key
-        )
+        if self.recovery:
+            # DS-18: a second key for the shares, because the server may rebuild the first.
+            self._channel_key = new_dh_key()
+            self._own_advert = make_advert2(
+                round_no, self.client_id, self._dh_key, self._channel_key, self._signing_key
+            )
+        else:
+            self._own_advert = make_advert(
+                round_no, self.client_id, self._dh_key, self._signing_key
+            )
         self.state = ClientState.WAIT_KEY_LIST
         return [(MsgType.KEY_ADVERT, self._own_advert)]
 
     def _on_key_list(self, body: bytes) -> Outgoing:
         """Step 1, second half: check all five signed public values and compute T."""
+        if self.recovery:
+            return self._send_shares(body)
         self._pubs = check_key_list(
             body, self.last_round, self.client_id, self._own_advert, self._roster
         )
         self._t = key_list_hash(self.last_round, self._pubs)
+        self.state = ClientState.WAIT_ROUND_MSG
+        return []
+
+    def _send_shares(self, body: bytes) -> Outgoing:
+        """Step 1b, first half: check the key list and share our two secrets, encrypted."""
+        self._pubs, self._cpubs = check_key_list2(
+            body, self.last_round, self.client_id, self._own_advert, self._roster
+        )
+        self._t = key_list_hash2(self.last_round, self._pubs, self._cpubs)
+        self._seed = os.urandom(SEED_BYTES)
+        pairs = share_secrets(self._dh_key, self._seed)
+        self._held = {self.client_id: pairs[self.client_id]}
+        shares = seal_shares(
+            self.last_round, self.client_id, pairs, self._channel_key, self._cpubs, self._t
+        )
+        self.state = ClientState.WAIT_SHARE_LIST
+        return [(MsgType.SHARES, shares)]
+
+    def _on_share_list(self, body: bytes) -> Outgoing:
+        """Step 1b, second half: open the shares of the four other clients.
+
+        DS-24: this comes before the fingerprint and the upload. A valid tag shows that the
+        sender has our T, so all five clients agree on the keys from here on.
+        """
+        self._held |= open_share_list(
+            body, self.last_round, self.client_id, self._channel_key, self._cpubs, self._t
+        )
+        self._channel_key = None  # it has no further use
         self.state = ClientState.WAIT_ROUND_MSG
         return []
 
@@ -280,11 +364,44 @@ class Client:
             self.evidence = None
         return plain_list
 
+    def _on_survivors(self, body: bytes) -> Outgoing:
+        """Step 5: check the survivor list and sign it. The state allows this once (DS-21)."""
+        self._flags = check_survivors(body, self.last_round, self.client_id)
+        self._own_survivor_sig = sign_survivors(
+            self.last_round, self._t, self._flags, self._signing_key
+        )
+        self.survivors = survivors_of(self._flags)
+        self.state = ClientState.WAIT_UNMASK_REQUEST
+        reply = make_survivor_sig(
+            self.last_round, self.client_id, self._flags, self._own_survivor_sig
+        )
+        return [(MsgType.SURVIVOR_SIG, reply)]
+
+    def _on_unmask_request(self, body: bytes) -> Outgoing:
+        """Step 6: release one share for each client, if enough clients signed our list."""
+        check_unmask_request(
+            body,
+            self.last_round,
+            self.client_id,
+            self._flags,
+            self._own_survivor_sig,
+            self._t,
+            self._roster,
+        )
+        reply = release_shares(self.last_round, self.client_id, self._flags, self._held)
+        # DS-20: what is gone cannot be released a second time.
+        self._held = None
+        self.state = ClientState.WAIT_RESULT
+        return [(MsgType.UNMASK_SHARES, reply)]
+
     def _on_result(self, body: bytes) -> Outgoing:
         """Step 5: decode the sum. Its value cannot be checked (section 1, not goals)."""
         if body[:ROUND_BYTES] != pack_round(self.last_round):
             raise ProtocolError("the result is for another round")
         self.result = decode_sum(bytes_to_vector(body[ROUND_BYTES:], D))
+        if not self.recovery:
+            self.survivors = CLIENT_IDS
+        self.average = self.result / len(self.survivors)
         self.completed_rounds += 1
         self._erase_round()
         self.state = ClientState.IDLE
@@ -302,10 +419,13 @@ class Client:
         # weights and the range of the sample make it unreachable (DS-15).
         q = encode_update(u)
         y = apply_masks(q, self.client_id, self._make_masks())
+        if self.recovery:
+            # Even a server that can remove every pairwise mask cannot remove this one.
+            y += self_mask(self._seed, self.last_round, self.client_id)
 
         self.encoded_update = q
         self.uploaded = True
-        self.state = ClientState.WAIT_RESULT
+        self.state = ClientState.WAIT_SURVIVORS if self.recovery else ClientState.WAIT_RESULT
         body = pack_round(self.last_round) + pack_id(self.client_id) + vector_to_bytes(y)
         return [(MsgType.MASKED_UPDATE, body)]
 
@@ -330,6 +450,7 @@ class Client:
     def _abort(self, reason: str) -> Outgoing:
         """End the round without a result. The reason stays local; the server gets no detail."""
         self._erase_round()
+        self.survivors = None
         self.abort_reason = reason
         self.state = ClientState.IDLE
         return [(MsgType.ABORT, pack_round(self.last_round) + pack_id(self.client_id))]
@@ -350,3 +471,10 @@ class Client:
         self._round_msg = None
         self._own_fingerprint = None
         self._server_signature = None
+        # Section 12b.
+        self._channel_key = None
+        self._cpubs = None
+        self._seed = None
+        self._held = None  # client id -> its share pair (share of x, share of b)
+        self._flags = None
+        self._own_survivor_sig = None

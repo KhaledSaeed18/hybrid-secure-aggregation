@@ -10,6 +10,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 from secagg.data import IMAGE_SIDE, default_sample
 from secagg.demo import (
     SCENARIOS,
+    DIFFERENCE,
     DemoError,
     as_expected,
     install_stop_handlers,
@@ -55,6 +56,8 @@ def what_the_server_sent(attack: str | None, target: int) -> str:
         return "the same round message to all five clients"
     if attack == "suppression":
         return f"the honest model to client {target}, W1 = 0 and b1 = -1 to the others"
+    if attack == DIFFERENCE:
+        return f"the same model in two rounds; client {target} is declared missing in the second"
     return f"the same weights to all, but learning rate 0 to everyone except client {target}"
 
 
@@ -69,11 +72,21 @@ def print_images(reconstructed, target: int) -> None:
         print(f"  {left_line}    {right_line}")
 
 
+def verdict(result, target: int) -> str:
+    """Return yes or no. A limit that the design states is not a success of the protection."""
+    expected = as_expected(result, target)
+    if expected and SCENARIOS[result.scenario].attack == DIFFERENCE:
+        return "limit shown"
+    return in_words(expected)
+
+
 def print_result(result, target: int) -> None:
     """Print the summary of one scenario."""
     scenario = SCENARIOS[result.scenario]
     print(f"  Server sent:                  {what_the_server_sent(scenario.attack, target)}")
     print(f"  Clients that uploaded:        {result.uploads} of {N_CLIENTS}")
+    if result.survivors is not None:
+        print(f"  Updates in the sum:           clients {', '.join(map(str, result.survivors))}")
     if not result.completed:
         print("  Round:                        aborted, the server has no sum")
     else:
@@ -81,20 +94,24 @@ def print_result(result, target: int) -> None:
     if result.sum_equals_target_update is not None:
         where = "at W1, b1, W2" if scenario.attack == "suppression" else "at every position"
         equal = in_words(result.sum_equals_target_update)
-        print(f"  Sum = client {target}'s own update:  {equal} ({where})")
+        if scenario.attack == DIFFERENCE:
+            print(f"  Sum 1 - sum 2 = client {target}'s update: {equal} ({where})")
+        else:
+            print(f"  Sum = client {target}'s own update:  {equal} ({where})")
     if result.reconstructed is not None:
         print(f"  Largest pixel error:          {result.reconstruction_error:.1e}")
         print_images(result.reconstructed, target)
     if result.evidence_records is not None:
         # A client writes a record only after checking it, and each file was checked again here.
         print(f"  Evidence records:             {result.evidence_records} written and verified")
-    print(f"  As the design expects:        {in_words(as_expected(result))}")
+    print(f"  As the design expects:        {verdict(result, target)}")
     print()
 
 
-def print_table(results) -> None:
+def print_table(results, target: int) -> None:
     """Print one line for each scenario."""
-    row = "{:<20} {:>7}  {:<9} {:<12} {:<14} {}"
+    width = max(20, *(len(result.scenario) for result in results))
+    row = "{:<" + str(width) + "} {:>7}  {:<9} {:<12} {:<14} {}"
     header = row.format(
         "scenario", "uploads", "completed", "= true sum", "= target only", "as expected"
     )
@@ -107,7 +124,7 @@ def print_table(results) -> None:
             in_words(result.completed),
             in_words(result.sum_equals_true_sum),
             in_words(result.sum_equals_target_update),
-            in_words(as_expected(result)),
+            verdict(result, target),
         ))
 
 
@@ -124,8 +141,8 @@ def run(args: argparse.Namespace) -> bool:
         result = run_scenario(name, args.home, passwords, target_id=args.target)
         print_result(result, args.target)
         results.append(result)
-    print_table(results)
-    return all(as_expected(result) for result in results)
+    print_table(results, args.target)
+    return all(as_expected(result, args.target) for result in results)
 
 
 def main() -> int:

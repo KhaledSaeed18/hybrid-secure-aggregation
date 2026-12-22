@@ -70,9 +70,13 @@ def child_processes(pattern):
     return found
 
 
-def test_there_are_exactly_the_ten_documented_scenarios():
-    """Design section 11 and interfaces, demo.py additions: eight rows and two signed ones."""
-    assert set(demo.SCENARIOS) == set(EXPECTED) | {"honest-signed", "attack-evidence"}
+def test_there_are_exactly_the_documented_scenarios():
+    """Design section 11 and interfaces: eight rows, two signed ones, eight with recovery."""
+    assert set(demo.SCENARIOS) == set(EXPECTED) | {"honest-signed", "attack-evidence"} | {
+        "recovery", "recovery-one-missing", "recovery-two-missing", "recovery-three-missing",
+        "recovery-lost-after-upload", "recovery-attack-defence-a", "recovery-attack-defence-b",
+        "recovery-difference",
+    }
 
 
 def test_the_honest_scenario_has_no_attack():

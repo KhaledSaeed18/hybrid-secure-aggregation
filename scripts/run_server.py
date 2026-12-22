@@ -7,8 +7,8 @@ import sys
 # Lets the script run from any directory without installing the package.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
-from secagg.attack import VARIANTS, MaliciousServer
-from secagg.demo import listening_line, save_dump, uploads_line
+from secagg.attack import VARIANTS, DifferencingServer, MaliciousServer
+from secagg.demo import DIFFERENCE, listening_line, save_dump, survivors_line, uploads_line
 from secagg.enrol import default_home, load_server_key, read_password
 from secagg.errors import KeyFileError
 from secagg.model import init_weights
@@ -21,11 +21,18 @@ def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run the aggregation server on 127.0.0.1.")
     parser.add_argument("--port", type=int, required=True, help="0 picks a free port")
     parser.add_argument("--rounds", type=int, default=1)
-    parser.add_argument("--attack", choices=VARIANTS, help="play the malicious server")
+    parser.add_argument("--attack", choices=(*VARIANTS, DIFFERENCE),
+                        help="play the malicious server; difference compares the sums of two "
+                        "rounds and needs --recovery")
     parser.add_argument("--target", type=int, choices=CLIENT_IDS, default=1,
                         help="the client to attack (used only with --attack)")
     parser.add_argument("--no-fingerprints", action="store_true",
                         help="use this when the clients run with --no-defence-b")
+    parser.add_argument("--recovery", action="store_true",
+                        help="finish a round without up to two clients that disappear; the "
+                        "clients need --recovery too")
+    parser.add_argument("--no-defence-a", action="store_true",
+                        help="use this with --recovery when the clients run with --no-defence-a")
     parser.add_argument("--signed", action="store_true",
                         help="sign every round message; the password of the server's key is "
                         "asked for at the terminal, or read as one line from standard input")
@@ -40,6 +47,10 @@ def parse_arguments() -> argparse.Namespace:
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("--rounds must be at least 1")
+    if args.no_defence_a and not args.recovery:
+        parser.error("--no-defence-a needs --recovery")
+    if args.attack == DIFFERENCE and not args.recovery:
+        parser.error("--attack difference needs --recovery")
     return args
 
 
@@ -50,12 +61,14 @@ def build_server(args: argparse.Namespace) -> Server:
     signing_key = None
     if args.signed:
         signing_key = load_server_key(args.home, read_password("Password for the server: "))
+    options = {"expect_fingerprints": expect_fingerprints, "signing_key": signing_key,
+               "expect_defence_a": not args.no_defence_a}
     if args.attack is None:
-        return Server(weights, args.learning_rate, expect_fingerprints=expect_fingerprints,
-                      signing_key=signing_key)
-    return MaliciousServer(weights, args.learning_rate, args.target,
-                           variant=args.attack, expect_fingerprints=expect_fingerprints,
-                           signing_key=signing_key)
+        return Server(weights, args.learning_rate, recovery=args.recovery, **options)
+    if args.attack == DIFFERENCE:
+        return DifferencingServer(weights, args.learning_rate, args.target, **options)
+    return MaliciousServer(weights, args.learning_rate, args.target, variant=args.attack,
+                           recovery=args.recovery, **options)
 
 
 def run(args: argparse.Namespace) -> None:
@@ -70,6 +83,8 @@ def run(args: argparse.Namespace) -> None:
         if args.dump is not None and outcome.completed:
             save_dump(args.dump / f"sum-round{outcome.round_no}.npy", outcome.raw_sum)
         print(uploads_line(outcome.round_no, len(outcome.received_updates)))
+        if args.recovery:
+            print(survivors_line(outcome.round_no, outcome.survivors))
 
 
 def main() -> int:

@@ -22,11 +22,12 @@ import numpy as np
 
 from secagg.client import ClientState
 from secagg.errors import ProtocolError
-from secagg.params import CLIENT_IDS, N_CLIENTS, TIMEOUT_SECONDS
+from secagg.params import CLIENT_IDS, N_CLIENTS, RECOVERY_WAIT_SECONDS, TIMEOUT_SECONDS
 from secagg.server import ServerState
 from secagg.wire import MsgType, pack_id, recv_frame, send_frame
 
 DISCARD_SECONDS = 0.2  # how long to wait for late frames of an aborted round
+MIN_READ_SECONDS = 0.1  # for a frame whose first byte arrived just before the deadline
 MAX_SILENT = 32        # connections without a HELLO; more would only use up open files
 
 
@@ -39,6 +40,7 @@ class RoundReport:
     raw_sum: np.ndarray | None
     received_updates: dict[int, np.ndarray]
     abort_reason: str | None
+    survivors: tuple[int, ...] | None = None  # whose updates are in the sum
 
 
 def open_listener(host: str = "127.0.0.1", port: int = 0) -> socket.socket:
@@ -108,6 +110,7 @@ def serve(
                     raw_sum=server.raw_sum,
                     received_updates=dict(server.received_updates),
                     abort_reason=server.abort_reason,
+                    survivors=server.survivors,
                 )
             )
             if completed:
@@ -215,6 +218,9 @@ def _run_round(server, connections, round_no, timeout, say) -> None:
     """Pass frames to the server state machine until the round is completed or aborted."""
     say(f"round {round_no}: start")
     _send_all(connections, server.start_round(round_no), timeout, say)
+    if server.recovery:
+        _finish_round_with_dropouts(server, connections, timeout, say)
+        return
     while server.state is not ServerState.IDLE:
         # A lost client cannot come back during a run, so waiting for it has no use.
         everybody_here = len(connections) == N_CLIENTS
@@ -224,6 +230,34 @@ def _run_round(server, connections, round_no, timeout, say) -> None:
             _send_all(connections, server.on_timeout(), timeout, say)
             continue
         frame = _receive(connections, client_id, deadline - time.monotonic(), say)
+        if frame is not None:
+            _send_all(connections, server.handle(client_id, *frame), timeout, say)
+
+
+def _finish_round_with_dropouts(server, connections, timeout, say) -> None:
+    """The loop of _run_round with dropout recovery on (section 12b).
+
+    There are two differences. A lost connection is reported at once, and the state machine
+    decides whether the round goes on. And there is one deadline for a step and all clients
+    together: if every message restarted it, a slow round could outlast the patience of the
+    clients that have already answered.
+    """
+    step = None
+    while server.state is not ServerState.IDLE:
+        lost = [i for i in sorted(server.active) if i not in connections]
+        if lost:
+            _send_all(connections, server.client_gone(lost[0]), timeout, say)
+            continue
+        if server.state is not step:
+            step = server.state
+            deadline = time.monotonic() + timeout
+        client_id = _wait_readable(connections, max(0, deadline - time.monotonic()))
+        if client_id is None:
+            _send_all(connections, server.on_timeout(), timeout, say)
+            continue
+        # At least a moment, so that a complete frame that is already here can be read.
+        limit = max(MIN_READ_SECONDS, deadline - time.monotonic())
+        frame = _receive(connections, client_id, limit, say)
         if frame is not None:
             _send_all(connections, server.handle(client_id, *frame), timeout, say)
 
@@ -276,7 +310,13 @@ def _discard_late_frames(connections, timeout, say) -> None:
 
 
 def run_client(
-    client, sock: socket.socket, *, timeout: float = TIMEOUT_SECONDS, on_event=None
+    client,
+    sock: socket.socket,
+    *,
+    timeout: float = TIMEOUT_SECONDS,
+    recovery_timeout: float = RECOVERY_WAIT_SECONDS,
+    stop_before: MsgType | None = None,
+    on_event=None,
 ) -> bool:
     """Say HELLO, then pass frames to the client state machine until the connection ends.
 
@@ -287,6 +327,11 @@ def run_client(
     of a started frame must arrive within the constant TIMEOUT_SECONDS, whatever `timeout`
     is (section 2). During a round `timeout` limits the wait and the whole frame together.
 
+    With recovery on, `recovery_timeout` takes its place for the messages after the upload
+    (section 12b). stop_before is for the demonstration: just before the client would send its
+    first message of this type it closes the connection, as if its process had crashed. This
+    also gives False.
+
     The socket is closed on every path, so the server notices at once that we left.
     """
     say = on_event or _no_event
@@ -294,7 +339,12 @@ def run_client(
         send_frame(sock, MsgType.HELLO, pack_id(client.client_id), timeout)
         say("sent HELLO")
         while True:
-            _client_step(client, sock, timeout, say)
+            limit = recovery_timeout if client.waits_longer else timeout
+            _client_step(client, sock, limit, timeout, stop_before, say)
+    except _Crash:
+        client.on_timeout()  # nothing is sent; this only erases the round secrets
+        say(f"stopped before sending {stop_before.name}, like a crashed process")
+        return False
     except ProtocolError as error:
         # From send_frame or recv_frame: closed, or no longer usable after a broken frame.
         say(f"connection ended ({error})")
@@ -307,7 +357,11 @@ def run_client(
         sock.close()
 
 
-def _client_step(client, sock, timeout, say) -> None:
+class _Crash(Exception):
+    """The simulated end of a client process."""
+
+
+def _client_step(client, sock, timeout, send_timeout, stop_before, say) -> None:
     """Wait for one frame, or for the timeout, and send the replies of the state machine."""
     was_running = client.state is not ClientState.IDLE
     # An idle client does not know when the next round begins, so it has no time limit.
@@ -337,5 +391,7 @@ def _client_step(client, sock, timeout, say) -> None:
     elif was_running and client.state is ClientState.IDLE:
         say("round completed, the sum is decoded")
     for reply_type, body in replies:
-        send_frame(sock, reply_type, body, timeout)
+        if reply_type == stop_before:
+            raise _Crash
+        send_frame(sock, reply_type, body, send_timeout)
         say(f"sent {reply_type.name} ({len(body)} bytes)")

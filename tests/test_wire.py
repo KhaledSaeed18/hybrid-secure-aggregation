@@ -34,9 +34,10 @@ def header(length):
 
 
 def test_message_types_have_the_numbers_of_the_table():
-    """Section 4: type bytes 0 to 9."""
+    """Section 4: type bytes 0 to 9, and section 12b: 10 to 15."""
     names = ["HELLO", "ROUND_START", "KEY_ADVERT", "KEY_LIST", "ROUND_MSG", "FINGERPRINT",
-             "FINGERPRINT_LIST", "MASKED_UPDATE", "RESULT", "ABORT"]
+             "FINGERPRINT_LIST", "MASKED_UPDATE", "RESULT", "ABORT", "SHARES", "SHARE_LIST",
+             "SURVIVORS", "SURVIVOR_SIG", "UNMASK_REQUEST", "UNMASK_SHARES"]
     assert [(t.name, int(t)) for t in MsgType] == [(name, i) for i, name in enumerate(names)]
 
 
@@ -79,10 +80,10 @@ def test_pack_refuses_a_frame_above_the_maximum_size():
     header(0) + b"\x00",
     header(5) + b"\x00abc",
     header(3) + b"\x00abc",
-    header(2) + b"\x0ax",
+    header(2) + b"\x10x",
     header(2) + b"\xffx",
 ], ids=["empty", "short-header", "length-0", "length-0-with-type", "length-too-large",
-        "length-too-small", "type-10", "type-255"])
+        "length-too-small", "type-16", "type-255"])
 def test_unpack_rejects_a_malformed_frame(frame):
     """Section 4: the length must match and the type must be known."""
     with pytest.raises(ProtocolError):
@@ -187,9 +188,9 @@ def test_a_bad_length_field_is_rejected_without_waiting_for_the_body(pair, lengt
     assert time.monotonic() - started < 1.5
 
 
-@pytest.mark.parametrize("type_byte", [10, 128, 255])
+@pytest.mark.parametrize("type_byte", [16, 128, 255])
 def test_an_unknown_type_byte_from_a_socket_is_rejected(pair, type_byte):
-    """Section 4: only the ten types of the table exist."""
+    """Section 4: only the types of the table exist."""
     left, right = pair
     left.sendall(header(2) + bytes([type_byte]) + b"x")
     with pytest.raises(ProtocolError):
@@ -351,6 +352,6 @@ def test_receiving_restores_the_previous_timeout_of_the_socket(pair):
 
 
 def test_pack_frame_refuses_an_unknown_message_type():
-    """Section 4: only the ten types of the table exist."""
+    """Section 4: only the types of the table exist."""
     with pytest.raises(ValueError):
         pack_frame(200, b"")

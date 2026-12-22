@@ -22,6 +22,14 @@ from secagg.params import CLIENT_IDS
 from secagg.wire import MsgType
 
 
+# The message before which a client with --crash stops. A client that has uploaded next sends its
+# signature of the survivor list.
+CRASH_POINTS = {
+    "before-upload": MsgType.MASKED_UPDATE,
+    "after-upload": MsgType.SURVIVOR_SIG,
+}
+
+
 class WritingClient(Client):
     """A client that also writes files, each kind only if its directory is set.
 
@@ -72,9 +80,17 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--evidence", type=pathlib.Path, metavar="DIR",
                         help="with --signed: write a record to DIR when the server sent "
                         "different round messages")
+    parser.add_argument("--recovery", action="store_true",
+                        help="take part in rounds that can finish without up to two clients; the "
+                        "server needs --recovery too")
+    parser.add_argument("--crash", choices=CRASH_POINTS,
+                        help="demonstration instrumentation: close the connection at this point "
+                        "of the first round, like a crashed process")
     args = parser.parse_args()
     if args.evidence is not None and not args.signed:
         parser.error("--evidence needs --signed")
+    if args.crash == "after-upload" and not args.recovery:
+        parser.error("--crash after-upload needs --recovery")
     return args
 
 
@@ -85,7 +101,7 @@ def run(args: argparse.Namespace) -> None:
     # DS-1: all switches come from this command line and from nowhere else.
     client = WritingClient(args.id, signing_key, roster, default_sample(args.id),
                            defence_a=not args.no_defence_a, defence_b=not args.no_defence_b,
-                           server_key=server_key)
+                           server_key=server_key, recovery=args.recovery)
     if args.dump is not None:
         args.dump.mkdir(parents=True, exist_ok=True)
         client.dump_directory = args.dump
@@ -93,9 +109,10 @@ def run(args: argparse.Namespace) -> None:
         args.evidence.mkdir(parents=True, exist_ok=True)
         client.evidence_directory = args.evidence
     # run_client closes the socket on every path.
-    ended_idle = run_client(client, connect(args.host, args.port),
+    stop_before = CRASH_POINTS.get(args.crash)
+    ended_idle = run_client(client, connect(args.host, args.port), stop_before=stop_before,
                             on_event=lambda text: print(text, flush=True))
-    if not ended_idle:
+    if not ended_idle and stop_before is None:
         # An OSError, so main prints it as one line and exits with status 1.
         raise ConnectionError("the connection broke in the middle of a round")
 

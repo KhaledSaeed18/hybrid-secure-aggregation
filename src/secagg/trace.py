@@ -8,10 +8,10 @@ from dataclasses import dataclass
 from itertools import groupby
 from xml.sax.saxutils import escape
 
-from secagg.attack import MaliciousServer
+from secagg.attack import DifferencingServer, MaliciousServer
 from secagg.client import Client
 from secagg.data import default_sample
-from secagg.demo import LEARNING_RATE, ROUND, SCENARIOS
+from secagg.demo import DIFFERENCE, LEARNING_RATE, ROUND, SCENARIOS
 from secagg.identity import Roster, generate_signing_key
 from secagg.local import SERVER, RoundOutcome, client_name, run_round
 from secagg.model import init_weights
@@ -52,7 +52,10 @@ class Step:
 
 
 def traced_round(scenario: str, *, target_id=1, seed=0) -> tuple[RoundOutcome, list[Step]]:
-    """Run one round of a demonstration scenario in this process and return its steps."""
+    """Run one round of a demonstration scenario in this process and return its steps.
+
+    Of a scenario with several rounds, the last one is shown.
+    """
     if scenario not in SCENARIOS:
         raise ValueError("unknown scenario")
     if target_id not in CLIENT_IDS:
@@ -65,12 +68,16 @@ def traced_round(scenario: str, *, target_id=1, seed=0) -> tuple[RoundOutcome, l
     server_key = generate_signing_key() if settings.signed else None
 
     weights = init_weights(seed)
-    options = {"expect_fingerprints": settings.defence_b, "signing_key": server_key}
-    if settings.attack is None:
-        server = Server(weights, LEARNING_RATE, **options)
+    options = {"expect_fingerprints": settings.defence_b, "signing_key": server_key,
+               "expect_defence_a": settings.defence_a}
+    if settings.attack == DIFFERENCE:
+        server = DifferencingServer(weights, LEARNING_RATE, target_id, **options)
+    elif settings.attack is None:
+        server = Server(weights, LEARNING_RATE, recovery=settings.recovery, **options)
     else:
         server = MaliciousServer(
-            weights, LEARNING_RATE, target_id, variant=settings.attack, **options
+            weights, LEARNING_RATE, target_id, variant=settings.attack,
+            recovery=settings.recovery, **options
         )
     clients = {
         client_id: Client(
@@ -81,6 +88,7 @@ def traced_round(scenario: str, *, target_id=1, seed=0) -> tuple[RoundOutcome, l
             defence_a=settings.defence_a,
             defence_b=settings.defence_b,
             server_key=server_key.public_key() if settings.signed else None,
+            recovery=settings.recovery,
         )
         for client_id in CLIENT_IDS
     }
@@ -94,11 +102,20 @@ def traced_round(scenario: str, *, target_id=1, seed=0) -> tuple[RoundOutcome, l
         # RSA-PSS signature has a random salt.
         if msg_type == MsgType.ROUND_MSG:
             bodies.append(body[:ROUNDMSG_BYTES])
+        elif msg_type == MsgType.SHARE_LIST:
+            # These differ by design, because each client gets its own shares. Comparing them
+            # would raise a false alarm in the table.
+            bodies.append(None)
         else:
             bodies.append(body)
         return body  # unchanged, so looking does not disturb the round
 
-    outcome = run_round(server, clients, ROUND, tamper=record)
+    dropouts = dict.fromkeys(settings.lost_before_upload, MsgType.MASKED_UPDATE)
+    dropouts |= dict.fromkeys(settings.lost_after_upload, MsgType.SURVIVOR_SIG)
+    last_round = ROUND + settings.rounds - 1
+    for round_no in range(ROUND, last_round):
+        run_round(server, clients, round_no)
+    outcome = run_round(server, clients, last_round, tamper=record, dropouts=dropouts)
     return outcome, group_steps(outcome.transcript, bodies)
 
 

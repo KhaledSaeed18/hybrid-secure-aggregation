@@ -11,7 +11,7 @@ This is the technical reference for the code. Every module and test is checked a
   - Confidentiality of each client's update against the server.
   - Authentication of clients to each other.
   - Agreement on the round message, in this exact form: **with defence B on, if any client uploads, then all five clients signed the same fingerprint `h` and the same key-list hash `T` for that round.** Defence A alone gives no agreement; it only keeps the sum hidden when clients disagree.
-- **Not goals:** no protection against a server that sends the same malicious model to everyone, returns a false sum, or stops the protocol. No protection against what the sum itself reveals, or against comparing sums across rounds. No dropout handling. No non-repudiation.
+- **Not goals:** no protection against a server that sends the same malicious model to everyone, returns a false sum, or stops the protocol. No protection against what the sum itself reveals, or against comparing sums across rounds. No dropout handling (a missing client ends the round, unless the extension of section 12b is on). No non-repudiation.
 - **Limit of the demonstration:** six processes of one user on one laptop only simulate separate machines. A real server could not read a client's disk; here the separation is by convention.
 
 ## 2. Protocol constants
@@ -34,7 +34,7 @@ All of these are fixed in the client code (`params.py`). **DS-1: no constant in 
 | Clip `C` | 16.0 | Bound on every element of an update (section 8) |
 | Model | 784 inputs, 32 hidden units (ReLU), 10 outputs (softmax). `D = 25,450` parameters | The smallest network that shows the attack |
 | Training | 1 step, 1 sample, loss = cross-entropy | |
-| Timeout | 10 s for each expected message, as one deadline for the whole frame. Sending has the same limit. A client waits without limit for a round to begin, but once the first byte of a frame arrives the rest must follow within 10 s | Dropouts are not handled: a missing message stops the round |
+| Timeout | 10 s for each expected message, as one deadline for the whole frame. Sending has the same limit. A client waits without limit for a round to begin, but once the first byte of a frame arrives the rest must follow within 10 s | Dropouts are not handled: a missing message stops the round, unless the extension of section 12b is on (it also has its own time limits) |
 
 The asymmetric parameters give about 128 bits of strength, which sets the strength of the protocol. AES-256 adds margin but does not raise it.
 
@@ -95,6 +95,8 @@ Nothing here is encrypted, on purpose: key adverts and fingerprints are public a
 
 With the extension of section 12a switched on, three bodies are longer: `ROUND_MSG` ends with the server's signature (384 bytes more), each `FINGERPRINT` ends with the server's signature that the client received (841 bytes instead of 457), and `FINGERPRINT_LIST` holds five of those.
 
+With the extension of section 12b switched on, `KEY_ADVERT` has 1,161 bytes and there are six more message types, 10 to 15: `SHARES`, `SHARE_LIST`, `SURVIVORS`, `SURVIVOR_SIG`, `UNMASK_REQUEST` and `UNMASK_SHARES`. Section 12b gives their bodies.
+
 The server sends `ROUND_START` only after all five clients have said `HELLO`.
 
 ## 5. The round message and its fingerprint
@@ -138,7 +140,7 @@ The server answers with `FINGERPRINT_LIST`. For each position `j` = 1..5 the cli
 
 **4. Training and masking.** The client computes its update, encodes it (section 8) and masks it (section 7). With defence A switched on, the mask keys depend on `h`. It sends `MASKED_UPDATE`.
 
-**5. Aggregation.** The server adds the five masked updates modulo 2^32 and sends the raw sum in `RESULT`. If any update is missing the round stops.
+**5. Aggregation.** The server adds the five masked updates modulo 2^32 and sends the raw sum in `RESULT`. If any update is missing the round stops, unless the extension of section 12b is on.
 
 **Client states (DS-13).** In each state exactly one message type is legal.
 
@@ -260,6 +262,125 @@ Limits, stated plainly:
 - The record convinces a third party only under the threat model of section 1 (honest clients). Two clients that work together against an honest server that reuses round numbers after a restart could build a false record. A real deployment would make the server keep its round counter on disk.
 - The record names two clients and reveals the fingerprints of their round messages, nothing about their samples.
 
+## 12b. Extension: dropout recovery with secret sharing
+
+In the rounds described so far, one missing client ends the round: its pairwise masks stay in the sum and nobody can remove them. This extension lets a round finish when up to two clients disappear after the fingerprint step. It follows the protocol of Bonawitz et al. (ACM CCS 2017): every client shares its secrets among all clients, and the survivors help the server to remove exactly the masks that are in the way. It is optional (`recovery`, off by default) and changes nothing in the rounds above when it is off. All five clients and the server of a run must use the same setting.
+
+**Threshold.** `t = 3` of `n = 5`. Any three shares rebuild a secret, two reveal nothing. A round completes with three, four or five uploads.
+
+### What is added to a round
+
+**Two Diffie-Hellman key pairs per client and round.** The *mask key* `(x_i, pub_i)` is the key of section 6. The *channel key* `(c_i, cpub_i)` is new and protects the shares in transit. The key advert becomes
+
+```
+KEY_ADVERT  = r (8) ‖ i (1) ‖ pub_i (384) ‖ cpub_i (384) ‖ signature (384)          1,161 bytes
+signature over  "secagg/kex2/v1" ‖ r ‖ i ‖ pub_i ‖ cpub_i
+T = SHA-256("secagg/keys2/v1" ‖ r ‖ 1 ‖ pub_1 ‖ cpub_1 ‖ ... ‖ 5 ‖ pub_5 ‖ cpub_5)
+```
+
+The checks of section 6, step 1 apply to both public values. The labels differ from the ones without recovery, so a signature from one mode never verifies in the other.
+
+- **DS-18: the channel key is never used for a mask, and the mask key never for the channel.** The mask key of a client that drops out is rebuilt by the server (below). If the same key also protected the channel, the server could then read every share that this client received.
+
+**A self mask.** Each client draws a random 32-byte seed `b_i` in every round and adds a second mask that only it can compute:
+
+```
+kb_i   = HKDF(input = b_i, no salt, info = "secagg/self/v1" ‖ r ‖ i, length 32)
+self_i = keystream of AES-256-CTR under kb_i, as in section 7 step 3
+y_i    = q_i + self_i + (pairwise masks of section 7)            modulo 2^32
+```
+
+The self mask is what keeps a late upload private. Without it, a server that declares client `j` missing, gets `x_j` rebuilt and then receives `y_j` after all could strip every pairwise mask from `y_j` and read the update.
+
+**Shares.** Each client splits two secrets with Shamir's scheme over the integers modulo `q = (p - 1) / 2`, which is prime: its mask exponent `x_i mod q` and its seed `b_i` read as an integer. For each secret it draws a polynomial of degree 2 with random coefficients below `q` and the secret as constant term; the share for client `j` is the value at `j`, 384 bytes. The coefficients are uniform in `0 .. q-1`, zero included, and independent for the two secrets. A share that is not below `q` is rejected, by a client and by the server. Reducing `x_i` modulo `q` loses nothing: the generator 2 has order `q` (`2^q mod p = 1`, checked by a test), so `2^(x mod q) = 2^x`.
+
+**The shares travel encrypted, through the server.** For the share pair from `i` to `j`:
+
+```
+ck_ij  = HKDF(input = DH(c_i, cpub_j), no salt, info = "secagg/share/v1" ‖ r ‖ i ‖ j, length 32)
+entry  = nonce (12, random) ‖ AES-256-GCM(ck_ij, nonce, share of x_i ‖ share of b_i,
+                                          associated data = "secagg/share/v1" ‖ r ‖ i ‖ j ‖ T)
+```
+
+796 bytes: 12 + 768 + 16. This is the one place where the protocol encrypts data in a round, and it is hybrid encryption in the usual sense: Diffie-Hellman agrees on the key, AES-GCM encrypts and authenticates.
+
+- **DS-19: one channel key encrypts one message.** The sender and the receiver are in the key derivation in this order, so the two directions of a pair have different keys, and the key is new in every round because the channel keys are.
+- The associated data names the round, both ends and `T`, so the server cannot move an entry to another round, another pair or another run. A changed entry fails the tag check and the receiver aborts.
+- Each client keeps its own two shares in memory.
+
+### The round with recovery on
+
+| Step | Message | Body |
+|---|---|---|
+| 1 | `KEY_ADVERT`, `KEY_LIST` | as above; the list holds five adverts |
+| 1b | `SHARES` (type 10), client to server | `r`, `i`, four entries in the order of the receiver ids, without `i`: 3,193 bytes |
+| 1b | `SHARE_LIST` (11), server to client `j` | `r`, four entries in the order of the sender ids, without `j`: 3,192 bytes. Sent together with `ROUND_MSG` |
+| 2, 3 | `ROUND_MSG`, `FINGERPRINT`, `FINGERPRINT_LIST` | unchanged; **all five** are still required |
+| 4 | `MASKED_UPDATE` | unchanged in form; the self mask is in it |
+| 5 | `SURVIVORS` (12), server to each survivor | `r`, five flag bytes, 1 = the update of that client arrived: 13 bytes |
+| 5 | `SURVIVOR_SIG` (13), client to server | `r`, `i`, the five flags, signature: 398 bytes. Signature over `"secagg/alive/v1" ‖ r ‖ T ‖ flags` |
+| 6 | `UNMASK_REQUEST` (14), server to survivor | `r`, the five flags, five signature slots of 384 bytes in the order of the ids, zeros where there is none: 1,933 bytes |
+| 6 | `UNMASK_SHARES` (15), client to server | `r`, `i`, five shares of 384 bytes in the order of the ids: 1,929 bytes |
+| 7 | `RESULT` | unchanged in form; it is the sum over the survivors |
+
+**Client states with recovery on (DS-13).** In each state exactly one message type is legal. An `ABORT` from the server is accepted in every state of a running round: the client erases its round secrets and returns to `IDLE` without answering, because the server already knows.
+
+| State | Legal message | Then |
+|---|---|---|
+| `IDLE` | `ROUND_START` with a greater `r` | send `KEY_ADVERT` (two keys), go to `WAIT_KEY_LIST` |
+| `WAIT_KEY_LIST` | `KEY_LIST` | check, compute `T`, send `SHARES`, go to `WAIT_SHARE_LIST` |
+| `WAIT_SHARE_LIST` | `SHARE_LIST` | open all four entries or abort, go to `WAIT_ROUND_MSG` |
+| `WAIT_ROUND_MSG`, `WAIT_FP_LIST` | as in section 6 | after the upload go to `WAIT_SURVIVORS` |
+| `WAIT_SURVIVORS` | `SURVIVORS` | check, sign once, go to `WAIT_UNMASK_REQUEST` |
+| `WAIT_UNMASK_REQUEST` | `UNMASK_REQUEST` | check, release once, erase the shares, go to `WAIT_RESULT` |
+| `WAIT_RESULT` | `RESULT` | decode, go to `IDLE` |
+
+A second `SURVIVORS` or a second request, a request without a list before it, a `RESULT` in the place of a list, the client's own flag 0 and any failed check all abort the round, and the client signs or releases nothing more.
+
+- **DS-24: a client sends no fingerprint and no update before all four share entries have decrypted.** A tag that verifies proves that the sender holds the same `T`, so after this step all five clients are known to agree on the key list, also with defence B off. It also defeats a replay of old adverts to a restarted client: the server may know an old mask exponent from an earlier recovery, but never an old channel key.
+
+**Who may be missing, and when.** Steps 1 to 3 need all five clients, as before. From step 4 on, the server goes on when at least `t` clients have answered and the others have closed their connection or let the time limit pass. With fewer than `t` it aborts. A client whose update arrived stays in the sum even if it then disappears: its seed is rebuilt from the shares of the others.
+
+**The survivor list is frozen when `SURVIVORS` is sent.** An update that arrives later is discarded. The server sends `ABORT(r)` to every connected client that is not in the list; that client erases its secrets and returns to `IDLE`, so it can take part in the next round. From step 4 on, an `ABORT` from a client counts as that client disappearing, not as the end of the round.
+
+**Time limits.** With recovery on, the server uses one deadline of 10 s for each step, for all clients together, and does not restart it for each message. A client waits 30 s for `SURVIVORS`, `UNMASK_REQUEST` and `RESULT`, because the server may first have to wait for a client that is silent. All other limits are as in section 2.
+
+**Step 5, the survivor list.** A client accepts `SURVIVORS` only if its own flag is 1, every flag is 0 or 1, and at least `t` flags are 1. It signs the list and sends `SURVIVOR_SIG`.
+
+**Step 6, release of shares.** A client accepts `UNMASK_REQUEST` only if the flags are byte-identical to the ones it signed, its own slot holds exactly the signature it sent, and at least `t` slots hold a signature that verifies under the roster key of that position over bytes the client builds itself from its own `r`, `T` and flags. A slot that is neither all zeros nor a valid signature is an error, and so is a signature in the slot of a client whose flag is 0: an honest client never signs a list that leaves it out. Then it sends, for each client `j`: its share of `b_j` if the flag of `j` is 1, its share of `x_j` if the flag is 0.
+
+- **DS-20: for each client, a share holder releases the share of the seed or the share of the mask key, never both,** and it answers one request per round (DS-13).
+- **DS-21: shares are released only for a survivor list that `t` clients signed.** A client signs one list per round and key list: the signature covers `T`, a restarted client has new keys and so a new `T`, and shares open only under the `T` they were sealed with. Two different lists under one `T` would need `2t = 6` signatures from five clients, so every client that releases shares releases them for the same list.
+
+*Why the signatures are needed even with honest clients.* Without them the server could show different lists to different clients. Counting shows that it could then collect the seeds of two clients and the mask keys of the other three, and so the sum of only two updates. With DS-21 the list is the same for everybody and has at least three members.
+
+**Step 7, the server removes the masks.** With the survivor set `U`:
+
+1. For each `i` in `U`: rebuild `b_i` from the shares, derive `self_i` and subtract it.
+2. For each `j` not in `U`: rebuild `x_j`, and for each `i` in `U` compute `DH = pub_i ^ x_j mod p`, the mask key of the pair (section 7, with the server's own fingerprint of the round message when defence A is on) and the mask `m_ij`. Client `i` added it if `i < j` and subtracted it otherwise; the server does the opposite.
+   The Diffie-Hellman value is encoded as 384 bytes and a rebuilt seed as 32 bytes, big-endian and left-padded with zeros, exactly as the clients hold them. A shorter encoding would change the derived key in about one case in 256 and leave a mask in the sum.
+3. What remains is the sum of the updates of `U`. The server sends it in `RESULT`. A client decodes it and, like the server, divides by the number of survivors it signed for.
+
+- **DS-22: the server checks what it rebuilds.** It interpolates from three shares and requires every further share to lie on the same polynomial; a rebuilt seed must be below `2^256`; a rebuilt mask key must give the signed public value (`2^x mod p = pub_j`). Any failure aborts the round. This costs nothing in privacy and turns most damaged shares into a clean abort. Not all: when exactly three clients answer there is no further share to compare, and a damaged seed share can then give another seed below `2^256` and a wrong sum. Nothing is disclosed by that, and a correct result is not a goal of this protocol (section 1).
+- **DS-23: what recovery changes for the defences.** Defence B is unchanged: the fingerprint step still needs all five clients. Defence A now covers disagreement **among the survivors**: masks between two survivors who received different round messages do not cancel, and the server cannot remove them, because the mask keys of survivors are never released. A client that is declared missing no longer disturbs the sum, whatever it received. So with defence A alone the server can give one round message to three clients and another to two, declare the two missing, and obtain the correct sum of the three; no single update is exposed by that.
+
+On an abort and at the end of a round a client also erases its seed, its channel key, the channel keys it derived and every share it holds.
+
+### What the server can and cannot do with it
+
+- It learns the sum over a set of at least three clients that every releasing client signed for. It chooses that set: it can ignore uploads and so shrink the crowd to three. **The smallest sum it can obtain from one round is the sum of three updates.** With both defences off, the suppression attack of section 10 still works inside that sum, as it does without recovery.
+- It cannot obtain both secrets of a client (DS-20, DS-21), so it cannot unmask a single upload of a round.
+- Declaring a client missing while holding its upload gains nothing: the pairwise masks of that upload become known to the server, the self mask does not.
+- It can stop the round at any step, as before.
+
+Limits, stated plainly:
+
+- **The guarantee is for one round, and recovery makes that limit serious.** Section 1 already excludes a server that compares the sums of several rounds, but without recovery every sum covers all five clients and repeating a model gives nothing new. With recovery the server can repeat a round message with a new round number, declare one client missing in the second round, and subtract the two sums: the difference is that client's update, exactly, because a client here trains on the same sample in every round. Neither defence sees anything wrong, since everybody received the same message in each round. A check on the client cannot close this (a model that differs in one weight gives nearly the same update, and refusing a changed survivor list would remove the purpose of recovery). This is why recovery is off by default. It is the known cost of dropout tolerance in this family of protocols; fresh data in every round or noise added by the clients would be needed against it, and neither is built here. A test shows the subtraction.
+- The threat model is still that of section 1: honest clients. The original protocol also tolerates clients that work with the server and needs a higher threshold for that; this is not claimed here.
+- A client that disappears before its fingerprint is in still ends the round.
+- The extension adds three exchanges (shares, survivor list, unmasking) and about 13 kB per client to every round, also when nobody is missing (measured: 12,962 bytes of message bodies, sent and received together).
+- The result is not verifiable, as before: a wrong share or a false sum is not the concern of this protocol, only disclosure is.
+
 ## 12. Code layout
 
 ```
@@ -278,7 +399,9 @@ src/secagg/
   data.py       digit_image, default_sample                       (section 9)
   client.py     the client state machine                          (section 6)
   server.py     the honest server                                 (section 6)
-  attack.py     the malicious server, recover_target_update, reconstruct_input   (section 10)
+  attack.py     the malicious servers, recover_target_update, reconstruct_input   (sections 10 and 12b)
+  shamir.py     split, combine: secret sharing modulo q           (section 12b)
+  recovery.py   dropout recovery: advert, shares, survivor list, unmasking   (section 12b)
   local.py      run_round: a whole round in one process           (DS-11)
   enrol.py      create_keys, load_identity: keys on disk          (section 3)
   net.py        serve, run_client: the state machines over TCP    (sections 4 and 6)
@@ -288,7 +411,9 @@ src/secagg/
   trace.py      the message flow of one round as a table and a picture
 scripts/        setup_keys.py, run_server.py, run_client.py, run_demo.py,
                 run_training.py, verify_evidence.py, show_round.py
-tests/          one test file per module, plus test_rounds.py for section 11
+tests/          one test file per module, plus test_rounds.py for section 11,
+                test_recovery_rounds.py and test_recovery_net.py for section 12b;
+                test_recovery_independent.py, written from this document alone
 ```
 
 The exact interface of the round modules is in [interfaces.md](interfaces.md).
@@ -311,3 +436,7 @@ Invalid and adversarial inputs, each expected to end in a clean abort or error. 
 | Masks | pair masks cancel; a different round, pair or fingerprint gives a different key; mixed defence switches do not cancel |
 | Encoding | small negative values; values at `±C`, beyond `±C`, NaN and infinity; five clients all at `+C` and all at `-C` decode exactly |
 | Rounds | every row of the table in section 11; a missing client stops the round |
+| Secret sharing | every set of three, four and five shares; one changed share among more than three; a share not below `q`; `2^q mod p = 1` |
+| Recovery, messages | each public value out of range, validly signed; a share entry with one changed bit, or moved to another pair, round or run; two signatures only; a forged signature, a moved one, and a genuine one for other flags, another round or another run |
+| Recovery, rounds | every choice of one or two missing clients, with a closed connection and with a silent one; loss after the upload; three missing; different survivor lists for different clients; a second list or request; a late upload with all pairwise masks stripped; a damaged share; a secret and a seed with leading zero bytes; a silent client while the others wait |
+| Recovery, limits | the difference of two sums gives one update; defence A alone gives the correct sum of three clients that received the same message; a small error in a seed share among exactly three is not noticed. These tests document limits, not guarantees |

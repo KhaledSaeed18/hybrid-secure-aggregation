@@ -428,3 +428,202 @@ steps_to_svg(steps, title: str) -> str
 `scripts/show_round.py [--scenario NAME] [--target N] [--svg FILE]`: runs `traced_round` (default scenario `honest`), prints the table of `format_steps` and one line with the outcome (completed or aborted, number of uploads), and with `--svg FILE` writes the picture. It reads no key file and asks for no password. Exit status 0; 1 with a one-line message for an unknown scenario or a file that cannot be written.
 
 The repository holds two pictures made with it, `docs/figures/honest-round.svg` and `docs/figures/attack-defence-b.svg`, shown in the README.
+
+# Module Interfaces: Dropout Recovery
+
+Design section 12b. Everything here is off by default. A `Client` and a `Server` without `recovery` behave exactly as described above, byte for byte.
+
+## params.py, wire.py and kex.py (additions)
+
+```python
+THRESHOLD = 3                          # shares that rebuild a secret; answers that let a step go on
+SEED_BYTES = 32
+SHARE_BYTES = 384
+RECOVERY_WAIT_SECONDS = 30.0           # how long a client waits after its upload
+LABEL_KEX2, LABEL_KEYS2, LABEL_SHARE, LABEL_SELF, LABEL_ALIVE
+    # b"secagg/kex2/v1", b"secagg/keys2/v1", b"secagg/share/v1", b"secagg/self/v1", b"secagg/alive/v1"
+
+MsgType.SHARES = 10, SHARE_LIST = 11, SURVIVORS = 12, SURVIVOR_SIG = 13, UNMASK_REQUEST = 14, UNMASK_SHARES = 15
+
+kex.decode_public_value(pub: bytes) -> int     # 384 bytes, 2 <= value <= p-2; ProtocolError otherwise
+```
+
+## shamir.py
+
+```python
+split(secret: int) -> dict[int, bytes]         # client id -> share, 384 bytes. ValueError unless 0 <= secret < q
+check_share(share: bytes) -> int               # ProtocolError unless 384 bytes and below q
+combine(shares: dict[int, bytes]) -> int       # shares by client id
+```
+
+- `split` draws two coefficients with `secrets.randbelow(q)`, zero included. The share of client `j` is the value of the polynomial at `j`.
+- `combine`: `ValueError` for fewer than three shares or an id outside 1..5. `ProtocolError` for a share that `check_share` refuses, and if a fourth or fifth share is not on the polynomial of the first three (DS-22). With exactly three shares there is nothing to compare: the caller must check the secret.
+
+## recovery.py
+
+```python
+ADVERT2_BYTES = 1161
+PAIR_BYTES = 768               # share of x_i ‖ share of b_i
+SHARE_ENTRY_BYTES = 796
+SHARES_BYTES = 3193
+SHARE_LIST_BYTES = 3192
+FLAGS_BYTES = 5
+SURVIVORS_BYTES = 13
+SURVIVOR_SIG_BYTES = 398
+UNMASK_REQUEST_BYTES = 1933
+UNMASK_SHARES_BYTES = 1929
+NO_SIGNATURE = bytes(384)
+
+# step 1
+advert2_signed_bytes(round_no, client_id, pub, cpub) -> bytes
+make_advert2(round_no, client_id, mask_key, channel_key, signing_key) -> bytes        # the KEY_ADVERT body
+advert2_public_values(body) -> tuple[bytes, bytes]       # (pub, cpub); ProtocolError on a wrong length; no signature check
+check_key_list2(body, round_no, own_id, own_advert, roster) -> tuple[dict, dict]      # (pubs, cpubs) by id
+key_list_hash2(round_no, pubs, cpubs) -> bytes           # T
+
+# step 1b
+derive_channel_key(secret, round_no, sender, receiver) -> bytes
+seal_pair(channel_key, round_no, sender, receiver, t, pair) -> bytes                  # one entry
+open_pair(channel_key, round_no, sender, receiver, t, entry) -> bytes                 # the 768 bytes
+share_secrets(mask_key, seed) -> dict[int, bytes]        # the pair for each of the five clients, the own one included
+seal_shares(round_no, own_id, pairs, channel_key, cpubs, t) -> bytes                  # the SHARES body
+build_share_lists(round_no, bodies) -> dict[int, bytes]  # server: five SHARES bodies -> the SHARE_LIST body of each client
+open_share_list(body, round_no, own_id, channel_key, cpubs, t) -> dict[int, bytes]    # the pairs of the four others
+
+# step 4
+self_mask(seed, round_no, client_id) -> numpy.ndarray    # uint32, shape (D,)
+
+# step 5
+pack_flags(survivors) -> bytes
+survivors_of(flags) -> tuple[int, ...]
+check_survivors(body, round_no, own_id) -> bytes         # the flags
+survivor_signed_bytes(round_no, t, flags) -> bytes
+sign_survivors(round_no, t, flags, signing_key) -> bytes
+make_survivor_sig(round_no, client_id, flags, signature) -> bytes                     # the SURVIVOR_SIG body
+
+# step 6
+make_unmask_request(round_no, flags, signatures: dict[int, bytes]) -> bytes           # zeros where there is no signature
+check_unmask_request(body, round_no, own_id, flags, own_signature, t, roster) -> None
+release_shares(round_no, own_id, flags, held: dict[int, bytes]) -> bytes              # the UNMASK_SHARES body
+
+# step 7, server
+rebuild_seed(shares) -> bytes                            # 32 bytes
+rebuild_exponent(shares, pub) -> int
+secret_from_exponent(x, peer_pub) -> bytes               # 384 bytes, as kex.shared_secret gives them
+remove_masks(masked_sum, round_no, flags, released, pubs, fingerprints) -> numpy.ndarray
+```
+
+- A received value that breaks a rule of section 12b raises `ProtocolError`; a bad argument of the caller's own raises `ValueError`.
+- `check_key_list2` applies the rules of `kex.check_key_list` to both public values of each entry.
+- `open_share_list` also refuses a decrypted share that is not below `q`.
+- `check_unmask_request` raises unless the round and the flags are the caller's own, the caller's slot holds exactly `own_signature`, every slot that is not all zeros belongs to a client whose flag is 1 and verifies under the roster key of its position over `survivor_signed_bytes(round_no, t, flags)`, and at least three slots do. `ProtocolError` comes from `secagg.errors`.
+- `remove_masks`: `released` maps the id of each client that answered to its `UNMASK_SHARES` body (at least three), `pubs` gives the five mask public values, and `fingerprints[i]` is the `h` in the mask keys of survivor `i`, or `None` without defence A. `ProtocolError` if a rebuilt value fails its check (DS-22).
+- **Limit of DS-22.** With exactly three shares, a wrong seed share is noticed only if the rebuilt seed is `2^256` or more. An error that is small as a number can stay below that. The sum is then wrong and the round completes. Nothing is disclosed by it. A test documents this.
+
+## client.py (additions)
+
+```python
+ClientState: WAIT_SHARE_LIST, WAIT_SURVIVORS, WAIT_UNMASK_REQUEST       # besides the five above
+Client(client_id, signing_key, roster, sample, *, defence_a=True, defence_b=True, server_key=None, recovery=False)
+```
+
+| State | Message | Action | Returns | Next state |
+|---|---|---|---|---|
+| `IDLE` | `ROUND_START`, `r > last_round` | as above, with two DH keys | `[(KEY_ADVERT, 1,161 bytes)]` | `WAIT_KEY_LIST` |
+| `WAIT_KEY_LIST` | `KEY_LIST` | `check_key_list2`; `T`; new seed; split both secrets | `[(SHARES, ...)]` | `WAIT_SHARE_LIST` |
+| `WAIT_SHARE_LIST` | `SHARE_LIST` | open all four entries (DS-24); erase the channel key | `[]` | `WAIT_ROUND_MSG` |
+| `WAIT_ROUND_MSG`, `WAIT_FP_LIST` | as above | as above; the self mask is added to the upload | as above | after the upload `WAIT_SURVIVORS` |
+| `WAIT_SURVIVORS` | `SURVIVORS` | `check_survivors`; sign | `[(SURVIVOR_SIG, ...)]` | `WAIT_UNMASK_REQUEST` |
+| `WAIT_UNMASK_REQUEST` | `UNMASK_REQUEST` | `check_unmask_request`; release; erase all held shares | `[(UNMASK_SHARES, ...)]` | `WAIT_RESULT` |
+| `WAIT_RESULT` | `RESULT` | as above | `[]` | `IDLE` |
+
+Every other message, a failed check, `ABORT` and `on_timeout()` end the round as described above.
+
+New attributes, for reading only:
+
+| Attribute | Meaning |
+|---|---|
+| `recovery` | as given |
+| `survivors` | the ids whose updates are in the sum: with recovery the list this client signed, without it all five once a round has completed. `None` when a round starts and after an abort |
+| `average` | `None`, or `result` divided by the number of survivors, for the last completed round. Also set without recovery |
+| `waits_longer` | whether the longer time limit holds for the next message: recovery is on and the state is `WAIT_SURVIVORS`, `WAIT_UNMASK_REQUEST` or `WAIT_RESULT` |
+
+## server.py and attack.py (additions)
+
+```python
+ServerState: WAIT_SHARES, WAIT_SURVIVOR_SIGS, WAIT_UNMASK_SHARES        # besides the four above
+Server(weights, learning_rate, *, expect_fingerprints=True, signing_key=None, recovery=False, expect_defence_a=True)
+Server.client_gone(client_id) -> PerClient
+MaliciousServer(..., recovery=False, expect_defence_a=True)
+DifferencingServer(weights, learning_rate, target_id, **options)        # the options of Server without recovery, which is always on
+difference_of_sums(first, second) -> numpy.ndarray                      # uint32, modulo 2^32
+```
+
+- `expect_defence_a` is the server's own setting, like `expect_fingerprints`. It is used only with recovery: the server derives the mask keys of a missing client itself and must know whether `h` is in them. For each survivor it uses the fingerprint of the round message **it sent to that client**, so a malicious server that sends different messages still removes the right masks of the missing clients.
+- New attributes: `recovery`; `active`, the set of clients that still take part in the round; `survivors`, `None` or the ids whose updates are in the sum (all five after a completed round without recovery; fixed when `SURVIVORS` is sent; `None` after an abort). `apply_result()` divides by `len(survivors)`.
+
+| State | Message from each client | When the step is finished |
+|---|---|---|
+| `WAIT_ADVERTS` | `KEY_ADVERT`, 1,161 bytes | `KEY_LIST` to all. State `WAIT_SHARES` |
+| `WAIT_SHARES` | `SHARES` | to each client its `SHARE_LIST`, then its `ROUND_MSG`. State `WAIT_FINGERPRINTS` or `WAIT_UPDATES` |
+| `WAIT_FINGERPRINTS` | `FINGERPRINT` | `FINGERPRINT_LIST` to all. State `WAIT_UPDATES` |
+| `WAIT_UPDATES` | `MASKED_UPDATE` | the survivor list is fixed; `ABORT` to every client not in it, `SURVIVORS` to the active ones in it. State `WAIT_SURVIVOR_SIGS` |
+| `WAIT_SURVIVOR_SIGS` | `SURVIVOR_SIG`, with the flags the server sent | `UNMASK_REQUEST` to the active clients. State `WAIT_UNMASK_SHARES` |
+| `WAIT_UNMASK_SHARES` | `UNMASK_SHARES` | `raw_sum = remove_masks(...)`; `RESULT` to the active clients. State `IDLE` |
+
+- The first three steps need all five clients. The last three finish when every active client has answered, or at a timeout if at least three have. As soon as fewer than three answers are possible the round is aborted.
+- `client_gone(client_id)` tells the server that a client has left (its connection is closed). In the last three steps the client is no longer waited for, and what it already sent in this step still counts. In the first three, or without recovery, the round is aborted. For a client that is not active, or in `IDLE`, it does nothing and returns `{}`.
+- An `ABORT` of the current round from a client has the same effect as `client_gone` in the last three steps, and aborts the round in the others. **Any other bad message still aborts the whole round in every step.**
+- `on_timeout()` in the last three steps: with at least three answers, every active client that has not answered is taken out of the round and gets `ABORT` (the design names this only for clients outside the survivor list; the same is done for one that is silent in step 5 or 6), and the step finishes. Otherwise the round is aborted.
+- Messages of a client that is no longer active are ignored for the rest of the round, `ABORT` and a late `MASKED_UPDATE` included. `ABORT` for a whole round goes to all five clients, as before.
+- The server does not verify the signatures it relays in `UNMASK_REQUEST`. The clients do.
+- `DifferencingServer` shows the limit of section 12b. Its first round is honest. In every later round it ignores the upload of `target_id` and calls `client_gone` for it. `apply_result()` does nothing, so the model stays the same.
+
+## local.py, net.py and training.py (additions)
+
+```python
+run_round(server, clients, round_no, *, tamper=None, dropouts=None, connections_close=True) -> RoundOutcome
+RoundOutcome.survivors: tuple[int, ...] | None = None
+RoundOutcome.dropped_clients: set[int]                 # the clients that went silent
+
+run_client(client, sock, *, timeout=TIMEOUT_SECONDS, recovery_timeout=RECOVERY_WAIT_SECONDS, stop_before=None, on_event=None) -> bool
+RoundReport.survivors: tuple[int, ...] | None = None
+
+weights_from_sums(weights, raw_sums, counts=None) -> list[tuple]
+history_from_sums(weights, raw_sums, samples, counts=None) -> TrainingHistory
+```
+
+- `dropouts` maps a client id to a `MsgType`. Just before the client would send its first message of that type it goes silent: neither this message nor a later one is sent, and nothing is delivered to it any more (`tamper` is not called for it). With `connections_close` the server's `client_gone` is called at once; without it the server learns of it only through `on_timeout`. `ValueError` for an id outside 1..5. At the end `on_timeout()` is called on the client object, which erases its round secrets; it does not count in `aborted_clients`.
+- With recovery, when no message is left and the server still waits, `run_round` calls `on_timeout()` of the server until its round has ended, and only then that of clients that still wait. `completed` means: the server has a sum, and every client in `server.active` got `RESULT` and did not abort.
+- `serve` with a server that has `recovery` on: a lost connection is reported with `client_gone` at once, and there is **one deadline of `timeout` seconds for each step and all clients together**, which a message does not restart. Without recovery nothing changes.
+- `run_client` uses `recovery_timeout` in place of `timeout` for waiting while `client.waits_longer` is true. `stop_before` is demonstration instrumentation: just before the client would send its first message of this type, it erases its round secrets, closes the connection without a word, and returns `False`.
+- `counts` gives the number of updates in each sum; `None` means five in each. `ValueError` if the lengths differ.
+
+## demo.py, trace.py and the scripts (additions)
+
+```python
+Scenario.recovery: bool = False
+Scenario.lost_before_upload: tuple[int, ...] = ()
+Scenario.lost_after_upload: tuple[int, ...] = ()
+Scenario.rounds -> int                                  # 2 for the attack "difference", else 1
+Scenario.expected_survivors(target_id=1) -> tuple[int, ...]
+ScenarioResult.survivors: tuple[int, ...] | None = None # None without recovery and when there is no sum
+as_expected(result, target_id=1) -> bool
+```
+
+| Scenario | Settings | Expected |
+|---|---|---|
+| `recovery` | nobody missing | true sum of five |
+| `recovery-one-missing` | client 3 stops before its upload | true sum of the other four |
+| `recovery-two-missing` | clients 2 and 5 stop before their uploads | true sum of 1, 3, 4 |
+| `recovery-three-missing` | clients 1, 3, 4 stop before their uploads | aborted, no sum. At most two uploads arrive; how many depends on timing |
+| `recovery-lost-after-upload` | client 4 stops after its upload | true sum of all five |
+| `recovery-attack-defence-a` | suppression, A on, B off | as `attack-defence-a` |
+| `recovery-attack-defence-b` | suppression, A off, B on | as `attack-defence-b` |
+| `recovery-difference` | attack `"difference"`, both defences on, two rounds | the limit: the first sum minus the second is the target's update, and its image is rebuilt |
+
+- With recovery `sum_equals_true_sum` compares with the sum over `survivors`. For `recovery-difference` the fields describe the second round, and `sum_equals_target_update`, `reconstructed` and `reconstruction_error` refer to the difference of the two sums.
+- `run_demo.py` prints the clients in the sum, and `limit shown` instead of `yes` for `recovery-difference`. It counts as an expected result. These scenarios run only when they are named with `--scenario`.
+- `run_server.py --recovery [--no-defence-a]`: `--no-defence-a` sets `expect_defence_a=False` and needs `--recovery`. `--attack difference` needs `--recovery`; run it with `--rounds 2`. With `--recovery` it prints one more line for each round, `round <R>: updates in the sum: 1, 2, 4, 5` (or `none`).
+- `run_client.py --recovery [--crash before-upload|after-upload]`: `--crash` closes the connection at that point of the first round, like a crashed process, and the script then exits with status 0. `after-upload` means just before the client signs the survivor list, and needs `--recovery`. `before-upload` also works without it, and then ends the round.
+- `traced_round` shows the last round of a scenario. The five `SHARE_LIST` bodies always differ, because each client gets its own shares, so their step has `same_bytes` `None`. Messages to or from fewer than five clients stay single steps.
