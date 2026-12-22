@@ -1,0 +1,302 @@
+"""The state machines over TCP (design specification, sections 4 and 6).
+
+This module only moves frames between sockets and state machines. Every protocol decision
+is made in server.py and client.py (DS-11).
+
+There are no threads. The server waits on all its connections at once and handles one
+frame at a time. Sends are blocking, with a time limit. This cannot end in a deadlock,
+where the server waits to send to a client that itself waits to send:
+- a large message to a client (ROUND_MSG, RESULT) needs that client to be reading. Until
+  then it has sent only small frames (KEY_ADVERT, FINGERPRINT), which fit in the socket
+  buffers, or its MASKED_UPDATE, which the server has read completely before any RESULT;
+- a client sends its large MASKED_UPDATE only after it has read everything the server had
+  for it. The only message that can cross it is an ABORT, which fits in the buffers.
+"""
+
+import selectors
+import socket
+import time
+from dataclasses import dataclass
+
+import numpy as np
+
+from secagg.client import ClientState
+from secagg.errors import ProtocolError
+from secagg.params import CLIENT_IDS, N_CLIENTS, TIMEOUT_SECONDS
+from secagg.server import ServerState
+from secagg.wire import MsgType, pack_id, recv_frame, send_frame
+
+DISCARD_SECONDS = 0.2  # how long to wait for late frames of an aborted round
+
+
+@dataclass
+class RoundReport:
+    """The outcome of one round, as the server saw it."""
+
+    round_no: int
+    completed: bool                         # the server produced a sum
+    raw_sum: np.ndarray | None
+    received_updates: dict[int, np.ndarray]
+    abort_reason: str | None
+
+
+def open_listener(host: str = "127.0.0.1", port: int = 0) -> socket.socket:
+    """Return a listening socket. Port 0 lets the system pick a free port."""
+    return socket.create_server((host, port))
+
+
+def connect(host: str, port: int, timeout: float = TIMEOUT_SECONDS) -> socket.socket:
+    """Connect to the server. Raises OSError if that fails."""
+    sock = socket.create_connection((host, port), timeout)
+    try:
+        _send_at_once(sock)
+        sock.settimeout(None)  # the limit was for connecting; each frame has its own
+    except OSError:
+        sock.close()
+        raise
+    return sock
+
+
+def _send_at_once(sock: socket.socket) -> None:
+    """Switch off Nagle's algorithm, which holds back small frames to join them."""
+    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+
+
+def _no_event(text: str) -> None:
+    """Used when the caller does not want to see the events."""
+
+
+def _wait_readable(connections: dict[int, socket.socket], timeout: float) -> int | None:
+    """Return the id of a connection that has something to read, or None after the timeout."""
+    with selectors.DefaultSelector() as selector:
+        for client_id, sock in connections.items():
+            selector.register(sock, selectors.EVENT_READ, client_id)
+        ready = selector.select(timeout)
+    if not ready:
+        return None
+    key, _ = ready[0]
+    return key.data
+
+
+# --- server side
+
+
+def serve(
+    server,
+    listener: socket.socket,
+    rounds: int,
+    *,
+    first_round: int = 0,
+    apply_results: bool = True,
+    timeout: float = TIMEOUT_SECONDS,
+    on_event=None,
+) -> list[RoundReport]:
+    """Wait for the five clients, run the rounds, and return one RoundReport per round."""
+    say = on_event or _no_event
+    connections = {}  # client id -> socket; a client whose connection failed is removed
+    outcomes = []
+    try:
+        _accept_clients(listener, connections, timeout, say)
+        for round_no in range(first_round, first_round + rounds):
+            _run_round(server, connections, round_no, timeout, say)
+            completed = server.raw_sum is not None
+            outcomes.append(
+                RoundReport(
+                    round_no=round_no,
+                    completed=completed,
+                    raw_sum=server.raw_sum,
+                    received_updates=dict(server.received_updates),
+                    abort_reason=server.abort_reason,
+                )
+            )
+            if completed:
+                say(f"round {round_no}: completed, the server has the sum")
+                if apply_results:
+                    server.apply_result()
+            else:
+                say(f"round {round_no}: aborted ({server.abort_reason})")
+                _discard_late_frames(connections, timeout, say)
+    finally:
+        for sock in connections.values():
+            sock.close()
+    return outcomes
+
+
+def _accept_clients(listener, connections, timeout, say) -> None:
+    """Fill `connections` until all five clients have sent a valid HELLO.
+
+    A connection that sends nothing only sits in the selector and blocks nobody. One that
+    sends part of a frame delays the others by at most the timeout.
+    """
+    listener.setblocking(False)  # a connection may be gone again before accept is called
+    silent = set()  # connected, but no HELLO yet
+    try:
+        with selectors.DefaultSelector() as selector:
+            selector.register(listener, selectors.EVENT_READ)
+            while len(connections) < N_CLIENTS:
+                for key, _ in selector.select():
+                    sock = key.fileobj
+                    if sock is listener:
+                        new_sock = _accept(listener)
+                        if new_sock is not None:
+                            silent.add(new_sock)
+                            selector.register(new_sock, selectors.EVENT_READ)
+                        continue
+                    selector.unregister(sock)
+                    client_id = _read_hello(sock, timeout)
+                    silent.remove(sock)
+                    if client_id is None or client_id in connections:
+                        sock.close()
+                        say("connection refused: no valid HELLO, or the id is already taken")
+                        continue
+                    connections[client_id] = sock
+                    say(f"client {client_id} connected")
+    finally:
+        for sock in silent:
+            sock.close()
+
+
+def _accept(listener) -> socket.socket | None:
+    """Accept one connection, or return None if the other side has already left."""
+    try:
+        sock, _ = listener.accept()
+    except (BlockingIOError, ConnectionError):
+        return None
+    try:
+        _send_at_once(sock)
+    except OSError:
+        sock.close()
+        return None
+    return sock
+
+
+def _read_hello(sock, timeout) -> int | None:
+    """Read the first frame of a connection. Return the client id, or None if it is not valid."""
+    try:
+        msg_type, body = recv_frame(sock, timeout)
+    except ProtocolError:
+        return None
+    if msg_type != MsgType.HELLO or len(body) != 1 or body[0] not in CLIENT_IDS:
+        return None
+    return body[0]
+
+
+def _run_round(server, connections, round_no, timeout, say) -> None:
+    """Pass frames to the server state machine until the round is completed or aborted."""
+    say(f"round {round_no}: start")
+    _send_all(connections, server.start_round(round_no), timeout, say)
+    while server.state is not ServerState.IDLE:
+        # A lost client cannot come back during a run, so waiting for it has no use.
+        everybody_here = len(connections) == N_CLIENTS
+        deadline = time.monotonic() + timeout  # one limit for the wait and the whole frame
+        client_id = _wait_readable(connections, timeout) if everybody_here else None
+        if client_id is None:
+            _send_all(connections, server.on_timeout(), timeout, say)
+            continue
+        frame = _receive(connections, client_id, deadline - time.monotonic(), say)
+        if frame is not None:
+            _send_all(connections, server.handle(client_id, *frame), timeout, say)
+
+
+def _send_all(connections, per_client, timeout, say) -> None:
+    """Send what the state machine returned. A client that cannot be reached is dropped."""
+    for client_id, messages in per_client.items():
+        for msg_type, body in messages:
+            if client_id not in connections:
+                break
+            try:
+                send_frame(connections[client_id], msg_type, body, timeout)
+            except ProtocolError as error:
+                _drop(connections, client_id, error, say)
+            else:
+                say(f"sent {msg_type.name} to client {client_id} ({len(body)} bytes)")
+
+
+def _receive(connections, client_id, timeout, say) -> tuple[MsgType, bytes] | None:
+    """Read one frame from a client. On a broken frame drop the client and return None."""
+    try:
+        msg_type, body = recv_frame(connections[client_id], timeout)
+    except ProtocolError as error:
+        _drop(connections, client_id, error, say)
+        return None
+    say(f"received {msg_type.name} from client {client_id} ({len(body)} bytes)")
+    return msg_type, body
+
+
+def _drop(connections, client_id, error, say) -> None:
+    """Close a connection that failed. After a broken frame it cannot be used any more."""
+    connections.pop(client_id).close()
+    say(f"lost client {client_id} ({error})")
+
+
+def _discard_late_frames(connections, timeout, say) -> None:
+    """Throw away frames still in flight from an aborted round.
+
+    The clients abort at about the same time and each one says so. Without this step an
+    ABORT of the old round would end the next one.
+    """
+    deadline = time.monotonic() + DISCARD_SECONDS
+    while (remaining := deadline - time.monotonic()) > 0:
+        client_id = _wait_readable(connections, remaining)
+        if client_id is not None:
+            _receive(connections, client_id, timeout, say)
+
+
+# --- client side
+
+
+def run_client(
+    client, sock: socket.socket, *, timeout: float = TIMEOUT_SECONDS, on_event=None
+) -> None:
+    """Say HELLO, then pass frames to the client state machine until the connection ends.
+
+    The socket is closed on every path, so the server notices at once that we left.
+    """
+    say = on_event or _no_event
+    try:
+        send_frame(sock, MsgType.HELLO, pack_id(client.client_id), timeout)
+        say("sent HELLO")
+        while True:
+            _client_step(client, sock, timeout, say)
+    except ProtocolError as error:
+        # From send_frame or recv_frame: closed, or no longer usable after a broken frame.
+        say(f"connection ended ({error})")
+        if client.state is not ClientState.IDLE:
+            client.on_timeout()  # its ABORT cannot be sent any more
+            say(f"aborted the round ({error})")
+    finally:
+        sock.close()
+
+
+def _client_step(client, sock, timeout, say) -> None:
+    """Wait for one frame, or for the timeout, and send the replies of the state machine."""
+    was_running = client.state is not ClientState.IDLE
+    # An idle client does not know when the next round begins, so it has no time limit.
+    # During a round, first wait for the start of a frame: if nothing came at all, the
+    # connection is still in order and the ABORT can be sent on it. The limit covers the
+    # wait and the whole frame together (section 2).
+    deadline = time.monotonic() + timeout
+    if not was_running:
+        frame = recv_frame(sock, None)
+    elif _wait_readable({client.client_id: sock}, timeout) is not None:
+        frame = recv_frame(sock, deadline - time.monotonic())
+    else:
+        frame = None
+
+    if frame is None:
+        replies = client.on_timeout()
+        aborted = True
+    else:
+        msg_type, body = frame
+        say(f"received {msg_type.name} ({len(body)} bytes)")
+        replies = client.handle(msg_type, body)
+        refused = any(reply_type == MsgType.ABORT for reply_type, _ in replies)
+        aborted = refused or (msg_type == MsgType.ABORT and was_running)
+
+    if aborted:
+        say(f"aborted the round ({client.abort_reason})")
+    elif was_running and client.state is ClientState.IDLE:
+        say("round completed, the sum is decoded")
+    for reply_type, body in replies:
+        send_frame(sock, reply_type, body, timeout)
+        say(f"sent {reply_type.name} ({len(body)} bytes)")
