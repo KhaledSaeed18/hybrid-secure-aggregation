@@ -4,8 +4,10 @@ Everything runs on 127.0.0.1. The server and each client run in their own thread
 """
 import contextlib
 import random
+import select
 import socket
 import threading
+import time
 
 import numpy as np
 import pytest
@@ -330,6 +332,67 @@ def test_a_second_connection_with_the_same_id_is_closed_and_ignored(make_clients
     assert clients[1].completed_rounds == 1
 
 
+def test_a_client_that_leaves_before_the_first_round_loses_its_place(make_clients, sockets):
+    """Interface, net.serve: the same id can connect again."""
+    listener, port = open_server(sockets)
+    server_task = start(net.serve, honest_server(), listener, 1, timeout=5)
+    leaver = dial(port, sockets)
+    wire.send_frame(leaver, MsgType.HELLO, pack_id(3))
+    time.sleep(0.3)  # let the server read the HELLO
+    leaver.close()
+    time.sleep(0.3)  # let the server notice that the connection has gone
+
+    clients = make_clients()
+    client_tasks = start_clients(clients, port, sockets)
+    outcomes = finish(server_task)
+    for task in client_tasks:
+        finish(task, 10)
+    assert outcomes[0].completed is True
+    assert clients[3].completed_rounds == 1
+
+
+def closed_among(socks, wait):
+    """The sockets that the other side has closed. The server never sends to a silent one."""
+    return select.select(socks, [], [], wait)[0]
+
+
+def test_only_32_connections_without_hello_are_kept(make_clients, sockets):
+    """Interface, net.serve: a further one is closed at once."""
+    listener, port = open_server(sockets)
+    server_task = start(net.serve, honest_server(), listener, 1, timeout=5)
+    silent = [dial(port, sockets) for _ in range(40)]
+    deadline = time.monotonic() + 5
+    while len(closed_among(silent, 0.1)) < 8 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    time.sleep(0.3)  # no more than these may follow
+    assert len(closed_among(silent, 0)) == 8
+
+    # End the session, so that serve returns.
+    for sock in silent:
+        sock.close()
+    time.sleep(0.5)
+    client_tasks = start_clients(make_clients(), port, sockets)
+    finish(server_task)
+    for task in client_tasks:
+        finish(task, 10)
+
+
+def test_five_clients_run_a_round_after_forty_silent_connections_have_gone(make_clients, sockets):
+    """Interface, net.serve: silent connections never make serve raise or use up places."""
+    listener, port = open_server(sockets)
+    server_task = start(net.serve, honest_server(), listener, 1, timeout=5)
+    silent = [dial(port, sockets) for _ in range(40)]
+    time.sleep(0.5)  # let the server accept them all
+    for sock in silent:
+        sock.close()
+    time.sleep(0.5)  # let the server notice that they have gone
+    client_tasks = start_clients(make_clients(), port, sockets)
+    outcomes = finish(server_task)
+    for task in client_tasks:
+        finish(task, 10)
+    assert outcomes[0].completed is True
+
+
 # --- a client that fails during a round
 
 
@@ -436,11 +499,11 @@ def test_run_client_says_hello_with_its_id_first(client, sockets):
 
 
 def test_run_client_returns_when_the_server_closes_while_it_is_idle(client, sockets):
-    """Interface: a normal end of the session."""
+    """Interface, net.py: True when the server closes while idle, with no round at all."""
     server, task = against_fake_server(client, sockets)
     wire.recv_frame(server, 5)
     server.close()
-    assert finish(task, 5) is None
+    assert finish(task, 5) is True
     assert client.state is ClientState.IDLE
     assert client.completed_rounds == 0
     assert client.abort_reason is None
@@ -484,6 +547,27 @@ def test_a_connection_lost_during_a_round_makes_the_client_abort(client, sockets
     assert client.state is ClientState.IDLE
     assert client.uploaded is False
     assert client.abort_reason
+
+
+def test_run_client_returns_true_when_the_server_closes_after_a_completed_round(
+    make_clients, sockets
+):
+    """Interface, net.py: the normal end of a session."""
+    listener, port = open_server(sockets)
+    server_task = start(net.serve, honest_server(), listener, 1)
+    client_tasks = start_clients(make_clients(), port, sockets)
+    assert finish(server_task)[0].completed is True
+    assert [finish(task, 10) for task in client_tasks] == [True] * 5
+
+
+def test_run_client_returns_false_when_the_connection_breaks_during_a_round(client, sockets):
+    """Interface, net.py: False for a connection lost in the middle of a round."""
+    server, task = against_fake_server(client, sockets, timeout=5)
+    wire.recv_frame(server, 5)
+    wire.send_frame(server, MsgType.ROUND_START, pack_round(0))
+    wire.recv_frame(server, 5)
+    server.close()
+    assert finish(task, 4) is False
 
 
 @pytest.mark.parametrize("in_round", [False, True], ids=["idle", "in_round"])
@@ -536,3 +620,18 @@ def test_events_hold_no_private_key(event_lines, signing_keys):
         d = key.private_numbers().d
         assert str(d)[:32] not in text
         assert format(d, "x")[:32] not in text
+
+
+def test_a_connection_that_never_says_hello_is_closed_after_the_timeout(make_clients, sockets):
+    """Interface, net.serve: no HELLO within `timeout` seconds closes the connection."""
+    listener, port = open_server(sockets)
+    server_task = start(net.serve, honest_server(), listener, 1, timeout=1)
+    silent = dial(port, sockets)
+    assert is_closed_by_peer(silent)
+
+    # End the session, so that serve returns.
+    client_tasks = start_clients(make_clients(), port, sockets)
+    outcomes = finish(server_task)
+    for task in client_tasks:
+        finish(task, 10)
+    assert outcomes[0].completed is True

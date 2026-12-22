@@ -27,6 +27,7 @@ from secagg.server import ServerState
 from secagg.wire import MsgType, pack_id, recv_frame, send_frame
 
 DISCARD_SECONDS = 0.2  # how long to wait for late frames of an aborted round
+MAX_SILENT = 32        # connections without a HELLO; more would only use up open files
 
 
 @dataclass
@@ -125,42 +126,71 @@ def serve(
 def _accept_clients(listener, connections, timeout, say) -> None:
     """Fill `connections` until all five clients have sent a valid HELLO.
 
-    A connection that sends nothing only sits in the selector and blocks nobody. One that
-    sends part of a frame delays the others by at most the timeout.
+    A connection that sends nothing only sits in the selector, and is closed when it has not
+    said HELLO within `timeout` seconds. At most MAX_SILENT of them are kept: when that many
+    are open, every new connection is closed, a real client's included, until one of them
+    speaks, leaves or runs out of time. A connection that sends part of a frame delays the
+    others by at most the timeout.
+
+    A client stays in the selector after its HELLO. If it leaves before the first round, we
+    notice and its id is free again.
     """
     listener.setblocking(False)  # a connection may be gone again before accept is called
-    silent = set()  # connected, but no HELLO yet
+    silent = {}  # connected, but no HELLO yet: socket -> the moment its time is up
     try:
         with selectors.DefaultSelector() as selector:
             selector.register(listener, selectors.EVENT_READ)
             while len(connections) < N_CLIENTS:
-                for key, _ in selector.select():
+                # Wake up at least once a second to close connections whose time is up.
+                for key, _ in selector.select(timeout=1.0):
                     sock = key.fileobj
                     if sock is listener:
                         new_sock = _accept(listener)
-                        if new_sock is not None:
-                            silent.add(new_sock)
-                            selector.register(new_sock, selectors.EVENT_READ)
+                        if new_sock is None:
+                            continue
+                        if len(silent) >= MAX_SILENT:
+                            new_sock.close()
+                            say("connection refused: too many connections without a HELLO")
+                            continue
+                        silent[new_sock] = time.monotonic() + timeout
+                        selector.register(new_sock, selectors.EVENT_READ)
                         continue
-                    selector.unregister(sock)
+                    if sock not in silent:
+                        # This client has said HELLO already (key.data is its id). Usually it
+                        # has closed the connection, and _receive drops it. A complete frame
+                        # is ignored, because no round is running yet.
+                        if _receive(connections, key.data, timeout, say) is None:
+                            selector.unregister(sock)
+                        continue
                     client_id = _read_hello(sock, timeout)
-                    silent.remove(sock)
+                    del silent[sock]
                     if client_id is None or client_id in connections:
+                        selector.unregister(sock)
                         sock.close()
                         say("connection refused: no valid HELLO, or the id is already taken")
                         continue
                     connections[client_id] = sock
+                    selector.modify(sock, selectors.EVENT_READ, client_id)
                     say(f"client {client_id} connected")
+                for sock in [s for s, limit in silent.items() if time.monotonic() > limit]:
+                    del silent[sock]
+                    selector.unregister(sock)
+                    sock.close()
+                    say("connection closed: no HELLO in time")
     finally:
         for sock in silent:
             sock.close()
 
 
 def _accept(listener) -> socket.socket | None:
-    """Accept one connection, or return None if the other side has already left."""
+    """Accept one connection, or return None if that fails.
+
+    The other side may have left already, for example. One failed connection is no reason to
+    stop waiting for the others.
+    """
     try:
         sock, _ = listener.accept()
-    except (BlockingIOError, ConnectionError):
+    except OSError:
         return None
     try:
         _send_at_once(sock)
@@ -232,8 +262,8 @@ def _drop(connections, client_id, error, say) -> None:
 def _discard_late_frames(connections, timeout, say) -> None:
     """Throw away frames still in flight from an aborted round.
 
-    The clients abort at about the same time and each one says so. Without this step an
-    ABORT of the old round would end the next one.
+    The clients abort at about the same time and each one says so. The state machine would
+    ignore these frames in the next round too. Reading them here keeps them out of it.
     """
     deadline = time.monotonic() + DISCARD_SECONDS
     while (remaining := deadline - time.monotonic()) > 0:
@@ -247,8 +277,15 @@ def _discard_late_frames(connections, timeout, say) -> None:
 
 def run_client(
     client, sock: socket.socket, *, timeout: float = TIMEOUT_SECONDS, on_event=None
-) -> None:
+) -> bool:
     """Say HELLO, then pass frames to the client state machine until the connection ends.
+
+    Returns True if the connection ended while the client was idle, which is the normal end.
+    Returns False if it broke, or a frame was broken, during a round.
+
+    While the client is idle, the wait for the first byte of a frame has no limit. The rest
+    of a started frame must arrive within the constant TIMEOUT_SECONDS, whatever `timeout`
+    is (section 2). During a round `timeout` limits the wait and the whole frame together.
 
     The socket is closed on every path, so the server notices at once that we left.
     """
@@ -261,9 +298,11 @@ def run_client(
     except ProtocolError as error:
         # From send_frame or recv_frame: closed, or no longer usable after a broken frame.
         say(f"connection ended ({error})")
-        if client.state is not ClientState.IDLE:
-            client.on_timeout()  # its ABORT cannot be sent any more
-            say(f"aborted the round ({error})")
+        if client.state is ClientState.IDLE:
+            return True
+        client.on_timeout()  # its ABORT cannot be sent any more
+        say(f"aborted the round ({error})")
+        return False
     finally:
         sock.close()
 
