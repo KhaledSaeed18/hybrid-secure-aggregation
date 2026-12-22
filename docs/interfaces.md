@@ -161,3 +161,86 @@ run_round(server, clients, round_no, *, tamper=None) -> RoundOutcome
 - It calls `server.start_round(round_no)` and then delivers messages one at a time, first in first out, until none is left. If the round is then neither completed nor fully aborted, it calls `on_timeout()` on the server and on every client (this stands in for the timers) and delivers what they return.
 - `tamper`, if given, is called for every server-to-client message as `tamper(client_id, msg_type, body)` and returns the body to deliver, or `None` to drop the message. It lets a test play a server that changes or withholds messages in transit.
 - The function only moves bytes between the state machines. It makes no protocol decision.
+
+# Module Interfaces: Processes and Scripts
+
+Everything above runs in one process. This part puts the same state machines behind real sockets, one process per party, and adds the command-line scripts.
+
+## enrol.py (keys on disk, design section 3)
+
+```python
+default_home() -> pathlib.Path
+    # The directory for key files and the roster: the value of the environment variable
+    # SECAGG_HOME if set, else ~/.secagg . It is outside the repository (DS-4).
+
+key_file_path(home, client_id) -> pathlib.Path        # home / "client<N>.key"
+roster_path(home) -> pathlib.Path                      # home / "roster.json"
+
+create_keys(home, passwords: dict[int, str], *, overwrite=False) -> Roster
+    # Generates five RSA signing keys, writes one encrypted key file per client and the roster.
+    # `passwords` must hold exactly ids 1..5, each password at least 8 characters: ValueError otherwise.
+    # Creates `home` with mode 0700 if missing. FileExistsError if any target file exists and
+    # overwrite is False (nothing is written in that case).
+
+load_identity(home, client_id, password) -> tuple[RSAPrivateKey, Roster]
+    # Loads the roster and the client's key file, and checks that the public half of the key
+    # equals the roster entry for client_id (design section 3). KeyFileError on any failure,
+    # including a missing or malformed roster and a key that does not match the roster.
+```
+
+## net.py (the state machines over TCP, design sections 4 and 6)
+
+```python
+@dataclass
+class RoundReport:
+    round_no: int
+    completed: bool                  # the server produced a sum
+    raw_sum: numpy.ndarray | None
+    received_updates: dict[int, numpy.ndarray]
+    abort_reason: str | None
+
+serve(server, listener, rounds, *, first_round=0, apply_results=True, timeout=TIMEOUT_SECONDS, on_event=None) -> list[RoundReport]
+run_client(client, sock, *, timeout=TIMEOUT_SECONDS, on_event=None) -> None
+open_listener(host="127.0.0.1", port=0) -> socket.socket      # bound and listening; port 0 picks a free port
+connect(host, port, timeout=TIMEOUT_SECONDS) -> socket.socket
+```
+
+- `serve` takes a listening socket. It accepts connections until five different clients have each sent `HELLO` with an id 1..5 (a connection whose first frame is not a valid `HELLO`, or that repeats an id, is closed and ignored). This waiting has no time limit. It then runs `rounds` rounds numbered `first_round`, `first_round + 1`, ...: it calls `server.start_round`, sends what the server returns, and passes every received frame to `server.handle(client_id, ...)`, sending the replies. If no frame arrives from any client for `timeout` seconds while a round is running, it calls `server.on_timeout()`. A connection that closes or sends a broken frame during a round counts as that client being missing: the server is told through `on_timeout()` and the round is aborted (design section 2: dropouts are not handled). After a completed round, if `apply_results` is true it calls `server.apply_result()`. After a round that was aborted it waits a short moment (about 0.2 s) and discards frames still in flight from that round before starting the next one. When all rounds are done it closes every connection and returns one `RoundReport` per round. It never raises because of what a client sends.
+- `run_client` takes a connected socket. It sends `HELLO`, then loops: while the client is `IDLE` it waits for a frame without a time limit (`recv_frame(sock, None)`); during a round it waits at most `timeout` seconds and calls `client.on_timeout()` if nothing arrives. Every frame goes to `client.handle`, and the replies are sent. It returns normally when the server closes the connection while the client is `IDLE`; if the connection breaks during a round the client aborts that round (`on_timeout()`) and returns. It never raises because of what the server sends.
+- `on_event`, if given, is called with one short line of text at each step worth showing (connection, round start, message received or sent with its type and size, abort with the local reason, result). It is for the demonstration output only; it must never receive key material, passwords or update values.
+- Both functions use only `wire.send_frame` / `wire.recv_frame` for the transport and make no protocol decision of their own.
+
+## demo.py and the scripts
+
+`demo.py` holds the logic; the files in `scripts/` are thin command-line wrappers that add `src/` to `sys.path`, parse arguments with `argparse`, read passwords, and call it.
+
+```python
+SCENARIOS: dict[str, Scenario]      # name -> settings
+@dataclass(frozen=True)
+class Scenario:
+    title: str
+    attack: str | None              # None, "suppression" or "learning_rate"
+    defence_a: bool
+    defence_b: bool
+
+@dataclass
+class ScenarioResult:
+    scenario: str
+    completed: bool
+    uploads: int                    # how many masked updates the server received
+    sum_equals_true_sum: bool | None        # None when there is no sum
+    sum_equals_target_update: bool | None   # at the attacked positions (suppression) or everywhere (learning_rate); None when there is no sum or no attack
+    reconstruction_error: float | None      # largest pixel error of the rebuilt image; None unless the attack worked
+    reconstructed: numpy.ndarray | None     # the rebuilt 784 values, when available
+
+run_scenario(name, home, passwords, *, target_id=1, python=sys.executable, timeout=60.0, echo=None) -> ScenarioResult
+render_image(x) -> str              # the 28x28 image as 28 lines of text, '#' where the value is at least 0.5, '.' elsewhere
+```
+
+- The scenario names are `honest`, `attack`, `attack-defence-a`, `attack-defence-b`, `attack-both`, `lr-attack`, `lr-attack-defence-a`, `lr-attack-defence-b`.
+- `run_scenario` starts SIX REAL PROCESSES: one server (`scripts/run_server.py`) and five clients (`scripts/run_client.py`), on a free local port. Each client gets its password through standard input, never through arguments or the environment (DS-4). The server process writes its sum, and each client process its encoded update, to files in a fresh temporary directory, which is the demonstration's stand-in for the test-only hook of design section 8; `run_scenario` reads them, makes the exact integer comparisons, and deletes the directory. `echo`, if given, receives each line the processes print.
+- `scripts/setup_keys.py [--home DIR] [--same-password] [--overwrite]`: asks for the five passwords with `getpass` (twice each, they must match), or once with `--same-password`; if standard input is not a terminal it reads them from it, one per line. Calls `create_keys`. Prints where the files were written, never a password or key.
+- `scripts/run_server.py --port N [--rounds 1] [--attack suppression|learning_rate] [--target N] [--no-fingerprints] [--seed 0] [--learning-rate 0.1] [--dump DIR]`: runs `net.serve`. With `--dump` it writes the raw sum of each completed round to `DIR/sum-round<R>.npy`.
+- `scripts/run_client.py --id N --port N [--host 127.0.0.1] [--home DIR] [--no-defence-a] [--no-defence-b] [--dump DIR]`: reads the password (getpass on a terminal, else one line from standard input), calls `load_identity`, builds the client with `data.default_sample(N)`, runs `net.run_client`. With `--dump` it writes the encoded update of each upload to `DIR/update-client<N>-round<R>.npy`. The dump options are demonstration instrumentation and say so in their help text.
+- `scripts/run_demo.py [--home DIR] [--same-password] [--scenario NAME ...] [--target N]`: asks for the passwords once, runs the chosen scenarios (default: `honest`, `attack`, `attack-defence-a`, `attack-defence-b`, `lr-attack`), and prints for each one a short plain summary: what the server sent, how many clients uploaded, whether the sum equals the true sum, whether it equals the target's update, and for a successful attack the rebuilt image next to the target's real image using `render_image`. It ends with a table of all scenarios and exits with status 0 only if every scenario gave the result the design expects (section 11).
+- Exit status of every script: 0 on success, 1 on a handled error with a one-line message (wrong password, missing key file, connection refused). No traceback for these.
