@@ -58,20 +58,26 @@ def flatten(W1, b1, W2, b2) -> np.ndarray:
 
 
 def unflatten(v: np.ndarray):
-    """Split a vector of shape (D,) back into (W1, b1, W2, b2)."""
+    """Split a vector of shape (D,) back into (W1, b1, W2, b2).
+
+    The parts are copies, so changing one of them does not change v.
+    """
     if v.shape != (D,):
         raise ValueError("vector has the wrong shape")
     end_W1 = N_HIDDEN * N_IN
     end_b1 = end_W1 + N_HIDDEN
     end_W2 = end_b1 + N_OUT * N_HIDDEN
     return (
-        v[:end_W1].reshape(N_HIDDEN, N_IN),
-        v[end_W1:end_b1],
-        v[end_b1:end_W2].reshape(N_OUT, N_HIDDEN),
-        v[end_W2:],
+        v[:end_W1].reshape(N_HIDDEN, N_IN).copy(),
+        v[end_W1:end_b1].copy(),
+        v[end_b1:end_W2].reshape(N_OUT, N_HIDDEN).copy(),
+        v[end_W2:].copy(),
     )
 
 
 def compute_update(W1, b1, W2, b2, learning_rate: float, x, label: int) -> np.ndarray:
     """Return the update u = -learning_rate * gradient as one vector (section 8)."""
-    return -learning_rate * flatten(*gradient(W1, b1, W2, b2, x, label))
+    # Weights sent by the server are finite but may be huge. A result that is not finite
+    # is rejected afterwards by encode_update, so the warning carries no information.
+    with np.errstate(over="ignore", invalid="ignore"):
+        return -learning_rate * flatten(*gradient(W1, b1, W2, b2, x, label))

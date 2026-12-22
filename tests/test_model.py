@@ -1,5 +1,7 @@
 """Tests of the model and the training step (design specification, sections 9 and 10)."""
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -252,3 +254,31 @@ def test_finite_weights_so_large_that_the_update_is_not_finite_end_in_an_error()
     assert not np.all(np.isfinite(u))
     with pytest.raises(ProtocolError):
         encode_update(u)
+
+
+def test_huge_weights_in_both_layers_give_no_warning_and_cannot_be_encoded():
+    """Sections 8 and 13: a non-finite update is stopped by the encoder, silently until then."""
+    W1 = np.full((32, 784), 1e200)
+    W2 = np.full((10, 32), 1e200)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        u = compute_update(W1, np.zeros(32), W2, np.zeros(10), 0.5, np.ones(784), LABEL)
+    with pytest.raises(ProtocolError):
+        encode_update(u)
+
+
+def test_huge_output_biases_of_alternating_sign_give_no_warning():
+    """Section 13: finite weights from the server must not cause numeric warnings."""
+    W1, b1, W2, _ = init_weights(1)
+    b2 = np.array([1.7e308, -1.7e308] * 5)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        compute_update(W1, b1, W2, b2, 0.5, sample(), LABEL)
+
+
+def test_unflatten_returns_copies_of_the_vector():
+    """Section 9: changing a weight array must not change the flat vector."""
+    v = np.zeros(params.D)
+    for array in unflatten(v):
+        array[...] = 1.0
+    assert not v.any()
