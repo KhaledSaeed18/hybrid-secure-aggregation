@@ -15,6 +15,7 @@ from secagg.errors import KeyFileError
 from secagg.identity import Roster, public_key_to_der
 
 IDS = (1, 2, 3, 4, 5)
+REPOSITORY = Path(__file__).resolve().parent.parent
 FILE_NAMES = {"client1.key", "client2.key", "client3.key", "client4.key", "client5.key",
               "roster.json"}
 
@@ -130,7 +131,7 @@ def test_create_keys_changes_nothing_when_all_files_exist(home_copy, password):
 def test_one_existing_target_file_stops_create_keys_before_it_writes(tmp_path, password, name):
     """Design section 3: nothing is written if any target file exists."""
     home = tmp_path / "home"
-    home.mkdir()
+    home.mkdir(mode=0o700)
     (home / name).write_bytes(b"already here")
     with pytest.raises(FileExistsError):
         enrol.create_keys(home, dict.fromkeys(IDS, password))
@@ -204,3 +205,37 @@ def test_a_valid_key_that_the_roster_does_not_name_is_a_key_file_error(
     shutil.copyfile(enrol.key_file_path(other, 3), enrol.key_file_path(home_copy, 3))
     with pytest.raises(KeyFileError):
         enrol.load_identity(home_copy, 3, password)
+
+
+@pytest.mark.parametrize("mode", [0o755, 0o750], ids=oct)
+def test_create_keys_refuses_a_home_that_others_can_access(tmp_path, password, mode):
+    """Interface, enrol.create_keys: no mode bit of group or others."""
+    home = tmp_path / "home"
+    home.mkdir()
+    home.chmod(mode)
+    with pytest.raises(ValueError):
+        enrol.create_keys(home, dict.fromkeys(IDS, password))
+    assert contents(home) == {}
+
+
+def test_create_keys_refuses_a_home_inside_the_repository(password):
+    """DS-4: key files never enter the repository."""
+    home = REPOSITORY / "tmp-keys-test"
+    assert not home.exists()
+    try:
+        with pytest.raises(ValueError):
+            enrol.create_keys(home, dict.fromkeys(IDS, password))
+        assert not home.exists()
+    finally:
+        # Only there if the check is missing; the test must not leave key files behind.
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def test_load_identity_refuses_a_home_that_others_can_access(home_copy, password):
+    """Interface, enrol.load_identity: a KeyFileError."""
+    home_copy.chmod(0o755)
+    try:
+        with pytest.raises(KeyFileError):
+            enrol.load_identity(home_copy, 1, password)
+    finally:
+        home_copy.chmod(0o700)

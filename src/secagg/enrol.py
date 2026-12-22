@@ -19,6 +19,7 @@ from secagg.params import CLIENT_IDS
 
 HOME_VARIABLE = "SECAGG_HOME"
 MIN_PASSWORD_LENGTH = 8
+PROJECT_ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
 def default_home() -> pathlib.Path:
@@ -39,12 +40,19 @@ def roster_path(home) -> pathlib.Path:
     return pathlib.Path(home) / "roster.json"
 
 
+def _open_to_others(home: pathlib.Path) -> bool:
+    """Say whether group or others have any access. Raises OSError if home is missing."""
+    return bool(home.stat().st_mode & 0o077)
+
+
 def create_keys(home, passwords: dict[int, str], *, overwrite: bool = False) -> Roster:
     """Generate five signing keys and write five encrypted key files and the roster.
 
-    Everything is checked before the first write. The files are then prepared in a
-    temporary directory and moved into place only when all six exist, so an error on the
-    way (a full disk, for example) does not leave a half-written set.
+    Everything is checked before the first write. The six files are then prepared in a
+    temporary directory inside `home`, so an error during preparation (a full disk, for
+    example) changes no existing file. After that they are moved into place one by one. Each
+    move is atomic, so no file is ever half written, but the six moves together are not: if
+    the program is stopped between two of them, old and new files are mixed.
     """
     home = pathlib.Path(home)
     if set(passwords) != set(CLIENT_IDS):
@@ -56,6 +64,12 @@ def create_keys(home, passwords: dict[int, str], *, overwrite: bool = False) -> 
         for target in targets:
             if target.exists():
                 raise FileExistsError(f"{target} already exists")
+    # DS-4: resolve() follows links, so a link cannot hide a place inside the repository.
+    if home.resolve().is_relative_to(PROJECT_ROOT):
+        raise ValueError("the key directory must be outside the source tree of this project")
+    # Refused and not repaired: the directory may be shared with others on purpose.
+    if home.exists() and _open_to_others(home):
+        raise ValueError(f"{home} is accessible by group or others; it must have mode 0700")
 
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     keys = {client_id: generate_signing_key() for client_id in CLIENT_IDS}
@@ -77,6 +91,9 @@ def load_identity(home, client_id: int, password: str) -> tuple[rsa.RSAPrivateKe
     if client_id not in CLIENT_IDS:
         raise KeyFileError("client id must be 1 to 5")
     try:
+        # Whoever can write to the directory could replace the roster, which we trust (DS-5).
+        if _open_to_others(pathlib.Path(home)):
+            raise KeyFileError("the key directory is accessible by group or others")
         roster = Roster.load(roster_path(home))
     except OSError as error:
         raise KeyFileError("cannot read the roster file") from error
