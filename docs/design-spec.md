@@ -34,14 +34,14 @@ All of these are fixed in the client code (`params.py`). **DS-1: no constant in 
 | Clip `C` | 16.0 | Bound on every element of an update (section 8) |
 | Model | 784 inputs, 32 hidden units (ReLU), 10 outputs (softmax). `D = 25,450` parameters | The smallest network that shows the attack |
 | Training | 1 step, 1 sample, loss = cross-entropy | |
-| Timeout | 10 s for each expected message, counted from `ROUND_START` | Dropouts are not handled: a missing message stops the round |
+| Timeout | 10 s for each expected message. There is no timeout while a client waits for `ROUND_START` | Dropouts are not handled: a missing message stops the round |
 
 The asymmetric parameters give about 128 bits of strength, which sets the strength of the protocol. AES-256 adds margin but does not raise it.
 
 Measured on a laptop: DH key generation and exchange 5 ms, RSA-3072 generation 0.2 s, PBKDF2 0.1 s, one mask vector under 1 ms. Performance is not a constraint.
 
 **Library facts (cryptography 51.0.1, NumPy 2.5.5):**
-- The group 15 prime is not shipped by name; it is a constant in `group15.py`, copied from RFC 3526 section 4. A test rebuilds it from the RFC's formula `p = 2^3072 - 2^3008 - 1 + 2^64 * (floor(2^2942 * pi) + 1690314)` and checks that `p` and `(p-1)/2` are prime.
+- The group 15 prime is not shipped by name; it is a constant in `group15.py`, the value published in RFC 3526 section 4. A test rebuilds it from the RFC's formula `p = 2^3072 - 2^3008 - 1 + 2^64 * (floor(2^2942 * pi) + 1690314)` and checks that `p` and `(p-1)/2` are prime.
 - Finite-field DH raises a `CryptographyDeprecationWarning`. It still works. **DS-2: exact library versions are pinned in `requirements.txt`** so a later release cannot remove it.
 - `exchange()` returns the shared secret as exactly 384 bytes (left-padded). The code asserts this length.
 - For this group the library picks a private exponent of about 275 bits, not 3072. This is normal for safe-prime groups (twice the security strength).
@@ -62,8 +62,8 @@ Measured on a laptop: DH key generation and exchange 5 ms, RSA-3072 generation 0
 | ciphertext and tag | rest | AES-256-GCM of the PKCS#8 DER private key (unencrypted inside) |
 
 - Key = PBKDF2(password as UTF-8, salt, iterations). Associated data = the first four fields (33 bytes), so the header cannot be changed without failing the tag.
-- `load_key_file(path, expected_id, password)` checks in this order: magic; `client id == expected_id`; iterations not below 600,000; then decryption. The caller then checks that the public half of the key equals the roster entry for `expected_id`.
-- A wrong password or any changed byte ends in one error, authentication failed, with no partial output. A file given to the wrong client is rejected by the id check before decryption.
+- `load_key_file(path, expected_id, password)` checks in this order: magic; `client id == expected_id`; iterations from 600,000 to 6,000,000; then decryption. The upper limit is needed because the count is used before the tag can be checked: without it a changed file could make loading run for minutes. The caller then checks that the public half of the key equals the roster entry for `expected_id`.
+- A wrong password, or a changed byte in the salt, nonce, ciphertext or tag, ends in one error, authentication failed, with no partial output. So does an iteration count changed within the allowed range. A changed magic or client id, and a file given to the wrong client, are rejected by the earlier checks before decryption.
 - **DS-4: key files and passwords never enter the repository.** Key files live in a directory outside the repository (default `~/.secagg/`), mode `0600`. `.gitignore` blocks key files as a second guard. Passwords are typed at a `getpass` prompt. `run_demo.py` asks for the five passwords and gives each one to its child process through standard input, never through command-line arguments or environment variables. Tests generate random passwords at run time.
 
 **Roster.** `roster.json` holds the five public keys (DER, base64) by client id. The setup script writes it; each client reads it from its own disk at start.
@@ -156,7 +156,7 @@ For client `i` and every other client `j`, with `lo = min(i,j)`, `hi = max(i,j)`
 2. `k = HKDF(input = s, no salt, info = "secagg/mask/v1" ‖ r ‖ lo ‖ hi ‖ flag ‖ [h_i], length 32)`.
    `flag` is 1 and `h_i` (32 bytes) is present when defence A is on; `flag` is 0 and `h_i` is absent when it is off.
 3. `m_ij` = the first `4 × D` bytes of the AES-256-CTR keystream under `k` (encrypt zeros, counter block zero), read as `D` unsigned 32-bit big-endian integers.
-4. `y_i = q_i + sum over j > i of m_ij - sum over j < i of m_ij`, all modulo 2^32.
+4. `y_i = q_i + sum over j > i of m_ij - sum over j < i of m_ij`, all modulo 2^32. Exactly four masks are required, one per other client; anything else is an error.
 
 - **DS-9: every mask key is used for one vector in one round.** This holds because DH keys are new in every round and the round number is in `info`. Reusing a mask across rounds would reveal the difference of two updates.
 - Both clients of a pair derive the same `k` only if they hold the same secret **and**, with defence A, the same fingerprint. Then `m_ij = m_ji` and the pair cancels in the sum.
