@@ -215,3 +215,11 @@ def test_the_sum_of_encoded_updates_equals_the_integer_sum_of_the_rounded_values
     for i in (0, 1, 100, 9999, params.D - 1):
         by_hand = sum(round(max(-16.0, min(16.0, float(u[i]))) * ONE) for u in updates)
         assert int(signed[i]) == by_hand
+
+
+@pytest.mark.parametrize("function", [to_signed, decode_sum])
+@pytest.mark.parametrize("dtype", [np.int64, np.uint64, np.float64])
+def test_decoding_refuses_a_sum_that_is_not_uint32(function, dtype):
+    """DS-14: a sum is a vector of 32-bit words."""
+    with pytest.raises(ValueError):
+        function(np.zeros(3, dtype=dtype))

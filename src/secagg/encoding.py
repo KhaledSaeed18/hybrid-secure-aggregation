@@ -23,6 +23,8 @@ def encode_update(u: np.ndarray) -> np.ndarray:
 
 def to_signed(q: np.ndarray) -> np.ndarray:
     """Read uint32 values as signed numbers in [-2^31, 2^31), returned as int64."""
+    if q.dtype != np.uint32:
+        raise ValueError("values must be uint32")
     values = q.astype(np.int64)
     return np.where(values >= MODULUS // 2, values - MODULUS, values)
 
@@ -48,6 +50,6 @@ def decode_sum(s: np.ndarray) -> np.ndarray:
     """Turn a uint32 sum back into float64.
 
     The result is exact because the true sum always fits in the signed 32-bit
-    range (section 8, bound).
+    range (section 8, bound). to_signed rejects any type other than uint32.
     """
     return to_signed(s) / SCALE
