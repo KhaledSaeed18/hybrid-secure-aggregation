@@ -3,6 +3,7 @@
 Everything runs on 127.0.0.1. The server and each client run in their own thread.
 """
 import contextlib
+import errno
 import random
 import select
 import socket
@@ -390,6 +391,29 @@ def test_five_clients_run_a_round_after_forty_silent_connections_have_gone(make_
     outcomes = finish(server_task)
     for task in client_tasks:
         finish(task, 10)
+    assert outcomes[0].completed is True
+
+
+def test_a_failing_accept_does_not_keep_the_processor_busy(make_clients, sockets, monkeypatch):
+    """With no file descriptor left, the connection stays in the queue and accept fails again."""
+    failures = 0
+    real_accept = net._accept
+
+    class FullListener:
+        def accept(self):
+            raise OSError(errno.EMFILE, "Too many open files")
+
+    def failing_accept(listener):
+        nonlocal failures
+        if time.monotonic() < until:
+            failures += 1
+            return real_accept(FullListener())
+        return real_accept(listener)
+
+    until = time.monotonic() + 1
+    monkeypatch.setattr(net, "_accept", failing_accept)
+    outcomes = play(honest_server(), make_clients(), sockets)
+    assert 1 <= failures <= 50
     assert outcomes[0].completed is True
 
 

@@ -28,6 +28,7 @@ from secagg.wire import MsgType, pack_id, recv_frame, send_frame
 
 DISCARD_SECONDS = 0.2  # how long to wait for late frames of an aborted round
 MIN_READ_SECONDS = 0.1  # for a frame whose first byte arrived just before the deadline
+ACCEPT_PAUSE_SECONDS = 0.05  # after a failed accept, which may fail again at once
 MAX_SILENT = 32        # connections without a HELLO; more would only use up open files
 
 
@@ -221,6 +222,9 @@ def _accept(listener) -> socket.socket | None:
     try:
         sock, _ = listener.accept()
     except OSError:
+        # With no file descriptor left the connection stays in the queue, and the selector
+        # would report it again without end.
+        time.sleep(ACCEPT_PAUSE_SECONDS)
         return None
     try:
         _send_at_once(sock)
