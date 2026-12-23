@@ -2,6 +2,7 @@
 
 import base64
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
@@ -15,6 +16,14 @@ ROSTER_VERSION = 1
 def generate_signing_key() -> rsa.RSAPrivateKey:
     """Create a new RSA-3072 key: about 128-bit strength, matching the DH group (section 2)."""
     return rsa.generate_private_key(public_exponent=RSA_PUBLIC_EXPONENT, key_size=RSA_BITS)
+
+
+def generate_signing_keys(party_ids) -> dict[int, rsa.RSAPrivateKey]:
+    """Create one new key for each id. They are made side by side, because each takes long."""
+    party_ids = list(party_ids)
+    with ThreadPoolExecutor(len(party_ids)) as pool:
+        futures = {party_id: pool.submit(generate_signing_key) for party_id in party_ids}
+    return {party_id: future.result() for party_id, future in futures.items()}
 
 
 def _pss() -> padding.PSS:

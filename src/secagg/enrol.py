@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from secagg.errors import KeyFileError
 from secagg.identity import (
     Roster,
-    generate_signing_key,
+    generate_signing_keys,
     public_key_from_der,
     public_key_to_der,
 )
@@ -82,10 +82,9 @@ def create_keys(home, passwords: dict[int, str], *, overwrite: bool = False) -> 
     _check_setup(home, passwords, [] if overwrite else targets)
 
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
-    keys = {client_id: generate_signing_key() for client_id in CLIENT_IDS}
-    roster = Roster({client_id: key.public_key() for client_id, key in keys.items()})
+    keys = generate_signing_keys(passwords)
+    roster = Roster({client_id: keys[client_id].public_key() for client_id in CLIENT_IDS})
     if with_server:
-        keys[SERVER_ID] = generate_signing_key()
         server_public = public_key_to_der(keys[SERVER_ID].public_key())
         # As in the roster: a party with the same key could sign for the other one.
         if any(server_public == public_key_to_der(roster.public_key(i)) for i in CLIENT_IDS):

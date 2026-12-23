@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from secagg import trace
+from secagg import identity, trace
 from secagg.identity import generate_signing_key
 from secagg.params import D
 from secagg.trace import Step, format_steps, group_steps, steps_to_svg, traced_round
@@ -222,7 +222,7 @@ def test_the_keys_are_made_side_by_side(monkeypatch):
         together.wait()  # raises unless all six are being made at the same time
         return generate_signing_key()
 
-    monkeypatch.setattr(trace, "generate_signing_key", generate)
+    monkeypatch.setattr(identity, "generate_signing_key", generate)
     outcome, _ = trace.traced_round("honest-signed")
     assert outcome.completed is True
 

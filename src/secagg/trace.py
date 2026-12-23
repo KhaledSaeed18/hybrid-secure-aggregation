@@ -4,7 +4,6 @@ This is a tool for looking, not part of the protocol. It shows only the names, d
 and sizes of messages, and never what is in them.
 """
 
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from itertools import groupby
 from xml.sax.saxutils import escape
@@ -15,7 +14,7 @@ from secagg.attack import build_server
 from secagg.client import Client
 from secagg.data import default_sample
 from secagg.evidence import verify_evidence
-from secagg.identity import Roster, generate_signing_key
+from secagg.identity import Roster, generate_signing_keys
 from secagg.local import SERVER, RoundOutcome, client_name, run_round
 from secagg.model import init_weights
 from secagg.params import CLIENT_IDS, N_CLIENTS, ROUNDMSG_BYTES, SERVER_ID
@@ -119,11 +118,7 @@ def _make_parties(
 
     Their keys are new and exist only in memory, so no key file and no password is needed.
     """
-    party_ids = (*CLIENT_IDS, SERVER_ID) if settings.signed else CLIENT_IDS
-    # Side by side, because making the keys takes far longer than the round itself.
-    with ThreadPoolExecutor(len(party_ids)) as pool:
-        futures = {party_id: pool.submit(generate_signing_key) for party_id in party_ids}
-    keys = {party_id: future.result() for party_id, future in futures.items()}
+    keys = generate_signing_keys((*CLIENT_IDS, SERVER_ID) if settings.signed else CLIENT_IDS)
     signing_key = keys.pop(SERVER_ID, None)
     roster = Roster({client_id: key.public_key() for client_id, key in keys.items()})
     server_key = signing_key.public_key() if settings.signed else None

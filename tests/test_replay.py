@@ -4,8 +4,8 @@ import json
 import numpy as np
 import pytest
 
+from secagg import identity
 from secagg import replay as replay_module
-from secagg import trace
 from secagg.data import default_sample
 from secagg.identity import generate_signing_key
 from secagg.replay import NOTES, RIGGED_NOTE, catalogue, replay
@@ -27,7 +27,7 @@ def run_of():
         if name not in results:
             with pytest.MonkeyPatch.context() as patch:
                 supply = iter(keys)
-                patch.setattr(trace, "generate_signing_key", lambda: next(supply))
+                patch.setattr(identity, "generate_signing_key", lambda: next(supply))
                 results[name] = replay(name, TARGET)
         return results[name]
 
