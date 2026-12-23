@@ -542,7 +542,7 @@ Status 403 with `{"error": ...}` for a foreign `Host` or another site, 404 for a
 
 ## scripts/build_site.py
 
-`scripts/build_site.py DIRECTORY`: `record_site` with today's date, about one to two minutes. Status 1 with a one-line message if the directory exists or a round is wrong. `.github/workflows/site.yml` runs it for every push to the main branch and publishes the result with GitHub Pages.
+`scripts/build_site.py DIRECTORY`: `record_site` with today's date, about one minute. Status 1 with a one-line message if the directory exists or a round is wrong. `.github/workflows/site.yml` runs it for every push to the main branch and publishes the result with GitHub Pages.
 
 # Module Interfaces: Dropout Recovery
 
