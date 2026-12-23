@@ -4,7 +4,7 @@ A pairwise-masking secure aggregation protocol built from standard cryptographic
 
 **Author:** Khaled Saeed ([@KhaledSaeed18](https://github.com/KhaledSaeed18))
 
-> **Status:** the protocol, the attack and both defences work and are tested, in one process and as six real processes over local sockets. Two optional extensions are included: evidence against the server, and dropout recovery. A [web site](https://khaledsaeed18.github.io/hybrid-secure-aggregation/) explains the project and shows every scenario step by step.
+> **Status:** the protocol, the attack and both defences work and are tested, in one process and as six real processes over local sockets. Two optional extensions are included: evidence against the server, and dropout recovery. A [web site](https://secagg.khaledsaeed.tech/) explains the project and shows every scenario step by step.
 
 ## What it is
 
@@ -103,7 +103,7 @@ Add `--attack suppression --target 1` to the server for an attacked round, and `
 
 ## The web site and its simulation
 
-**[The web site](https://khaledsaeed18.github.io/hybrid-secure-aggregation/)** explains the project and has a simulation of all 18 scenarios. It shows recordings of real rounds, made with the code of this repository. This starts the same site on your own computer, where every round is new:
+**[secagg.khaledsaeed.tech](https://secagg.khaledsaeed.tech/)** explains the project and has a simulation of all 18 scenarios. It shows recordings of real rounds, made with the code of this repository. This starts the same site on your own computer, where every round is new:
 
 ```bash
 .venv/bin/python scripts/run_web.py --open
