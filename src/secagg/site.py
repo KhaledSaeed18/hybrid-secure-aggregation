@@ -13,6 +13,7 @@ from secagg.replay import catalogue, replay
 from secagg.scenarios import SCENARIOS
 
 PAGE_DIRECTORY = pathlib.Path(__file__).resolve().parent / "page"
+LICENCES = ("icons-license.txt", "familjen-grotesk-license.txt")
 _TEXT = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
 INDEX = "rounds/index.json"
 
@@ -21,7 +22,16 @@ FILES = {name: f"{_TEXT[pathlib.Path(name).suffix]}; charset=utf-8" for name in 
     "index.html", "home.css", "home.js",
     "simulation.html", "simulation.css", "simulation.js",
     "style.css", "dom.js", "round.js", "rounds.js", "stage.js",
-)} | {"icons.svg": "image/svg+xml", "favicon.svg": "image/svg+xml"}
+)} | {
+    "icons.svg": "image/svg+xml",
+    "favicon.svg": "image/svg+xml",
+    "favicon.ico": "image/x-icon",
+    "apple-touch-icon.png": "image/png",
+    "familjen-grotesk.woff2": "font/woff2",
+    "sum.webp": "image/webp",
+    "masked.webp": "image/webp",
+    "social.jpg": "image/jpeg",  # for the previews of other sites that link here
+}
 
 # Every round that can be asked for: its name, the scenario and the attacked client. Without an
 # attack there is no such client, and one round is enough.
@@ -47,7 +57,7 @@ def record_site(directory: pathlib.Path, recorded: str) -> None:
     if wrong:
         raise ValueError(f"not as the design predicts: {', '.join(wrong)}")
     directory.mkdir(parents=True)
-    for name in (*FILES, "icons-license.txt"):
+    for name in (*FILES, *LICENCES):
         shutil.copyfile(PAGE_DIRECTORY / name, directory / name)
     (directory / "rounds").mkdir()
     for name, answer in {INDEX: index(recorded), **rounds}.items():

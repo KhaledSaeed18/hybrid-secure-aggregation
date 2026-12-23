@@ -64,7 +64,7 @@ main {
 }
 #speed { padding: 0.1rem 0.5rem; color: var(--quiet); font-size: 0.85rem; }
 
-#stage { display: block; width: 100%; max-height: calc(100vh - 15rem); min-height: 20rem; }
+#stage { display: block; width: 100%; max-height: calc(100vh - 15.75rem); min-height: 20rem; }
 
 #steps { flex: 1; margin: 0 0 0.75rem; padding: 0; list-style: none; }
 #steps button {

@@ -1,7 +1,7 @@
 /* The first page. style.css comes first. */
 
-main, footer { max-width: 63rem; padding: 0 1.5rem; }
-main { padding-top: 3rem; }
+nav, main, footer div { max-width: 73rem; margin-inline: auto; padding-inline: 1.5rem; }
+main { padding-top: 1.5rem; }
 p, li, dd { font-size: 1.125rem; line-height: 1.55; }
 p, ul, dl { max-width: 44rem; margin: 0 0 1rem; }
 a { color: var(--good); text-underline-offset: 0.2em; }
@@ -11,16 +11,34 @@ a.button:not(.strong) { color: var(--ink); }
 a.strong, a.strong:hover { color: var(--paper); }
 
 h1 {
-  max-width: 16ch;
-  margin: 0 0 1.25rem;
-  font-size: clamp(2.25rem, 6vw, 4rem);
-  font-weight: 700;
-  letter-spacing: -0.025em;
-  line-height: 1.05;
+  max-width: 13ch;
+  margin: 0 0 1.5rem;
+  font-size: clamp(2.75rem, 6.4vw, 5rem);
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 0.98;
 }
-h2 { margin: 0 0 0.75rem; font-size: 1.75rem; letter-spacing: -0.015em; line-height: 1.2; }
-h3 { margin: 0; font-size: 1.125rem; line-height: 1.35; }
-section { margin-top: 4.5rem; }
+h2 {
+  max-width: 24ch;
+  margin: 0 0 1rem;
+  font-size: clamp(1.75rem, 3.4vw, 2.5rem);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.08;
+  text-wrap: balance;
+}
+h3 { margin: 0; font-size: 1.2rem; font-weight: 600; line-height: 1.3; }
+section { margin-top: 6.5rem; }
+
+/* The opening: the words, and the logo as an object */
+
+header {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 2rem;
+}
+header img { display: block; width: 100%; height: auto; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1.75rem; }
 .quiet, figcaption { color: var(--quiet); font-size: 1rem; }
 
@@ -59,7 +77,8 @@ figcaption { max-width: 44rem; margin-top: 0.75rem; }
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0 2.5rem;
   margin: 2rem 0;
-  padding: 1.5rem;
+  padding: 2rem;
+  border-radius: 4px;
   background: var(--server-side);
 }
 #outcomes article { display: grid; grid-template-rows: subgrid; grid-row: span 4; }
@@ -100,12 +119,32 @@ dl { max-width: 52rem; }
 ul { padding-left: 1.25rem; }
 li + li { margin-top: 0.5rem; }
 
-footer { margin-top: 5rem; padding-bottom: 2rem; }
-footer p { color: var(--quiet); font-size: 1rem; }
+/* The end: the same bars, slid by their masks */
+
+footer {
+  margin-top: 7rem;
+  color: var(--paper);
+  background: var(--night) url("masked.webp") right center / auto 100% no-repeat;
+}
+footer div { display: grid; align-content: space-between; min-height: 24rem; padding-block: 3rem 2rem; }
+footer .claim {
+  max-width: 17ch;
+  text-wrap: balance;
+  font-size: clamp(1.75rem, 3.4vw, 2.5rem);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.08;
+}
+footer p { margin: 0; font-size: 1rem; }
+footer a, footer a:hover { color: var(--mint); }
 
 @media (max-width: 48rem) {
-  main { padding-top: 1.75rem; }
-  section { margin-top: 3.25rem; }
+  main { padding-top: 1rem; }
+  section { margin-top: 4.5rem; }
+  header { grid-template-columns: minmax(0, 1fr); }
+  header img { max-width: 24rem; margin-inline: auto; }
+  footer { background-position: right bottom; background-size: auto 17rem; }
+  footer div { align-content: start; gap: 1rem; padding-block: 2.5rem 18rem; }
   #outcomes { grid-template-columns: minmax(0, 1fr); gap: 2.5rem; }
   #outcomes article { display: block; }
   #masks { font-size: 1rem; }

@@ -1,3 +1,5 @@
+[![secagg: a server that can add, but not read](docs/brand/banner.jpg)](https://secagg.khaledsaeed.tech/)
+
 # Hybrid Secure Aggregation for Federated Learning with a Guard Against Model Inconsistency
 
 A pairwise-masking secure aggregation protocol built from standard cryptographic primitives, a published attack against it, and two defences.
@@ -115,7 +117,7 @@ The simulation shows any scenario step by step: the messages, what each client u
 
 The arrow keys move one step, the space bar plays and pauses, and End jumps to the result. Pointing at a client shows its four masks. `scripts/build_site.py DIRECTORY` records all rounds and writes the site as plain files. A workflow does this for every push and publishes the result.
 
-The icons are from [Lucide](https://lucide.dev) (ISC licence, `src/secagg/page/icons-license.txt`).
+The icons are from [Lucide](https://lucide.dev) (ISC licence, `src/secagg/page/icons-license.txt`). The typeface is [Familjen Grotesk](https://github.com/Familjen-Sthlm/Familjen-Grotesk) (SIL Open Font License, `src/secagg/page/familjen-grotesk-license.txt`).
 
 ## Evidence against the server
 
@@ -170,10 +172,11 @@ It runs the server and the five clients for 20 honest rounds with both defences 
 
 ```
 src/secagg/    the protocol code
-tests/         2,670 tests, about one file per module, plus fuzz, hostile-peer and property suites
+tests/         2,680 tests, about one file per module, plus fuzz, hostile-peer and property suites
 scripts/       key setup, the server, the client, the demonstration, training,
                the evidence check, the round view, the web site
-docs/          the protocol design, the security properties, and the module interfaces
+docs/          the protocol design, the security properties, the module interfaces,
+               and the logo and colours (docs/brand/)
 ```
 
 ## Keys and secrets

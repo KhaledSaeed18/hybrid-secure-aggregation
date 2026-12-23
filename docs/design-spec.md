@@ -395,7 +395,7 @@ The site has two pages. The first one explains the project. The second one is th
 - It answers only requests whose `Host` is its own address, so that a web site cannot reach it through a name that it points to 127.0.0.1 (DNS rebinding). A request that the browser marks as coming from another site is refused.
 - It knows a fixed list of paths, one for each file and one for each round (a scenario with an attacked client), and never turns a path of a request into a file name. It accepts GET only and reads no parameters.
 - One round runs at a time.
-- The pages load nothing from the internet, and a content security policy forbids inline scripts and every other origin.
+- The pages load nothing from the internet, not even their typeface, and a content security policy forbids inline scripts and every other origin.
 
 **DS-27: the public site is a recording.** It consists of plain files, and no program of this project runs behind it. So there is nothing on it to attack that could reach a key, and nothing that a visitor sends is processed.
 
@@ -405,7 +405,7 @@ The site has two pages. The first one explains the project. The second one is th
 - The site is built from the public repository after every change of its main branch, so it always shows the present code.
 - A static host sends no headers of its own choice. The pages therefore carry the content security policy themselves as well.
 
-**How the simulation is built.** Small script files without a framework: `dom.js` (helpers), `rounds.js` (asks for rounds), `round.js` (one round and how far the reader has come), `stage.js` (the picture) and `simulation.js` (controls and words). The first page has its own `home.js` and uses the same picture. The picture is always computed from the round and the position alone, so every step can be reached from every other one, forwards and backwards. Movements only decorate a step: stopping one, or switching movement off in the system settings, never changes what is shown in the end. While the controls name another scenario than the picture, the picture is dimmed and locked. The icons are copies from the open-source set Lucide, stored in `icons.svg` with their licence beside them.
+**How the simulation is built.** Small script files without a framework: `dom.js` (helpers), `rounds.js` (asks for rounds), `round.js` (one round and how far the reader has come), `stage.js` (the picture) and `simulation.js` (controls and words). The first page has its own `home.js` and uses the same picture. The picture is always computed from the round and the position alone, so every step can be reached from every other one, forwards and backwards. Movements only decorate a step: stopping one, or switching movement off in the system settings, never changes what is shown in the end. While the controls name another scenario than the picture, the picture is dimmed and locked. The icons are copies from the open-source set Lucide, stored in `icons.svg` with their licence beside them. The typeface is a file of the site as well. The logo, the colours and their meaning are described in [docs/brand/README.md](brand/README.md).
 
 It uses no TLS and no login: whoever can use this computer's loopback address can see the demonstration, which holds no secret.
 

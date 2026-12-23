@@ -3,10 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
-  <title>Secure aggregation: a server that can add, but not read</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>secagg: a server that can add, but not read</title>
   <meta name="description" content="Secure aggregation for federated learning, built from standard cryptography, broken with a published attack, and defended. With a simulation of every message.">
+  <meta name="theme-color" content="#2f7550">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="secagg">
+  <meta property="og:title" content="A server that can add, but not read">
+  <meta property="og:description" content="Secure aggregation for federated learning, built from standard cryptography, broken with a published attack, and defended.">
+  <meta property="og:url" content="https://secagg.khaledsaeed.tech/">
+  <meta property="og:image" content="https://secagg.khaledsaeed.tech/social.jpg">
+  <meta property="og:image:alt" content="Five green glass bars that together read as a sum sign">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="favicon.ico" sizes="32x32">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="preload" href="familjen-grotesk.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="home.css">
   <link rel="modulepreload" href="dom.js">
@@ -17,6 +29,16 @@
 </head>
 <body>
   <nav aria-label="Pages">
+    <a class="logo" href="./" aria-label="secagg, overview">
+      <svg viewBox="0 0 131.8 30" aria-hidden="true">
+        <path d="M0 0L26 0L26 4L4 4Z"/>
+        <path d="M6 6L16 6L20 10L10 10Z"/>
+        <path d="M12 12L22 12L24 14L22 16L12 16L14 14Z"/>
+        <path d="M10 18L20 18L16 22L6 22Z"/>
+        <path d="M4 24L26 24L26 28L0 28Z"/>
+        <path class="word" d="M41.31 22.4Q38.7 22.4 37.13 21.57Q35.56 20.73 34.83 19.45Q34.1 18.18 33.99 16.88H37.94Q38.07 17.59 38.51 18.18Q38.94 18.78 39.69 19.12Q40.43 19.46 41.5 19.46Q42.8 19.46 43.39 19Q43.97 18.54 43.97 17.81Q43.97 17.14 43.44 16.68Q42.91 16.22 41.73 15.84L39.81 15.2Q38.44 14.72 37.28 14.14Q36.13 13.57 35.44 12.67Q34.74 11.77 34.74 10.34Q34.74 8.22 36.35 6.91Q37.95 5.6 40.89 5.6Q43.01 5.6 44.36 6.26Q45.71 6.93 46.4 8.03Q47.09 9.14 47.19 10.48H43.4Q43.27 9.51 42.6 8.96Q41.93 8.4 40.73 8.4Q39.66 8.4 39.12 8.82Q38.59 9.24 38.59 9.96Q38.59 10.68 39.16 11.15Q39.73 11.62 40.89 12.01L42.81 12.62Q44.18 13.06 45.32 13.63Q46.46 14.2 47.14 15.12Q47.82 16.03 47.82 17.48Q47.82 19.69 46.15 21.05Q44.48 22.4 41.31 22.4ZM56.43 22.4Q52.68 22.4 50.71 20.13Q48.75 17.86 48.75 13.98Q48.75 11.38 49.63 9.51Q50.51 7.64 52.22 6.62Q53.92 5.6 56.38 5.6Q59.92 5.6 61.8 7.76Q63.69 9.91 63.69 14.08V14.98H52.78Q52.92 17.05 53.86 18.25Q54.8 19.45 56.44 19.45Q57.72 19.45 58.5 18.69Q59.29 17.93 59.55 16.88H63.48Q63.23 18.37 62.4 19.62Q61.58 20.87 60.11 21.63Q58.63 22.4 56.43 22.4ZM52.79 12.34H59.65Q59.55 10.46 58.72 9.43Q57.89 8.41 56.36 8.41Q54.84 8.41 53.92 9.39Q53 10.38 52.79 12.34ZM72.31 22.4Q68.63 22.4 66.71 20.13Q64.79 17.86 64.79 14Q64.79 9.95 66.82 7.77Q68.85 5.6 72.36 5.6Q75.48 5.6 77.28 7.26Q79.09 8.93 79.44 11.83H75.35Q75.16 10.24 74.39 9.4Q73.62 8.55 72.39 8.55Q70.77 8.55 69.92 9.97Q69.08 11.39 69.08 14Q69.08 16.61 69.91 18.03Q70.75 19.45 72.37 19.45Q73.62 19.45 74.39 18.59Q75.16 17.73 75.35 16.17H79.44Q79.06 19.03 77.24 20.71Q75.43 22.4 72.31 22.4ZM87.01 22.33Q84.79 22.33 83.35 21.25Q81.91 20.18 81.21 18.29Q80.51 16.4 80.51 13.98Q80.51 11.49 81.22 9.62Q81.94 7.75 83.38 6.71Q84.82 5.67 86.99 5.67Q88.69 5.67 89.77 6.34Q90.85 7 91.39 8.08H92.03V6H95.85V22H92.03V19.92H91.39Q90.85 20.93 89.78 21.63Q88.71 22.33 87.01 22.33ZM88.05 19.37Q89.73 19.37 90.73 17.91Q91.72 16.46 91.72 14Q91.72 11.52 90.73 10.07Q89.73 8.63 88.05 8.63Q86.53 8.63 85.66 9.98Q84.8 11.33 84.8 14Q84.8 16.67 85.66 18.02Q86.53 19.37 88.05 19.37ZM105.85 27.73Q103.68 27.73 102.33 27.2Q100.98 26.67 100.25 25.86Q99.51 25.05 99.21 24.2Q98.9 23.36 98.84 22.7H102.89Q103.03 23.49 103.67 24.14Q104.31 24.79 105.82 24.79Q107.51 24.79 108.36 23.8Q109.22 22.82 109.22 20.96V19.08H108.58Q108.2 20.22 107.18 20.88Q106.17 21.54 104.5 21.54Q101.4 21.54 99.75 19.37Q98.1 17.19 98.1 13.55Q98.1 11.21 98.83 9.41Q99.55 7.62 100.99 6.61Q102.43 5.6 104.56 5.6Q106.24 5.6 107.24 6.24Q108.24 6.88 108.72 7.94H109.36V6H113.18V20.84Q113.18 24.13 111.37 25.93Q109.57 27.73 105.85 27.73ZM105.57 18.58Q107.2 18.58 108.13 17.21Q109.05 15.85 109.05 13.56Q109.05 11.26 108.12 9.91Q107.2 8.56 105.57 8.56Q104.06 8.56 103.17 9.82Q102.29 11.07 102.29 13.56Q102.29 16.09 103.17 17.33Q104.05 18.58 105.57 18.58ZM123.17 27.73Q121 27.73 119.65 27.2Q118.3 26.67 117.57 25.86Q116.83 25.05 116.53 24.2Q116.23 23.36 116.17 22.7H120.21Q120.35 23.49 120.99 24.14Q121.64 24.79 123.14 24.79Q124.83 24.79 125.68 23.8Q126.54 22.82 126.54 20.96V19.08H125.9Q125.52 20.22 124.5 20.88Q123.49 21.54 121.82 21.54Q118.72 21.54 117.07 19.37Q115.42 17.19 115.42 13.55Q115.42 11.21 116.15 9.41Q116.87 7.62 118.31 6.61Q119.75 5.6 121.89 5.6Q123.56 5.6 124.56 6.24Q125.56 6.88 126.04 7.94H126.68V6H130.5V20.84Q130.5 24.13 128.7 25.93Q126.89 27.73 123.17 27.73ZM122.89 18.58Q124.53 18.58 125.45 17.21Q126.37 15.85 126.37 13.56Q126.37 11.26 125.45 9.91Q124.52 8.56 122.9 8.56Q121.38 8.56 120.49 9.82Q119.61 11.07 119.61 13.56Q119.61 16.09 120.49 17.33Q121.38 18.58 122.89 18.58Z"/>
+      </svg>
+    </a>
     <a href="./" aria-current="page">Overview</a>
     <a href="simulation.html">Simulation</a>
     <a href="https://github.com/KhaledSaeed18/hybrid-secure-aggregation">Code</a>
@@ -24,13 +46,16 @@
 
   <main>
     <header>
-      <h1>A server that can add, but not read</h1>
-      <p>In federated learning, many parties train one model without handing over their data. But the updates they send instead can still give that data away.</p>
-      <p>This project lets a server learn the sum of five private updates and nothing about any single one. Then it plays the dishonest server, breaks its own protocol with a published attack, and defends it.</p>
-      <p class="actions">
-        <a class="button strong" href="simulation.html"><svg class="icon" aria-hidden="true"><use href="#icon-play"/></svg>Open the simulation</a>
-        <a class="button" href="https://github.com/KhaledSaeed18/hybrid-secure-aggregation"><svg class="icon" aria-hidden="true"><use href="#icon-code-xml"/></svg>See the code</a>
-      </p>
+      <div>
+        <h1>A server that can add, but not read</h1>
+        <p>In federated learning, many parties train one model without handing over their data. But the updates they send instead can still give that data away.</p>
+        <p>This project lets a server learn the sum of five private updates and nothing about any single one. Then it plays the dishonest server, breaks its own protocol with a published attack, and defends it.</p>
+        <p class="actions">
+          <a class="button strong" href="simulation.html"><svg class="icon" aria-hidden="true"><use href="#icon-play"/></svg>Open the simulation</a>
+          <a class="button" href="https://github.com/KhaledSaeed18/hybrid-secure-aggregation"><svg class="icon" aria-hidden="true"><use href="#icon-code-xml"/></svg>See the code</a>
+        </p>
+      </div>
+      <img src="sum.webp" width="1000" height="1000" alt="Five separate bars of green glass, one above the other. Together they read as a sum sign.">
     </header>
 
     <figure id="round">
@@ -121,7 +146,10 @@
   </main>
 
   <footer>
-    <p>Made by <a href="https://github.com/KhaledSaeed18">Khaled Saeed</a>. Icons from <a href="https://lucide.dev">Lucide</a>.</p>
+    <div>
+      <p class="claim">Five parts. Only their sum can be read.</p>
+      <p>Made by <a href="https://github.com/KhaledSaeed18">Khaled Saeed</a>. Icons from <a href="https://lucide.dev">Lucide</a>, type in <a href="https://github.com/Familjen-Sthlm/Familjen-Grotesk">Familjen Grotesk</a>.</p>
+    </div>
   </footer>
 </body>
 </html>

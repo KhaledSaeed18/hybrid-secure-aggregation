@@ -1,15 +1,25 @@
-/* What both pages share: colours, type, icons, buttons, the bar at the top, the drawing. */
+/* What both pages share: colours, type, icons, buttons, the bar at the top, the drawing.
+   The colours and the logo are explained in docs/brand/README.md. */
+
+@font-face {
+  font-family: "Familjen Grotesk";
+  src: url("familjen-grotesk.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
 
 :root {
   --ink: #17261e;
   --quiet: #55665c;
   --paper: #ffffff;
-  --client-side: #e6f2ea;
+  --client-side: #e0f0e6;
   --server-side: #eceef3;
   --line: #a9bdb1;
   --good: #2f7550;
   --good-dark: #235c3e;
   --bad: #a3246a;   /* also told by words and by the dashes, never by the colour alone */
+  --night: #041e13;
+  --mint: #9fddb8;
 }
 
 * { box-sizing: border-box; }
@@ -18,7 +28,7 @@ body {
   margin: 0;
   color: var(--ink);
   background: var(--paper);
-  font: 1rem/1.45 "Avenir Next", "Segoe UI", "Helvetica Neue", sans-serif;
+  font: 1rem/1.45 "Familjen Grotesk", "Avenir Next", "Segoe UI", sans-serif;
 }
 
 /* The icons. They take the colour and the size of the words next to them. */
@@ -72,12 +82,30 @@ nav {
   display: flex;
   align-items: center;
   gap: 1.5rem;
-  padding: 0.5rem 1.5rem;
-  border-bottom: 1px solid var(--line);
+  padding: 0.75rem 1.5rem;
 }
 nav a { color: var(--quiet); text-decoration: none; }
 nav a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 0.25em; }
 nav a[aria-current] { color: var(--ink); font-weight: 600; }
+
+/* The logo: five bars, one for each client. Each bar is slid by a mask, and the masks add up to
+   zero. When they cancel, the bars read as a sum sign. */
+
+nav .logo, nav .logo:hover { display: flex; margin-right: 0.75rem; color: var(--good); }
+.logo svg { display: block; width: auto; height: 1.9rem; overflow: visible; fill: currentColor; }
+.logo .word { fill: var(--ink); }
+.logo path { transition: transform 0.45s cubic-bezier(0.3, 0, 0.1, 1); }
+.logo:hover path:nth-child(1) { transform: translateX(-5px); }
+.logo:hover path:nth-child(2) { transform: translateX(8px); }
+.logo:hover path:nth-child(3) { transform: translateX(-6px); }
+.logo:hover path:nth-child(4) { transform: translateX(7px); }
+.logo:hover path:nth-child(5) { transform: translateX(-4px); }
+
+@media (max-width: 30rem) {
+  nav { gap: 0.9rem; }
+  nav .logo, nav .logo:hover { margin-right: 0; }
+  .logo svg { height: 1.5rem; }
+}
 
 /* The drawing. Its sizes are in the units of the viewBox. */
 

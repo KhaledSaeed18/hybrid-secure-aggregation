@@ -12,13 +12,15 @@ from secagg import site
 from secagg.params import CLIENT_IDS, D
 from secagg.replay import catalogue
 from secagg.scenarios import SCENARIOS
-from secagg.site import FILES, INDEX, PAGE_DIRECTORY, ROUNDS, index, record_site
+from secagg.site import FILES, INDEX, LICENCES, PAGE_DIRECTORY, ROUNDS, index, record_site
 from secagg.webserver import HEADERS
 from secagg.wire import MsgType
 
 REPOSITORY = Path(__file__).resolve().parent.parent
 PAGES = ("index.html", "simulation.html")
 GITHUB = "https://github.com/KhaledSaeed18"
+ADDRESS = "https://secagg.khaledsaeed.tech/"
+TEXT_FILES = [name for name, kind in FILES.items() if kind.startswith(("text/", "image/svg"))]
 
 
 def page_file(name):
@@ -60,7 +62,7 @@ def test_the_recording_is_the_whole_site(quick_replay, tmp_path):
     record_site(tmp_path / "new" / "site", "2026-12-23")
     root = tmp_path / "new" / "site"
     files = {str(path.relative_to(root)) for path in root.rglob("*") if path.is_file()}
-    assert files == {*FILES, *ROUNDS, INDEX, "icons-license.txt"}
+    assert files == {*FILES, *ROUNDS, INDEX, *LICENCES}
     for name in FILES:
         assert (root / name).read_bytes() == (PAGE_DIRECTORY / name).read_bytes()
     for name, wanted in ROUNDS.items():
@@ -98,16 +100,18 @@ def test_the_script_leaves_an_existing_directory_alone(tmp_path):
 
 def test_every_file_of_the_pages_is_part_of_the_site():
     names = {path.name for path in PAGE_DIRECTORY.iterdir()}
-    assert names == {*FILES, "icons-license.txt"}
+    assert names == {*FILES, *LICENCES}
 
 
 def test_the_pages_load_nothing_from_another_origin():
-    """A link that the reader may follow is the only place for a foreign address."""
-    for name in FILES:
+    """A full address stands only in a link to follow and in the data for link previews."""
+    for name in TEXT_FILES:
         text = re.sub(r'<a (class="[\w ]+" )?href="https://[^"]+"', "<a", page_file(name))
+        text = re.sub(rf'<meta property="og:(url|image)" content="{ADDRESS}[\w.]*">', "", text)
         addresses = re.findall(r"(?:https?:)?//[\w.-]+\.\w+[\w./-]*", text)
         assert set(addresses) <= {"http://www.w3.org/2000/svg"}, name
-        assert "@import" not in text and "url(" not in text
+        assert "@import" not in text
+        assert set(re.findall(r"url\(([^)]*)\)", text)) <= {f'"{file}"' for file in FILES}
 
 
 @pytest.mark.parametrize("page", PAGES)
@@ -136,6 +140,26 @@ def test_what_a_page_refers_to_exists(page):
             assert address == "./" or address in FILES
         elif address.startswith(f"{GITHUB}/hybrid-secure-aggregation/blob/main/"):
             assert (REPOSITORY / address.partition("/blob/main/")[2]).is_file()
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_a_link_to_a_page_has_a_preview(page):
+    """Other sites read these lines, and they need the full address of the picture."""
+    text = page_file(page)
+    own = "" if page == "index.html" else page
+    assert f'property="og:url" content="{ADDRESS}{own}"' in text
+    picture = re.search(rf'property="og:image" content="{ADDRESS}([\w.]+)"', text)[1]
+    assert FILES[picture] == "image/jpeg"
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_the_logo_has_five_bars_and_its_masks_cancel(page):
+    logo = re.search(r'<a class="logo".*?</a>', page_file(page), re.DOTALL)[0]
+    assert len(re.findall(r'<path d="', logo)) == len(CLIENT_IDS)
+    masks = re.findall(r"\.logo:hover path:nth-child\((\d)\) .*?\((-?\d+)px\)",
+                       page_file("style.css"))
+    assert [int(bar) for bar, _ in masks] == list(CLIENT_IDS)
+    assert sum(int(mask) for _, mask in masks) == 0
 
 
 def test_every_link_to_a_round_leads_to_one():

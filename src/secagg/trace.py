@@ -36,9 +36,9 @@ FIRST_ROW_Y = 100
 ROW_HEIGHT = 44
 MARK = 4            # half the side of a start square, and half the width of an arrowhead
 HEAD_LENGTH = 10
-NORMAL_COLOUR = "#334155"
-DIFFERENT_COLOUR = "#c2410c"
-LIFELINE_COLOUR = "#cbd5e1"
+NORMAL_COLOUR = "#17261e"
+DIFFERENT_COLOUR = "#a3246a"
+LIFELINE_COLOUR = "#a9bdb1"
 
 
 @dataclass(frozen=True)
@@ -234,7 +234,8 @@ def steps_to_svg(steps, title: str) -> str:
 
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{height}" '
-        f'viewBox="0 0 {WIDTH} {height}" font-family="Helvetica, Arial, sans-serif">',
+        f'viewBox="0 0 {WIDTH} {height}" '
+        'font-family="Familjen Grotesk, Helvetica, Arial, sans-serif">',
         # Without its own background the dark text would vanish on a dark page.
         f'<rect x="0" y="0" width="{WIDTH}" height="{height}" fill="#ffffff"/>',
         _text(LABEL_X, TITLE_Y, title, size=18, bold=True),

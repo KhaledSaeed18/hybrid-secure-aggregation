@@ -511,6 +511,7 @@ Both return only what `json.dumps` accepts. `replay` raises `ValueError` for an 
 ```python
 PAGE_DIRECTORY                          # src/secagg/page/
 FILES: dict[str, str]                   # name of a file of the site -> its content type
+LICENCES: tuple[str, ...]               # licences of the icons and the typeface, copied with the site
 ROUNDS: dict[str, tuple[str, int]]      # "rounds/attack-3.json" -> ("attack", 3); 62 names
 INDEX = "rounds/index.json"
 index(recorded: str | None = None) -> dict          # {"recorded": day or None, "scenarios": catalogue()}

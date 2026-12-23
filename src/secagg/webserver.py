@@ -15,10 +15,10 @@ from secagg.site import FILES, INDEX, PAGE_DIRECTORY, ROUNDS, index
 HOST = "127.0.0.1"
 HEADERS = {
     # Nothing from another origin, no inline script, and no frame around a page. The pages
-    # draw their small pictures themselves and use them as data: images.
+    # draw their small pictures themselves and use them as data: images. The font is their own.
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; "
-    "connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; "
-    "frame-ancestors 'none'",
+    "connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; "
+    "form-action 'none'; frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "Cache-Control": "no-store",
