@@ -555,6 +555,17 @@ def test_run_training_refuses_a_plot_file_inside_the_repository(keys, tmp_path):
         plot.unlink(missing_ok=True)
 
 
+@pytest.mark.parametrize("name", ["loss", "loss.unknown", "directory.png"])
+def test_run_training_refuses_an_unusable_plot_file_before_the_run(tmp_path, name):
+    """No password is given, so the message shows that the file is checked first."""
+    (tmp_path / "directory.png").mkdir()
+    status, output = run_script(
+        "run_training.py", ["--same-password", "--plot", tmp_path / name], tmp_path, "",
+        timeout=30)
+    assert status == 1
+    assert output.startswith("error: the plot file ") and output.count("\n") == 1
+
+
 def test_run_training_with_a_wrong_password_gives_a_one_line_error(keys, tmp_path):
     """Interfaces, scripts: a wrong password is a handled error."""
     password = secrets.token_urlsafe(16)

@@ -44,6 +44,12 @@ def check_plot_path(path: pathlib.Path) -> pathlib.Path:
         raise ValueError("the plot file must not lie inside the repository")
     if not path.parent.is_dir():
         raise ValueError("the directory of the plot file does not exist")
+    if path.is_dir():
+        raise ValueError("the plot file is a directory")
+    # Imported here because only a run with a plot needs it.
+    from matplotlib.backend_bases import FigureCanvasBase
+    if path.suffix[1:].lower() not in FigureCanvasBase.get_supported_filetypes():
+        raise ValueError("the plot file needs the ending of a picture format, such as .png")
     return path
 
 
