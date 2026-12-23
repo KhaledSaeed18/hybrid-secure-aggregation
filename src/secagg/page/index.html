@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Secure aggregation, one round</title>
   <link rel="stylesheet" href="/style.css">
-  <script src="/app.js" defer></script>
+  <script src="/app.js" type="module"></script>
 </head>
 <body>
   <header>
@@ -16,30 +16,48 @@
       <fieldset id="targets">
         <legend>Attacked client</legend>
       </fieldset>
-      <button type="submit" id="run">Run scenario</button>
+      <button type="submit" id="run" disabled>
+        <svg class="icon" aria-hidden="true"><use href="#icon-refresh-cw"/></svg><span>Run scenario</span>
+      </button>
     </form>
   </header>
 
   <main>
-    <section class="stage" aria-label="The round">
+    <section id="stage-area" aria-label="The round">
       <svg id="stage" viewBox="0 0 960 590" preserveAspectRatio="xMinYMin meet" role="img" aria-labelledby="stage-title">
         <title id="stage-title">The server above, the five clients below</title>
       </svg>
     </section>
 
-    <section class="messages" aria-label="Messages">
-      <h2>Messages, size in bytes</h2>
+    <section id="messages" aria-label="Messages" inert>
+      <div class="heading">
+        <h2>Messages, size in bytes</h2>
+        <button type="button" id="speed" title="Change the speed">
+          <svg class="icon" aria-hidden="true"><use href="#icon-gauge"/></svg><span>Speed 1×</span>
+        </button>
+      </div>
       <ol id="steps"></ol>
       <div class="transport">
-        <button type="button" id="back" disabled>Back</button>
-        <button type="button" id="play" disabled>Play</button>
-        <button type="button" id="next" disabled>Next</button>
-        <button type="button" id="end" disabled>Result</button>
+        <button type="button" id="back" title="One step back (left arrow)" disabled>
+          <svg class="icon" aria-hidden="true"><use href="#icon-step-back"/></svg><span>Back</span>
+        </button>
+        <button type="button" id="play" title="Play or pause (space bar)" disabled>
+          <svg class="icon" aria-hidden="true"><use href="#icon-play"/></svg><span>Play</span>
+        </button>
+        <button type="button" id="next" title="One step on (right arrow)" disabled>
+          <svg class="icon" aria-hidden="true"><use href="#icon-step-forward"/></svg><span>Next</span>
+        </button>
+        <button type="button" id="end" title="Go to the result (End)" disabled>
+          <svg class="icon" aria-hidden="true"><use href="#icon-skip-forward"/></svg><span>Result</span>
+        </button>
       </div>
     </section>
 
-    <section class="reading" aria-live="polite">
+    <section id="reading" aria-live="polite">
       <p id="note">Loading the scenarios.</p>
+      <button type="button" id="retry" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#icon-refresh-cw"/></svg><span>Try again</span>
+      </button>
       <dl id="facts"></dl>
     </section>
   </main>

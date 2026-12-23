@@ -1,6 +1,6 @@
 """The local web server of the demonstration page (design specification, section 12c, DS-26).
 
-It serves three fixed files and two JSON answers on 127.0.0.1, and it has no other function.
+It serves a few fixed files and two JSON answers on 127.0.0.1, and it has no other function.
 """
 
 import json
@@ -18,7 +18,11 @@ PAGE_DIRECTORY = pathlib.Path(__file__).resolve().parent / "page"
 FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/icons.svg": ("icons.svg", "image/svg+xml"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/dom.js": ("dom.js", "text/javascript; charset=utf-8"),
+    "/round.js": ("round.js", "text/javascript; charset=utf-8"),
+    "/stage.js": ("stage.js", "text/javascript; charset=utf-8"),
 }
 HEADERS = {
     # Nothing from another origin, no inline script, and no frame around the page. The page

@@ -515,7 +515,7 @@ page_url(server) -> str
 
 | Path | Answer |
 |---|---|
-| `/`, `/style.css`, `/app.js` | the files of `src/secagg/page/` |
+| `/`, `/style.css`, `/icons.svg`, `/app.js`, `/dom.js`, `/round.js`, `/stage.js` | the files of `src/secagg/page/` |
 | `/api/scenarios` | `catalogue()` as JSON |
 | `/api/run?scenario=NAME&target=N` | `replay(NAME, N)` as JSON; `target` may be left out and is then 1 |
 

@@ -16,6 +16,7 @@ import pytest
 from secagg import webserver
 from secagg.replay import catalogue
 from secagg.webserver import FILES, PAGE_DIRECTORY, create_server, page_url
+from secagg.wire import MsgType
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "run_web.py"
 
@@ -173,6 +174,10 @@ def page_file(name):
     return (PAGE_DIRECTORY / name).read_text(encoding="utf-8")
 
 
+def all_scripts():
+    return "\n".join(page_file(name) for name, _ in FILES.values() if name.endswith(".js"))
+
+
 def test_the_page_names_no_other_origin():
     for name, _ in FILES.values():
         addresses = re.findall(r"(?:https?:)?//[\w.-]+\.\w+[\w./-]*", page_file(name))
@@ -183,15 +188,44 @@ def test_the_page_names_no_other_origin():
 def test_the_page_has_no_inline_code():
     """The content security policy would block it."""
     page = page_file("index.html")
-    assert re.findall(r"<script[^>]*>", page) == ['<script src="/app.js" defer>']
+    assert re.findall(r"<script[^>]*>", page) == ['<script src="/app.js" type="module">']
     assert "<style" not in page and " style=" not in page and not re.search(r"\son\w+=", page)
-    assert "innerHTML" not in page_file("app.js") and "eval(" not in page_file("app.js")
+    assert "innerHTML" not in all_scripts() and "eval(" not in all_scripts()
 
 
 def test_every_element_that_the_script_asks_for_exists():
     ids = set(re.findall(r'id="([\w-]+)"', page_file("index.html")))
-    wanted = set(re.findall(r'\$\("([\w-]+)"\)', page_file("app.js")))
-    assert wanted - ids == {"packets"}  # the script makes this one itself
+    wanted = set(re.findall(r'\$\("([\w-]+)"\)', all_scripts()))
+    assert wanted and wanted <= ids
+
+
+def test_the_scripts_import_only_files_of_the_page():
+    imports = re.findall(r'^import .* from "([^"]+)";$', all_scripts(), re.MULTILINE)
+    assert imports and set(imports) <= set(FILES)
+    assert len(imports) == len(re.findall(r"\bimport\b", all_scripts()))
+
+
+def test_every_file_of_the_page_is_served():
+    """The licence of the icons belongs to the source code. The page does not need it."""
+    names = {path.name for path in PAGE_DIRECTORY.iterdir()}
+    assert names - {name for name, _ in FILES.values()} == {"icons-license.txt"}
+
+
+def test_the_icons_are_exactly_those_that_the_page_uses():
+    icons = re.findall(r'<symbol id="icon-([\w-]+)"', page_file("icons.svg"))
+    used = set(re.findall(r'href="#icon-([\w-]+)"', page_file("index.html")))
+    words = set(re.findall(r'"([\w-]+)"', all_scripts()))
+    assert len(icons) == len(set(icons)) and used <= set(icons)
+    assert set(icons) <= used | words
+    named = set(re.findall(r'icon(?:Name)?: "([\w-]+)"', all_scripts()))
+    assert named and named <= set(icons)
+
+
+def test_every_message_has_an_icon():
+    table = re.search(r"MESSAGE_ICONS = \{(.*?)\};", page_file("stage.js"), re.DOTALL)[1]
+    chosen = dict(re.findall(r'(\w+): "([\w-]+)"', table))
+    assert set(chosen) == {kind.name for kind in MsgType} - {"HELLO"}  # sent before the round
+    assert all(f'id="icon-{name}"' in page_file("icons.svg") for name in chosen.values())
 
 
 # --- the script
