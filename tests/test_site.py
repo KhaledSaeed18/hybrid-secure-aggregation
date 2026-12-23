@@ -161,6 +161,14 @@ def test_every_element_that_a_script_asks_for_exists(page, script):
     assert len(ids) == len(set(ids)) and wanted <= set(ids)
 
 
+@pytest.mark.parametrize("page, script", [("index.html", "home.js"),
+                                          ("simulation.html", "simulation.js")])
+def test_a_page_loads_its_modules_early(page, script):
+    """Otherwise the browser learns of them only when it has read the script."""
+    early = re.findall(r'<link rel="modulepreload" href="([^"]+)">', page_file(page))
+    assert early == re.findall(r'from "\./([^"]+)";', page_file(script))
+
+
 def test_the_scripts_import_only_files_of_the_site():
     imports = re.findall(r'^import .* from "\./([^"]+)";$', all_scripts(), re.MULTILINE)
     assert imports and set(imports) <= set(FILES)
