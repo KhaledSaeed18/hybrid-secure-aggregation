@@ -9,13 +9,13 @@ The [web site](https://secagg.khaledsaeed.tech/) and its simulation should be us
 - **The result in words.** The simulation writes what the server can read as text, in a region that screen readers announce when it changes.
 - **Motion.** If your system asks for reduced motion, the pages do not animate.
 - **Contrast.** Main text and buttons have a contrast of at least 5.5 to 1.
-- **Text size.** The pages fit without sideways scrolling at 200% zoom on a window 1,280 pixels wide, and on screens from 320 pixels.
+- **Text size.** The pages fit without sideways scrolling at 200% zoom on a window 1,280 pixels wide, and on screens from 320 pixels. The drawing has its own layout for phones and for tablets. The buttons for a finger are at least 40 pixels wide and high.
 
 ## Known limits
 
 - The drawing of the round has a short description and labels for its parts, but its movements are not described one by one; the list of messages and the result in words cover part of it.
 - Which masks belong to a client is shown by lines only. A screen reader learns that the button is pressed, but not where the lines go. Every client shares one mask with each of the other four.
-- On a phone the words inside the drawing become very small. The text below it says the same about the result.
+- On a phone held sideways, or a screen 320 pixels wide, the smallest words inside the drawing are about 10 pixels high. The text next to it or below it says the same about the result.
 - The simulation needs JavaScript. The overview can be read without it.
 - The site has not been tested by people who use a screen reader every day.
 

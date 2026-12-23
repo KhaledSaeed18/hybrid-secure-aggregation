@@ -52,7 +52,7 @@ export class Round {
       if (client.state === "left out") return { words: "left out", icon: "user-minus" };
     }
     if (this.hasHappened("ROUND_MSG") && client.rigged) {
-      return { words: "got a rigged message", icon: "triangle-alert", warning: true };
+      return { words: "rigged message", icon: "triangle-alert", warning: true };
     }
     if (this.scenario.attack && client.id === this.target) {
       return { words: "attacked", icon: "crosshair", warning: true };

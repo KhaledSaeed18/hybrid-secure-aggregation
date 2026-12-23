@@ -2,7 +2,7 @@
 import { $, html, icon, ink, loadIcons, picture } from "./dom.js";
 import { Round } from "./round.js";
 import { getRound } from "./rounds.js";
-import { Stage } from "./stage.js";
+import { Stage, watchLayout } from "./stage.js";
 
 const TARGET = 3;           // the attacked client in the text
 const MODULUS = 1000;       // of the example with three clients
@@ -14,7 +14,12 @@ const SPEED = 0.6;          // of the one movement at the top
 
 async function showRound() {
   const round = new Round(await getRound("honest", 1));
-  const stage = new Stage(round);
+  let stage = new Stage(round);
+  watchLayout(() => {
+    stage.stop();
+    stage = new Stage(round);
+    stage.update();
+  });
   const show = (message) => {
     round.position = round.steps.findIndex((step) => step.message === message);
     stage.update();

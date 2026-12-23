@@ -221,7 +221,7 @@ The protocol does **not** provide these, by design:
 7. **Timing side channels were not measured,** and the secret sharing is not constant-time
    (section 6).
 8. **A review by reading only** covered the round, server and network code; the basic modules
-   had a review with deliberate code changes. All of it is under automated tests (2,699).
+   had a review with deliberate code changes. All of it is under automated tests (2,700).
 
 ## 8. Primitive strengths
 

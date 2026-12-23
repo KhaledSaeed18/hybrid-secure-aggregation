@@ -96,6 +96,7 @@ nav a {
   display: flex;
   align-items: center;
   gap: 0.45rem;
+  min-height: 2.5rem;
   padding: 0.35rem 0.75rem;
   color: var(--quiet);
   border-radius: 4px;
@@ -104,7 +105,7 @@ nav a {
 }
 nav a:hover { color: var(--ink); background: var(--server-side); }
 nav a[aria-current]:not(.logo) { color: var(--good-dark); background: var(--client-side); font-weight: 600; }
-nav .github { margin: 0 -0.45rem 0 auto; padding: 0.45rem; color: var(--ink); }
+nav .github { margin: 0 -0.5rem 0 auto; padding: 0.5rem; color: var(--ink); }
 .github svg { display: block; width: 1.5rem; height: 1.5rem; fill: currentColor; }
 
 /* The logo: five bars, one for each client. Each bar is slid by a mask, and the masks add up to
@@ -130,10 +131,15 @@ nav .logo, nav .logo:hover { margin-right: 1rem; padding: 0; color: var(--good);
 
 /* The drawing. Its sizes are in the units of the viewBox. */
 
-#stage text { fill: var(--ink); font-size: 15px; text-anchor: middle; }
-#stage .side { font-size: 17px; font-weight: 600; text-anchor: start; }
-#stage .sign { font-size: 30px; }
-#stage .small { fill: var(--quiet); font-size: 13px; }
+#stage { --words: 15px; --side: 17px; --small: 13px; --sign: 30px; }
+#stage.medium { --words: 14px; --side: 15px; --small: 13px; --sign: 22px; }
+#stage.tall { --words: 13px; --side: 14px; --small: 12px; --sign: 18px; }
+#stage text { fill: var(--ink); font-size: var(--words); text-anchor: middle; }
+#stage .side { font-size: var(--side); font-weight: 600; text-anchor: start; }
+#stage .sign { font-size: var(--sign); dominant-baseline: central; }
+#stage .small { fill: var(--quiet); font-size: var(--small); }
+#stage.tall .sum > text:last-child { font-size: 17px; text-anchor: start; }
+#stage.tall .exact text { font-size: 12px; }
 #stage .left { text-anchor: start; }
 #stage .warning { fill: var(--bad); font-weight: 600; }
 #stage .server-side { fill: var(--server-side); }
