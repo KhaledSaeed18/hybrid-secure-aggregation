@@ -6,7 +6,7 @@ Only the current `main` branch is maintained.
 
 ## Report a weakness
 
-Please do not put the details of an unfixed weakness in a public issue. Open an issue that says only that you have a security report, and the maintainer will arrange a private way to send the rest.
+Please do not put the details of an unfixed weakness in a public issue. Use the [private report form](https://github.com/KhaledSaeed18/hybrid-secure-aggregation/security/advisories/new) instead. Only the maintainer can read it, and you need a GitHub account.
 
 A useful report names the commit, the scenario or the command, what an attacker controls, and what the attacker learns or changes. A failing test is the best form.
 
