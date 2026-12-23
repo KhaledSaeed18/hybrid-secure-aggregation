@@ -494,6 +494,28 @@ def test_a_silent_client_makes_the_server_time_out(make_clients, signing_keys, s
     assert all(client.state is ClientState.IDLE for client in clients.values())
 
 
+@pytest.mark.parametrize("recovery", [False, True])
+def test_late_frames_without_end_do_not_hold_up_a_round(sockets, recovery):
+    """Design section 2: one deadline for a step, which no message restarts."""
+    server = Server(init_weights(0), LEARNING_RATE, recovery=recovery)
+    listener, port = open_server(sockets)
+    server_task = start(net.serve, server, listener, 1, first_round=1, timeout=0.5)
+    for i in (2, 3, 4, 5):
+        wire.send_frame(dial(port, sockets), MsgType.HELLO, pack_id(i))
+    sock = dial(port, sockets)
+    wire.send_frame(sock, MsgType.HELLO, pack_id(1))
+
+    def send_late_frames():
+        """An ABORT of round 0, again and again. The state machine ignores each one."""
+        with contextlib.suppress(wire.ProtocolError):
+            while True:
+                wire.send_frame(sock, MsgType.ABORT, pack_round(0) + pack_id(1))
+
+    start(send_late_frames)
+    (outcome,) = finish(server_task, 5)
+    assert outcome.completed is False and outcome.abort_reason == "timeout"
+
+
 # --- run_client against a fake server
 
 
