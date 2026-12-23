@@ -34,7 +34,7 @@ All of these are fixed in the client code (`params.py`). **DS-1: no constant in 
 | Clip `C` | 16.0 | Bound on every element of an update (section 8) |
 | Model | 784 inputs, 32 hidden units (ReLU), 10 outputs (softmax). `D = 25,450` parameters | The smallest network that shows the attack |
 | Training | 1 step, 1 sample, loss = cross-entropy | |
-| Timeout | A client waits 10 s for each expected message, as one deadline for the whole frame. The server waits 10 s for each step, as one deadline for all clients together, which a message does not restart. Sending has the same limit. A client waits without limit for a round to begin, but once the first byte of a frame arrives the rest must follow within 10 s | Dropouts are not handled: a missing message stops the round, unless the extension of section 12b is on (it also has its own time limits) |
+| Timeout | A client waits 10 s for each expected message, as one deadline for the whole frame. The server waits 10 s for each step, as one deadline for all clients together, which a message does not restart. Sending has the same limit. A client waits without limit for a round to begin, but once the first byte of a frame arrives the rest must follow within 10 s | If a message restarted the server's deadline, a client could hold up a round without end, and the clients that answered first would have given up already. Dropouts are not handled: a missing message stops the round, unless the extension of section 12b is on (it also has its own time limits) |
 
 The asymmetric parameters give about 128 bits of strength, which sets the strength of the protocol. AES-256 adds margin but does not raise it.
 
