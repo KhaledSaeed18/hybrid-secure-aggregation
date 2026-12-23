@@ -47,7 +47,8 @@ header img { display: block; width: 100%; height: auto; }
 /* The round at the top */
 
 figure { margin: 3rem 0 0; }
-#stage { display: block; width: 100%; aspect-ratio: 960 / 590; }
+#stage { display: block; width: 100%; aspect-ratio: 960 / 590; }  /* before it is drawn */
+@media (max-width: 34rem) { #stage { aspect-ratio: 360 / 468; } }
 figcaption { margin-top: 0.75rem; }
 
 /* The masks to play with */
@@ -151,15 +152,25 @@ footer :focus-visible { outline-color: var(--paper); }
   .scroll { margin-top: 1rem; }
   .links { column-gap: 2rem; }
 }
-@media (max-width: 48rem) {
+@media (max-width: 47.5rem) {
   main { padding-top: 1rem; }
   section { margin-top: 4.5rem; }
   header { grid-template-columns: minmax(0, 1fr); }
   header img { max-width: 24rem; margin-inline: auto; }
   footer { background-position: right bottom; background-size: auto 17rem; }
   footer div { align-content: start; gap: 2rem; padding-block: 2.5rem 18rem; }
-  #outcomes { grid-template-columns: minmax(0, 1fr); gap: 2.5rem; }
-  #outcomes article { display: block; }
+  #outcomes { grid-template-columns: minmax(0, 1fr); gap: 2rem; padding: 1.5rem; }
+  /* The picture on the left, its words on the right */
+  #outcomes article {
+    grid-template: "title title" auto "picture words" auto "picture link" 1fr
+      / clamp(7rem, 34%, 12rem) minmax(0, 1fr);
+    grid-row: auto;
+    column-gap: 1.25rem;
+  }
+  #outcomes h3 { grid-area: title; }
+  .reading { grid-area: picture; align-self: start; margin-bottom: 0; }
+  #outcomes p { grid-area: words; margin-top: 0.75rem; }
+  #outcomes p:last-child { grid-area: link; }
   #masks { font-size: 1rem; }
   #masks th, #masks td { padding: 0.5rem 0.55rem; }
   #masks th { white-space: normal; }

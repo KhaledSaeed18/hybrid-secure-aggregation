@@ -3,10 +3,11 @@
 import { $, changeIcon, html, icon, loadIcons } from "./dom.js";
 import { Round } from "./round.js";
 import { getIndex, getRound } from "./rounds.js";
-import { MESSAGE_ICONS, Stage } from "./stage.js";
+import { MESSAGE_ICONS, Stage, watchLayout } from "./stage.js";
 
 const PAUSE_MS = 1500;        // between two steps
 const SPEEDS = [1, 2, 0.5];
+const ONE_COLUMN = matchMedia("(max-width: 60rem)");  // as in simulation.css
 
 let scenarios = [];
 let runWords = "Run scenario";  // on the public site, where nothing runs: "Show scenario"
@@ -149,7 +150,30 @@ async function advance() {
   return true;
 }
 
+// On a small screen the buttons are always there, but the picture may not be.
+function showStage() {
+  if (!ONE_COLUMN.matches) return;
+  const { top, bottom } = $("stage-area").getBoundingClientRect();
+  const buttons = $("messages").querySelector(".transport");
+  const fixed = getComputedStyle(buttons).position === "fixed";
+  if (top >= 0 && bottom <= (fixed ? buttons.offsetTop : innerHeight)) return;
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  $("stage-area").scrollIntoView({ behavior: still ? "auto" : "smooth" });
+}
+
+// The drawing for another size of the screen, at the same step and with the same masks in front.
+function redraw() {
+  if (round === null) return;
+  const { chosen } = stage;
+  pause();
+  stage.stop();
+  stage = new Stage(round);
+  if (chosen) stage.choose(chosen);
+  jump(round.position);
+}
+
 async function play() {
+  showStage();
   if (round.atEnd) jump(-1);
   const mine = ++turn;
   playing = true;
@@ -303,8 +327,10 @@ function connectControls() {
   $("next").addEventListener("click", next);
   $("back").addEventListener("click", back);
   $("end").addEventListener("click", showResult);
+  for (const id of ["back", "next", "end"]) $(id).addEventListener("click", showStage);
   $("speed").addEventListener("click", changeSpeed);
   document.addEventListener("keydown", pressKey);
+  watchLayout(redraw);
 }
 
 const KEYS = { ArrowRight: "next", ArrowLeft: "back", End: "end", " ": "play" };

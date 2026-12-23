@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'">
   <title>Simulation: what can the server read?</title>
   <meta name="description" content="Follow every message of a secure aggregation round, honest or attacked, and see what the server can read in the end.">
@@ -52,7 +52,8 @@
       <label for="scenario">Scenario</label>
       <select id="scenario"></select>
       <fieldset id="targets">
-        <legend>Attacked client</legend>
+        <legend class="unseen">Attacked client</legend>
+        <span class="caption" aria-hidden="true">Attacked client</span>
       </fieldset>
       <button type="submit" id="run" class="strong" disabled>
         <svg class="icon" aria-hidden="true"><use href="#icon-refresh-cw"/></svg><span>Run scenario</span>
@@ -62,7 +63,7 @@
 
   <main>
     <section id="stage-area" aria-label="The round">
-      <svg id="stage" viewBox="0 0 960 590" preserveAspectRatio="xMinYMin meet" role="group" aria-labelledby="stage-title">
+      <svg id="stage" viewBox="0 0 960 590" preserveAspectRatio="xMidYMin meet" role="group" aria-labelledby="stage-title">
         <title id="stage-title">The server above, the five clients below</title>
       </svg>
     </section>

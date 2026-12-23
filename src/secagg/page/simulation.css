@@ -16,7 +16,25 @@ h2 { margin: 0; font-size: 1rem; font-weight: 600; }
 
 form { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
 fieldset { display: flex; align-items: center; gap: 0.25rem; margin: 0; padding: 0; border: 0; }
-legend { float: left; margin-right: 0.5rem; padding: 0; }
+@media (max-width: 34rem), (min-width: 46rem) and (max-width: 60rem) and (max-height: 30rem) {
+  label[for="scenario"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+.caption { margin-right: 0.5rem; white-space: nowrap; }
+/* For a screen reader only. Safari gives a legend a line of its own, so the page shows a caption. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
 fieldset:disabled { opacity: 0.4; }
 
 select { width: 22rem; padding-right: 0.25rem; max-width: 100%; }
@@ -118,14 +136,101 @@ main {
 #facts dt { color: var(--quiet); }
 #facts dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
 
+/* Tablets and phones: one column. The four buttons stay at the bottom of the screen, where a
+   thumb reaches them, so that they and the drawing can be seen at the same time. */
 @media (max-width: 60rem) {
-  main { grid-template: "stage" auto "reading" auto "messages" auto / minmax(0, 1fr); }
-  .transport { order: -1; margin-bottom: 0.75rem; }
-  nav { flex-wrap: wrap; }
+  /* The insets keep the page clear of the camera and the rounded corners of a phone. */
+  body {
+    padding: 0 env(safe-area-inset-right) calc(4.25rem + env(safe-area-inset-bottom))
+      env(safe-area-inset-left);
+  }
+  nav { position: static; flex-wrap: wrap; }
   #source + .github { margin-left: auto; }
   #source { order: 1; width: 100%; margin: 0; }
+
+  form { width: 100%; }
+  select { flex: 1 1 calc(100% - 5rem); min-width: 0; }
+  select, #run { min-height: 2.75rem; }
+  #targets { flex: 1; }
+  #targets label { min-width: 2.75rem; padding-block: 0.6rem; }
+
+  main { grid-template: "stage" auto "reading" auto "messages" auto / minmax(0, 1fr); }
+  #stage-area { scroll-margin-top: 0.5rem; }
+  #messages[inert] { opacity: 1; }
+  #messages[inert] > :not(.transport), #messages[inert] .transport button { opacity: 0.4; }
+  #steps { margin: 0; }
+  #steps button { min-height: 2.5rem; }
+  #speed { min-height: 2.5rem; padding-inline: 0.75rem; }
+
+  .transport {
+    position: fixed;
+    z-index: 1;
+    inset: auto env(safe-area-inset-right) 0 env(safe-area-inset-left);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.5rem;
+    padding: 0.5rem 1.5rem calc(0.5rem + env(safe-area-inset-bottom));
+    background: var(--paper);
+    border-top: 1px solid var(--line);
+  }
+  .transport button { min-height: 3.25rem; }
+  #play { min-width: 0; }
 }
+
+@media (max-width: 34rem) {
+  nav, header, main, .transport { padding-inline: 1rem; }
+  form { display: grid; grid-template-columns: minmax(0, 1fr); }
+  select { width: 100%; }
+  #targets { justify-content: space-between; }
+  #targets label { min-width: 2.5rem; }
+
+  /* The two coloured bands reach the edges of the screen. The drawing leaves room for the words
+     below it and for the buttons. */
+  main { --stage-height: max(25rem, 100svh - 12rem); }
+  #stage-area { margin-inline: -1rem; }
+  .transport button { flex-direction: column; gap: 0.1rem; font-size: 0.85rem; }
+  .transport .icon { width: 1.4rem; height: 1.4rem; }
+
+  #note { min-height: 4.35em; font-size: 1.0625rem; }
+  #facts { display: block; }
+  #facts div { justify-content: space-between; padding: 0.4rem 0; border-top: 1px solid var(--line); }
+}
+
+/* A phone on its side: the drawing on the left stays in view, and the rest stands next to it. */
+@media (min-width: 46rem) and (max-width: 60rem) and (max-height: 30rem) {
+  body { padding-bottom: env(safe-area-inset-bottom); }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
+  form { display: contents; }  /* the scenario next to the title, the rest below */
+  select { flex: 1 1 18rem; }
+  main {
+    --stage-height: calc(100svh - 1rem);
+    grid-template: "stage buttons" auto "stage reading" auto "stage heading" auto "stage steps" 1fr
+      / minmax(0, 1.75fr) minmax(0, 1fr);
+    gap: 0.75rem 1rem;
+  }
+  #stage-area { position: sticky; top: 0.5rem; align-self: start; }
+  /* The buttons stand above the words, so that they do not move when the words change. */
+  #messages { display: contents; }
+  .heading { grid-area: heading; }
+  .heading h2 { font-size: 0.95rem; }
+  #speed { white-space: nowrap; }
+  #steps { grid-area: steps; }
+  .transport {
+    grid-area: buttons;
+    position: static;
+    gap: 0.35rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .transport button { min-height: 2.75rem; flex-direction: column; gap: 0; font-size: 0.8rem; }
+  #stage.medium { --words: 15px; --small: 14px; }
+  #note { font-size: 1rem; }
+  #facts { display: block; }
+  #facts div { justify-content: space-between; }
+}
+
 @media (max-width: 22rem) {
-  header, main { padding-inline: 1rem; }
-  .transport { grid-template-columns: repeat(2, 1fr); }
+  #targets { flex-wrap: wrap; }
+  .caption { width: 100%; }
+  #targets label { min-width: 3rem; }
 }

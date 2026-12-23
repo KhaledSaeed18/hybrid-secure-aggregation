@@ -3,19 +3,33 @@
 // and the style sheet can turn each change into a smooth one.
 import { $, changeIcon, icon, ink, noise, picture, svg } from "./dom.js";
 
-// The drawing, in the units of the viewBox. One column for each client, one for the sum.
-const WIDTH = 960;
-const HEIGHT = 590;
-const COLUMNS = { 1: 85, 2: 222, 3: 359, 4: 496, 5: 633, sum: 830 };
-const TILE = 92;
+// The drawing comes in three layouts. Each one has its own viewBox, so that the words in it are
+// large enough to read at the size at which it is shown. The clients stand side by side in all
+// of them. On a phone the sum stands above the uploads, and not to the right of them.
+const LAYOUTS = {
+  wide: {
+    width: 960, height: 590, tile: 92, columns: [85, 137],  // the first one, and the step
+    uploadY: 40, serverEdge: 172, clientEdge: 296, clientY: 330, maskY: 474, maskDepth: 26,
+    sum: { x: 830, y: 40, size: 92, words: [830, 151], sign: [731.5, 96] },
+    label: 18, words: 35, line: 15, wrap: 40, legend: [742, 498, 26],
+  },
+  medium: {
+    width: 640, height: 393, tile: 72, columns: [52, 92],
+    uploadY: 32, serverEdge: 130, clientEdge: 168, clientY: 206, maskY: 332, maskDepth: 13,
+    sum: { x: 555, y: 28, size: 80, words: [555, 124], sign: [487, 77] },
+    label: 17, words: 32, line: 14, wrap: 12, legend: [434, 344, 22],
+  },
+  tall: {
+    width: 360, height: 468, tile: 56, columns: [34, 71],
+    uploadY: 122, serverEdge: 202, clientEdge: 236, clientY: 272, maskY: 380, maskDepth: 11,
+    sum: { x: 38, y: 30, size: 64, words: [86, 67], sign: [38, 107] },
+    label: 15, words: 29, line: 13, wrap: 10, legend: [8, 440, 17],
+  },
+};
+const PHONE = matchMedia("(max-width: 34rem)");
+const WIDE_FROM = 900;       // pixels
+
 const RING = 5;              // from a tile to the ring that shows the keyboard focus
-const SERVER_TILE_Y = 40;
-const CLIENT_TILE_Y = 330;
-const SERVER_EDGE = 172;     // where the server's side ends
-const CLIENT_EDGE = 296;     // where the clients' side begins
-const MASK_Y = 474;          // where the arcs start
-const SIGN_Y = SERVER_TILE_Y + 56;  // the plus and equals signs
-const LEGEND_X = 742;
 const PACKET = { width: 36, height: 28 };
 
 const TRAVEL_MS = 800;
@@ -46,16 +60,38 @@ function label(x, y, words = "", className = "") {
   return svg("text", { class: className, x, y }, words);
 }
 
-function band(className, top, bottom) {
-  return svg("rect", { class: className, x: 0, y: top, width: WIDTH, height: bottom - top });
+// The words in lines of at most so many characters.
+function fold(words, most) {
+  const lines = [];
+  for (const word of words.split(" ")) {
+    const longer = `${lines.at(-1)} ${word}`;
+    if (lines.length && longer.length <= most) lines.splice(-1, 1, longer);
+    else lines.push(word);
+  }
+  return lines;
+}
+
+function layoutName() {
+  if (PHONE.matches) return "tall";
+  return $("stage").parentElement.clientWidth < WIDE_FROM ? "medium" : "wide";
+}
+
+// Call back when another layout fits better, for example when a phone has been turned.
+export function watchLayout(callback) {
+  let name = layoutName();
+  new ResizeObserver(() => {
+    if (name === layoutName()) return;
+    name = layoutName();
+    callback();
+  }).observe($("stage").parentElement);
 }
 
 // A frame with a picture that can be shown or hidden, and a round badge at its corner.
 class Tile {
-  constructor(x, y, source = null) {
-    const place = { x: x - TILE / 2, y, width: TILE, height: TILE };
+  constructor(x, y, size, source = null) {
+    const place = { x: x - size / 2, y, width: size, height: size };
     this.frame = svg("rect", { ...place, class: "tile" });
-    this.badge = svg("g", { class: "badge", transform: `translate(${x + TILE / 2} ${y + 4})` });
+    this.badge = svg("g", { class: "badge", transform: `translate(${x + size / 2} ${y + 4})` });
     this.badge.append(
       svg("circle", { r: 13 }), icon("ban", { x: -8, y: -8, width: 16, height: 16 }));
     this.element = svg("g");
@@ -85,17 +121,22 @@ export class Stage {
     this.round = round;
     this.movement = 0;       // increases when a movement must stop
     this.chosen = null;      // the client whose masks stay in front
+    const name = layoutName();
+    this.layout = LAYOUTS[name];
+    const { width, height, serverEdge, clientEdge } = this.layout;
     this.packets = svg("g");
     this.legend = svg("g");
     this.arcs = round.pairs.map((pair) => this.makeArc(pair));
     this.columns = round.clients.map((client) => this.makeColumn(client));
     this.sum = this.makeSum();
+    $("stage").setAttribute("viewBox", `0 0 ${width} ${height}`);
+    $("stage").setAttribute("class", name);
     $("stage").replaceChildren(
       $("stage-title"),
-      band("server-side", 0, SERVER_EDGE),
-      band("client-side", CLIENT_EDGE, HEIGHT),
-      label(16, 22, "The server receives", "side"),
-      label(16, CLIENT_EDGE + 19, "Private to each client", "side"),
+      this.makeBand("server-side", 0, serverEdge),
+      this.makeBand("client-side", clientEdge, height),
+      label(8, 18, "The server receives", "side"),
+      label(8, clientEdge + 18, "Private to each client", "side"),
       ...this.arcs.map(({ element }) => element),
       ...this.columns.map(({ element }) => element),
       this.sum.element,
@@ -104,36 +145,67 @@ export class Stage {
     );
   }
 
+  xOf(id) {
+    const [first, step] = this.layout.columns;
+    return first + step * (id - 1);
+  }
+
+  // Wider than the drawing, so that it also fills a frame of another shape.
+  makeBand(className, top, bottom) {
+    const { width } = this.layout;
+    return svg("rect", {
+      class: className, x: -width, y: top, width: 3 * width, height: bottom - top });
+  }
+
   makeArc(pair) {
-    const [x1, x2] = pair.clients.map((id) => COLUMNS[id]);
-    const depth = 26 * (pair.clients[1] - pair.clients[0]);
-    const curve = `M ${x1} ${MASK_Y} A ${(x2 - x1) / 2} ${depth} 0 0 0 ${x2} ${MASK_Y}`;
+    const { maskY, maskDepth } = this.layout;
+    const [x1, x2] = pair.clients.map((id) => this.xOf(id));
+    const depth = maskDepth * (pair.clients[1] - pair.clients[0]);
+    const curve = `M ${x1} ${maskY} A ${(x2 - x1) / 2} ${depth} 0 0 0 ${x2} ${maskY}`;
     return { pair, element: svg("path", { class: "mask", d: curve }) };
   }
 
   makeColumn(client) {
-    const x = COLUMNS[client.id];
-    const lane = svg("line", { class: "lane", x1: x, x2: x, y1: SERVER_EDGE, y2: CLIENT_EDGE });
+    const { tile, columns, uploadY, clientY, serverEdge, clientEdge, ...at } = this.layout;
+    const x = this.xOf(client.id);
+    const lane = svg("line", { class: "lane", x1: x, x2: x, y1: serverEdge, y2: clientEdge });
     const source = client.upload ? picture(client.upload, noise) : null;
-    const upload = new Tile(x, SERVER_TILE_Y, source);
-    const own = new Tile(x, CLIENT_TILE_Y, picture(client.image, ink));
+    const upload = new Tile(x, uploadY, tile, source);
+    const own = new Tile(x, clientY, tile, picture(client.image, ink));
     own.showImage(true);
-    const words = label(x, CLIENT_TILE_Y + TILE + 35);
+    const words = label(x, clientY + tile + at.words);
     const element = svg("g");
     element.append(
-      lane, upload.element, label(x, SERVER_TILE_Y + TILE + 19, `upload ${client.id}`, "small"),
-      own.element, label(x, CLIENT_TILE_Y + TILE + 18, `client ${client.id}`), words);
-    if (client.id < 5) element.append(label(x + 68.5, SIGN_Y, "+", "sign"));
+      lane, upload.element, label(x, uploadY + tile + at.label, `upload ${client.id}`, "small"),
+      own.element, label(x, clientY + tile + at.label, `client ${client.id}`), words);
+    if (client.id < 5) {
+      element.append(label(x + columns[1] / 2, uploadY + tile / 2, "+", "sign"));
+    }
     this.makeButton(own.element, client.id);
     return { client, element, lane, upload, own, words, source };
+  }
+
+  makeSum() {
+    const { x, y, size, words: wordsAt, sign } = this.layout.sum;
+    const { rebuilt, result } = this.round;
+    const tile = new Tile(x, y, size, rebuilt ? picture(rebuilt, ink) : null);
+    const words = label(...wordsAt);
+    const exact = svg("g", { class: "exact" });
+    exact.append(
+      label(x, y + size / 2 - 4, "exact sum"),
+      label(x, y + size / 2 + 14, `of ${result.uploads}`));
+    const element = svg("g", { class: "sum" });
+    element.append(label(...sign, "=", "sign"), tile.element, exact, words);
+    return { element, tile, words, exact };
   }
 
   // Pointing at a client shows which four masks are its own. Pressing it, with a pointer or a
   // key, keeps them in front until it is pressed again.
   makeButton(element, id) {
-    const size = TILE + 2 * RING;
+    const { tile, clientY } = this.layout;
+    const size = tile + 2 * RING;
     element.prepend(svg("rect", {
-      class: "ring", x: COLUMNS[id] - size / 2, y: CLIENT_TILE_Y - RING, width: size, height: size }));
+      class: "ring", x: this.xOf(id) - size / 2, y: clientY - RING, width: size, height: size }));
     const attributes = {
       class: "client", role: "button", tabindex: 0,
       "aria-label": `Show only the masks of client ${id}`, "aria-pressed": false };
@@ -154,21 +226,6 @@ export class Stage {
       own.element.setAttribute("aria-pressed", client.id === this.chosen);
     });
     this.pointAt(this.chosen);
-  }
-
-  makeSum() {
-    const x = COLUMNS.sum;
-    const { rebuilt, result } = this.round;
-    const tile = new Tile(x, SERVER_TILE_Y, rebuilt ? picture(rebuilt, ink) : null);
-    const words = label(x, SERVER_TILE_Y + TILE + 19);
-    const exact = svg("g", { class: "exact" });
-    exact.append(
-      label(x, SERVER_TILE_Y + 42, "exact sum"),
-      label(x, SERVER_TILE_Y + 62, `of ${result.uploads}`));
-    const element = svg("g", { class: "sum" });
-    element.append(
-      label((COLUMNS[5] + x) / 2, SIGN_Y, "=", "sign"), tile.element, exact, words);
-    return { element, tile, words, exact };
   }
 
   // Set everything from the state of the round.
@@ -196,8 +253,16 @@ export class Stage {
       "different", this.round.hasHappened("ROUND_MSG") && client.rigged);
     own.showBadge(about);
     upload.showImage(this.round.hasHappened("MASKED_UPDATE"));
-    words.textContent = about?.words ?? "";
+    this.write(words, about?.words ?? "");
     words.setAttribute("class", about?.warning ? "small warning" : "small");
+  }
+
+  // Put the words into a label, in as many lines as its column needs.
+  write(element, words) {
+    const { wrap, line } = this.layout;
+    const x = element.getAttribute("x");
+    element.replaceChildren(...fold(words, wrap).map(
+      (part, i) => svg("tspan", { x, dy: i ? line : 0 }, i ? ` ${part}` : part)));
   }
 
   updateSum() {
@@ -212,11 +277,12 @@ export class Stage {
   }
 
   updateLegend() {
+    const [x, top, step] = this.layout.legend;
     this.legend.replaceChildren(...this.legendRows().flatMap(([className, words], i) => {
-      const y = MASK_Y + 24 + 26 * i;
+      const y = top + step * i;
       return [
-        svg("line", { class: `${className} shown`, x1: LEGEND_X, x2: LEGEND_X + 34, y1: y, y2: y }),
-        label(LEGEND_X + 42, y + 4, words, "small left"),
+        svg("line", { class: `${className} shown`, x1: x, x2: x + 26, y1: y, y2: y }),
+        label(x + 32, y + 4, words, "small left"),
       ];
     }));
   }
@@ -272,12 +338,13 @@ export class Stage {
 
   // Let the messages of one step travel between the clients and the server.
   travel(step, speed) {
+    const { serverEdge, clientEdge, uploadY, tile } = this.layout;
     const columns = this.columns.filter(({ client }) => step.clients.includes(client.id));
     const items = columns.map((column) => this.makePacket(step, column));
     return this.move(items, TRAVEL_MS / speed, ({ element, x, isUpload }, part) => {
-      let [from, to] = [CLIENT_EDGE, SERVER_EDGE];
+      let [from, to] = [clientEdge, serverEdge];
       if (step.from_server) [from, to] = [to, from];
-      if (isUpload) to = SERVER_TILE_Y + TILE / 2;  // it grows into its place in the sum
+      if (isUpload) to = uploadY + tile / 2;  // it grows into its place in the sum
       const scale = isUpload ? 0.4 + 0.6 * part : 1;
       const y = from + (to - from) * part;
       element.setAttribute("transform", `translate(${x} ${y}) scale(${scale})`);
@@ -285,7 +352,7 @@ export class Stage {
   }
 
   makePacket(step, { client, source }) {
-    const x = COLUMNS[client.id];
+    const x = this.xOf(client.id);
     if (step.message === "MASKED_UPDATE" && source) {
       return { x, isUpload: true, element: this.makeCopy(source) };
     }
@@ -300,19 +367,23 @@ export class Stage {
 
   // A copy of an uploaded picture, centred at 0 0.
   makeCopy(source) {
+    const { tile } = this.layout;
     const element = svg("g", { class: "copy" });
     element.append(
-      svg("image", { x: -TILE / 2, y: -TILE / 2, width: TILE, height: TILE, href: source }));
+      svg("image", { x: -tile / 2, y: -tile / 2, width: tile, height: tile, href: source }));
     return element;
   }
 
   // Let the server add the uploads: a copy of each one slides into the place of the sum.
   addUp(speed) {
-    const y = SERVER_TILE_Y + TILE / 2;
+    const { tile, uploadY, sum } = this.layout;
+    const from = uploadY + tile / 2;
+    const to = sum.y + sum.size / 2;
     const items = this.columns.filter(({ source }) => source).reverse().map(
-      ({ client, source }) => ({ x: COLUMNS[client.id], element: this.makeCopy(source) }));
+      ({ client, source }) => ({ x: this.xOf(client.id), element: this.makeCopy(source) }));
     return this.move(items, ADD_MS / speed, ({ element, x }, part) => {
-      element.setAttribute("transform", `translate(${x + (COLUMNS.sum - x) * part} ${y})`);
+      const at = `${x + (sum.x - x) * part} ${from + (to - from) * part}`;
+      element.setAttribute("transform", `translate(${at})`);
       element.setAttribute("opacity", 1 - 0.5 * part);
     });
   }

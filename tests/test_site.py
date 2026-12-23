@@ -178,6 +178,19 @@ def test_the_masks_of_a_client_need_no_mouse():
     assert 'matches("button, [role=button]")' in page_file("simulation.js")
 
 
+def test_the_drawing_has_a_layout_for_every_screen():
+    drawing = page_file("stage.js")
+    layouts = re.findall(r"^  (\w+): \{\n    width: (\d+), height: (\d+)", drawing, re.M)
+    assert [name for name, _, _ in layouts] == ["wide", "medium", "tall"]
+    # Before a script runs, the first page keeps room for the drawing in the right shape, and it
+    # changes the shape at the same width as the script.
+    style = page_file("home.css")
+    sizes = {name: f"aspect-ratio: {width} / {height}" for name, width, height in layouts}
+    phone = re.search(r'PHONE = matchMedia\("(.+?)"\)', drawing)[1]
+    assert sizes["wide"] in style
+    assert f"@media {phone} {{ #stage {{ {sizes['tall']}; }} }}" in style
+
+
 def test_every_link_into_the_repository_leads_to_a_file():
     text = "".join(page_file(page) for page in PAGES)
     files = re.findall(rf'href="{GITHUB}/hybrid-secure-aggregation/blob/main/([^"#]+)"', text)
