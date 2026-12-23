@@ -16,14 +16,7 @@ from secagg.encoding import add_mod, decode_sum
 from secagg.errors import ProtocolError
 from secagg.evidence import SIGNED_FINGERPRINT_BYTES, sign_model
 from secagg.fingerprints import FINGERPRINT_BYTES
-from secagg.kex import (
-    ADVERT_BYTES,
-    ID_BYTES,
-    ROUND_BYTES,
-    advert_public_value,
-    key_list_hash,
-)
-from secagg.masks import ELEMENT_BYTES
+from secagg.kex import ADVERT_BYTES, advert_public_value, key_list_hash
 from secagg.model import unflatten
 from secagg.params import CLIENT_IDS, D, SERVER_ID, THRESHOLD
 from secagg.recovery import (
@@ -40,7 +33,16 @@ from secagg.recovery import (
     remove_masks,
 )
 from secagg.roundmsg import RoundMessage, encode, fingerprint
-from secagg.wire import MsgType, bytes_to_vector, pack_id, pack_round, vector_to_bytes
+from secagg.wire import (
+    ELEMENT_BYTES,
+    ID_BYTES,
+    ROUND_BYTES,
+    MsgType,
+    bytes_to_vector,
+    pack_id,
+    pack_round,
+    vector_to_bytes,
+)
 
 PerClient = dict[int, list[tuple[MsgType, bytes]]]  # messages to send, by client id
 
@@ -60,7 +62,8 @@ class ServerState(enum.Enum):
     WAIT_UNMASK_SHARES = "wait for the shares that remove the masks"
 
 
-# The one legal message type in each waiting state, and its fixed body length.
+# The one legal message type in each waiting state, and its fixed body length. Two of the
+# lengths change with an extension, see Server._expected_message.
 EXPECTED = {
     ServerState.WAIT_ADVERTS: (MsgType.KEY_ADVERT, ADVERT_BYTES),
     ServerState.WAIT_FINGERPRINTS: (MsgType.FINGERPRINT, FINGERPRINT_BYTES),
@@ -115,6 +118,10 @@ class Server:
         self._expect_defence_a = expect_defence_a
         self.state = ServerState.IDLE
         self.round_no = None
+        self._reset_round()
+
+    def _reset_round(self) -> None:
+        """Set everything that belongs to one round to its starting value."""
         self.raw_sum = None
         self.aborted = False
         self.abort_reason = None
@@ -130,14 +137,7 @@ class Server:
             raise ValueError("a round is already running")
         body = pack_round(round_no)  # ValueError if the number is out of range
         self.round_no = round_no
-        self.raw_sum = None
-        self.aborted = False
-        self.abort_reason = None
-        self.received_updates = {}
-        self.survivors = None
-        self.active = set(CLIENT_IDS)
-        self._bodies = {}
-        self._erase_recovery()
+        self._reset_round()
         self.state = ServerState.WAIT_ADVERTS
         return self._to_all(MsgType.ROUND_START, body)
 
@@ -166,12 +166,7 @@ class Server:
                 return self.client_gone(client_id)
             return self._abort(f"client {client_id} aborted")
 
-        expected_type, expected_length = EXPECTED[self.state]
-        if self.recovery and self.state is ServerState.WAIT_ADVERTS:
-            expected_length = ADVERT2_BYTES
-        if self._signing_key is not None and self.state is ServerState.WAIT_FINGERPRINTS:
-            # Each client passes on the signature it received from us (section 12a).
-            expected_length = SIGNED_FINGERPRINT_BYTES
+        expected_type, expected_length = self._expected_message()
         if msg_type != expected_type:
             return self._abort(f"unexpected message type from client {client_id}")
         if len(body) != expected_length:
@@ -201,7 +196,8 @@ class Server:
             return self._abort("timeout")
         silent = self.active - set(self._bodies)
         self.active -= silent
-        return self._merge(self._abort_messages(silent), self._finish_step())
+        # If finishing the step aborts the whole round, its ABORT replaces the one made here.
+        return self._abort_messages(silent) | self._finish_step()
 
     def client_gone(self, client_id: int) -> PerClient:
         """Learn that a client has left: its connection is closed, or it aborted.
@@ -227,6 +223,16 @@ class Server:
         # An update is already -learning_rate * gradient (section 8), so it is added.
         self.weights = tuple(old + change for old, change in zip(self.weights, step))
 
+    def _expected_message(self) -> tuple[MsgType, int]:
+        """Return the legal message type of the current state and its body length."""
+        msg_type, length = EXPECTED[self.state]
+        if self.recovery and self.state is ServerState.WAIT_ADVERTS:
+            length = ADVERT2_BYTES
+        if self._signing_key is not None and self.state is ServerState.WAIT_FINGERPRINTS:
+            # Each client passes on the signature it received from us (section 12a).
+            length = SIGNED_FINGERPRINT_BYTES
+        return msg_type, length
+
     def _allows_dropouts(self) -> bool:
         """Whether the current step can finish without all clients (section 12b)."""
         return self.recovery and self.state in STEPS_WITH_DROPOUTS
@@ -239,87 +245,67 @@ class Server:
         return {} if waiting else self._finish_step()
 
     def _finish_step(self) -> PerClient:
-        """The messages of a step are here: answer them and move on."""
-        if self.recovery:
-            return self._finish_recovery_step()
-        # The lists carry the entries in the order of the ids, not of arrival (section 4).
-        bodies = self._bodies
-        in_order = b"".join(bodies[client_id] for client_id in CLIENT_IDS)
-        self._bodies = {}
+        """The messages of a step are here: answer them and move on.
 
-        if self.state is ServerState.WAIT_ADVERTS:
-            round_messages = self._round_message_bodies(bodies)
-            if self._expect_fingerprints:
-                self.state = ServerState.WAIT_FINGERPRINTS
-            else:
-                self.state = ServerState.WAIT_UPDATES
-            return {
-                client_id: [
-                    (MsgType.KEY_LIST, in_order),
-                    (MsgType.ROUND_MSG, round_messages[client_id]),
-                ]
-                for client_id in CLIENT_IDS
-            }
-
-        if self.state is ServerState.WAIT_FINGERPRINTS:
-            self.state = ServerState.WAIT_UPDATES
-            return self._to_all(MsgType.FINGERPRINT_LIST, in_order)
-
-        # WAIT_UPDATES: in the sum the masks of every pair cancel (section 7).
-        self.survivors = CLIENT_IDS
-        return self._send_result(add_mod(list(self.received_updates.values())))
-
-    def _send_result(self, raw_sum: np.ndarray) -> PerClient:
-        """Step 5: keep the sum and send it to the clients that are still here."""
-        self.raw_sum = raw_sum
-        self.state = ServerState.IDLE
-        body = pack_round(self.round_no) + vector_to_bytes(self.raw_sum)
-        return self._to_active(MsgType.RESULT, body)
-
-    # --- the steps with dropout recovery (section 12b)
-
-    def _finish_recovery_step(self) -> PerClient:
-        """Answer the messages of a step. A client may be missing only from the upload on."""
+        A client may be missing only with recovery, and only from the upload on.
+        """
         bodies, self._bodies = self._bodies, {}
+        # The lists carry the entries in the order of the ids, not of arrival (section 4).
         in_order = b"".join(bodies[client_id] for client_id in sorted(bodies))
 
         if self.state is ServerState.WAIT_ADVERTS:
-            self._adverts = bodies
-            self.state = ServerState.WAIT_SHARES
-            return self._to_all(MsgType.KEY_LIST, in_order)
+            if self.recovery:
+                self._adverts = bodies
+                self.state = ServerState.WAIT_SHARES
+                return self._to_all(MsgType.KEY_LIST, in_order)
+            key_lists = dict.fromkeys(CLIENT_IDS, in_order)
+            return self._send_round_messages(bodies, MsgType.KEY_LIST, key_lists)
 
         if self.state is ServerState.WAIT_SHARES:
             share_lists = build_share_lists(self.round_no, bodies)
-            round_messages = self._round_message_bodies(self._adverts)
-            if self._expect_fingerprints:
-                self.state = ServerState.WAIT_FINGERPRINTS
-            else:
-                self.state = ServerState.WAIT_UPDATES
-            return {
-                client_id: [
-                    (MsgType.SHARE_LIST, share_lists[client_id]),
-                    (MsgType.ROUND_MSG, round_messages[client_id]),
-                ]
-                for client_id in CLIENT_IDS
-            }
+            return self._send_round_messages(self._adverts, MsgType.SHARE_LIST, share_lists)
 
         if self.state is ServerState.WAIT_FINGERPRINTS:
             self.state = ServerState.WAIT_UPDATES
             return self._to_all(MsgType.FINGERPRINT_LIST, in_order)
 
         if self.state is ServerState.WAIT_UPDATES:
-            return self._fix_survivors()
+            if self.recovery:
+                return self._fix_survivors()
+            # In the sum the masks of every pair cancel (section 7).
+            self.survivors = CLIENT_IDS
+            return self._send_result(add_mod(list(self.received_updates.values())))
 
         if self.state is ServerState.WAIT_SURVIVOR_SIGS:
-            # Not verified here: the clients do it, and their check is the one that counts.
-            signatures = {
-                client_id: body[PREFIX_BYTES + FLAGS_BYTES :] for client_id, body in bodies.items()
-            }
-            self.state = ServerState.WAIT_UNMASK_SHARES
-            request = make_unmask_request(self.round_no, self._flags, signatures)
-            return self._to_enough(MsgType.UNMASK_REQUEST, request)
+            return self._request_shares(bodies)
 
         return self._unmask(bodies)
+
+    def _send_round_messages(
+        self, adverts: dict[int, bytes], list_type: MsgType, lists: dict[int, bytes]
+    ) -> PerClient:
+        """Step 2: send each client the list that ends step 1, and then its round message."""
+        round_messages = self._round_message_bodies(adverts)
+        if self._expect_fingerprints:
+            self.state = ServerState.WAIT_FINGERPRINTS
+        else:
+            self.state = ServerState.WAIT_UPDATES
+        return {
+            client_id: [
+                (list_type, lists[client_id]),
+                (MsgType.ROUND_MSG, round_messages[client_id]),
+            ]
+            for client_id in CLIENT_IDS
+        }
+
+    def _send_result(self, raw_sum: np.ndarray) -> PerClient:
+        """The end of a round: keep the sum and send it to the clients that are still here."""
+        self.raw_sum = raw_sum
+        self.state = ServerState.IDLE
+        body = pack_round(self.round_no) + vector_to_bytes(self.raw_sum)
+        return self._to_active(MsgType.RESULT, body)
+
+    # --- the steps with dropout recovery (section 12b)
 
     def _fix_survivors(self) -> PerClient:
         """Step 5: from here on the list does not change, whatever still arrives."""
@@ -332,7 +318,19 @@ class Server:
             return messages
         # A client that is only slow learns here that this round is over for it.
         left_out = set(CLIENT_IDS) - set(self.survivors)
-        return self._merge(self._abort_messages(left_out), messages)
+        return self._abort_messages(left_out) | messages
+
+    def _request_shares(self, signed: dict[int, bytes]) -> PerClient:
+        """Step 6: pass the signatures of the survivor list on and ask for the shares.
+
+        They are not verified here: the clients do it, and their check is the one that counts.
+        """
+        signatures = {
+            client_id: body[PREFIX_BYTES + FLAGS_BYTES :] for client_id, body in signed.items()
+        }
+        self.state = ServerState.WAIT_UNMASK_SHARES
+        request = make_unmask_request(self.round_no, self._flags, signatures)
+        return self._to_enough(MsgType.UNMASK_REQUEST, request)
 
     def _unmask(self, released: dict[int, bytes]) -> PerClient:
         """Step 7: rebuild what the shares give and take the masks off the sum."""
@@ -363,14 +361,6 @@ class Server:
         """Tell some clients that this round is over for them. It goes on for the others."""
         body = pack_round(self.round_no) + pack_id(SERVER_ID)
         return {client_id: [(MsgType.ABORT, body)] for client_id in sorted(client_ids)}
-
-    @staticmethod
-    def _merge(first: PerClient, second: PerClient) -> PerClient:
-        """Join two sets of messages. A client in both gets those of the second only.
-
-        That happens when a step ends in an abort of the whole round: one ABORT is enough.
-        """
-        return first | second
 
     # --- helpers
 

@@ -10,10 +10,8 @@ from secagg.errors import ProtocolError
 from secagg.group15 import G, P
 from secagg.identity import Roster, sign, verify
 from secagg.params import CLIENT_IDS, DH_BYTES, LABEL_KEX, LABEL_KEYS, N_CLIENTS, SIG_BYTES
-from secagg.wire import pack_id, pack_round
+from secagg.wire import ID_BYTES, ROUND_BYTES, pack_id, pack_round, split_evenly
 
-ROUND_BYTES = 8
-ID_BYTES = 1
 ADVERT_BYTES = ROUND_BYTES + ID_BYTES + DH_BYTES + SIG_BYTES  # 777
 
 
@@ -115,8 +113,7 @@ def check_key_list(
         raise ProtocolError("the key list has the wrong length")
 
     pubs = {}
-    for index, j in enumerate(CLIENT_IDS):
-        entry = body[index * ADVERT_BYTES : (index + 1) * ADVERT_BYTES]
+    for j, entry in zip(CLIENT_IDS, split_evenly(body, ADVERT_BYTES)):
         entry_round = entry[:ROUND_BYTES]
         entry_id = entry[ROUND_BYTES : ROUND_BYTES + ID_BYTES]
         pub = advert_public_value(entry)

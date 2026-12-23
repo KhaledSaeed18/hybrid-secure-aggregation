@@ -9,9 +9,9 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from secagg.errors import ProtocolError
 from secagg.identity import Roster, sign, verify
-from secagg.kex import ID_BYTES, ROUND_BYTES, encode_id
+from secagg.kex import encode_id
 from secagg.params import CLIENT_IDS, HASH_BYTES, LABEL_FP, N_CLIENTS, SIG_BYTES
-from secagg.wire import pack_round
+from secagg.wire import ID_BYTES, ROUND_BYTES, pack_round, split_evenly
 
 FINGERPRINT_BYTES = ROUND_BYTES + ID_BYTES + HASH_BYTES + HASH_BYTES + SIG_BYTES  # 457
 
@@ -53,9 +53,7 @@ def check_fingerprint_list(
     if len(body) != N_CLIENTS * FINGERPRINT_BYTES:
         raise ProtocolError("the fingerprint list has the wrong length")
 
-    for index, j in enumerate(CLIENT_IDS):
-        entry = body[index * FINGERPRINT_BYTES : (index + 1) * FINGERPRINT_BYTES]
-
+    for j, entry in zip(CLIENT_IDS, split_evenly(body, FINGERPRINT_BYTES)):
         # Position j must hold the entry of client j. Without this rule the server could
         # send us five copies of our own entry, and every value and signature would match.
         if entry[ROUND_END:ID_END] != encode_id(j):

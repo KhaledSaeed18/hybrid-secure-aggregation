@@ -1,4 +1,4 @@
-"""Frames on the wire (design specification, section 4). Framing only.
+"""Frames on the wire and the encoding of basic fields (design specification, section 4).
 
 A frame is a 4-byte length, a 1-byte type and the body. The length counts the
 type byte and the body. All integers are big-endian with fixed widths (DS-12).
@@ -13,9 +13,12 @@ import time
 import numpy as np
 
 from secagg.errors import ProtocolError
-from secagg.params import MAX_FRAME_BYTES, TIMEOUT_SECONDS
+from secagg.params import MAX_FRAME_BYTES, MODULUS_BITS, TIMEOUT_SECONDS
 
 LENGTH = struct.Struct(">I")
+ROUND_BYTES = 8
+ID_BYTES = 1
+ELEMENT_BYTES = MODULUS_BITS // 8  # one value of a masked update or a sum: 4
 
 
 class MsgType(enum.IntEnum):
@@ -161,14 +164,19 @@ def pack_round(round_no: int) -> bytes:
     """Encode a round number as 8 bytes."""
     if not 0 <= round_no < 2**64:
         raise ValueError("round number out of range")
-    return round_no.to_bytes(8, "big")
+    return round_no.to_bytes(ROUND_BYTES, "big")
 
 
 def pack_id(client_id: int) -> bytes:
     """Encode a client id as 1 byte (0 stands for the server in ABORT)."""
     if not 0 <= client_id <= 255:
         raise ValueError("client id out of range")
-    return client_id.to_bytes(1, "big")
+    return client_id.to_bytes(ID_BYTES, "big")
+
+
+def split_evenly(data: bytes, size: int) -> list[bytes]:
+    """Cut a field of equal entries into its entries."""
+    return [data[start : start + size] for start in range(0, len(data), size)]
 
 
 def vector_to_bytes(v: np.ndarray) -> bytes:
@@ -180,6 +188,6 @@ def vector_to_bytes(v: np.ndarray) -> bytes:
 
 def bytes_to_vector(data: bytes, length: int) -> np.ndarray:
     """Decode exactly `length` big-endian values into a new native uint32 array."""
-    if len(data) != 4 * length:
+    if len(data) != ELEMENT_BYTES * length:
         raise ProtocolError("vector has the wrong length")
     return np.frombuffer(data, dtype=">u4").astype(np.uint32)

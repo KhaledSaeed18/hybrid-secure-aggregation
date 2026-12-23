@@ -21,7 +21,7 @@ from secagg.fingerprints import (
     fingerprint_signed_bytes,
 )
 from secagg.identity import Roster, sign, verify
-from secagg.kex import ID_BYTES, ROUND_BYTES, encode_id
+from secagg.kex import encode_id
 from secagg.params import (
     CLIENT_IDS,
     EVIDENCE_MAGIC,
@@ -31,7 +31,7 @@ from secagg.params import (
     ROUNDMSG_BYTES,
     SIG_BYTES,
 )
-from secagg.wire import pack_round
+from secagg.wire import ID_BYTES, ROUND_BYTES, pack_round
 
 SIGNED_ROUNDMSG_BYTES = ROUNDMSG_BYTES + SIG_BYTES  # 204,040
 SIGNED_FINGERPRINT_BYTES = FINGERPRINT_BYTES + SIG_BYTES  # 841

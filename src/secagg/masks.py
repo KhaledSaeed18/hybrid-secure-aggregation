@@ -17,11 +17,18 @@ from secagg.params import (
     DH_BYTES,
     HASH_BYTES,
     LABEL_MASK,
-    MODULUS_BITS,
 )
-from secagg.wire import pack_round
+from secagg.wire import ELEMENT_BYTES, pack_round
 
-ELEMENT_BYTES = MODULUS_BITS // 8  # 4 keystream bytes for one mask element
+
+def derive_key(secret: bytes, info: bytes) -> bytes:
+    """Derive an AES-256 key from a secret with HKDF and SHA-256.
+
+    No salt is needed because every secret used here already has high entropy (section 7).
+    `info` names the purpose of the key, so one secret gives unrelated keys for two purposes.
+    """
+    hkdf = HKDF(algorithm=hashes.SHA256(), length=AES_KEY_BYTES, salt=None, info=info)
+    return hkdf.derive(secret)
 
 
 def derive_mask_key(
@@ -29,9 +36,8 @@ def derive_mask_key(
 ) -> bytes:
     """Derive the mask key that clients i and j share in one round.
 
-    HKDF turns the DH secret, which is not uniform, into a uniform AES-256 key. No salt is
-    needed because the secret already has high entropy (section 7). The info field makes
-    the key specific to the round and the pair (DS-9).
+    HKDF turns the DH secret, which is not uniform, into a uniform AES-256 key. The info
+    field makes the key specific to the round and the pair (DS-9).
 
     With a fingerprint (defence A on), two clients that received different round messages
     get different keys, so their masks do not cancel and the sum stays hidden.
@@ -50,8 +56,7 @@ def derive_mask_key(
         info += b"\x00"
     else:
         info += b"\x01" + fingerprint
-    hkdf = HKDF(algorithm=hashes.SHA256(), length=AES_KEY_BYTES, salt=None, info=info)
-    return hkdf.derive(secret)
+    return derive_key(secret, info)
 
 
 def mask_vector(key: bytes, length: int = D) -> np.ndarray:

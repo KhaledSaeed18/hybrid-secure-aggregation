@@ -11,6 +11,13 @@ PerClient = dict[int, list[tuple[MsgType, bytes]]]  # messages the server sends,
 
 All bodies follow the byte rules of DS-12. A round number is 0 .. 2^64 - 1.
 
+Two helpers are shared by several modules:
+
+```python
+wire.split_evenly(data, size) -> list[bytes]       # the entries of a list whose entries have equal length
+masks.derive_key(secret, info) -> bytes            # HKDF-SHA-256 without salt, 32 bytes: every key derivation of a round
+```
+
 ## fingerprints.py (defence B, design section 6 step 3)
 
 ```python
@@ -129,12 +136,15 @@ class Server:
 ATTACKED_POSITIONS = slice(0, D - N_OUT)     # W1, b1 and W2; everything except b2
 
 class MaliciousServer(Server):
-    def __init__(self, weights, learning_rate, target_id, *, variant="suppression", expect_fingerprints=True)
+    def __init__(self, weights, learning_rate, target_id, *, variant="suppression", **options)   # the options of Server
     def round_message_for(self, client_id: int) -> bytes
 
 recover_target_update(raw_sum) -> numpy.ndarray
 reconstruct_input(update, learning_rate) -> numpy.ndarray
+build_server(weights, learning_rate, *, attack=None, target_id=1, recovery=False, **options) -> Server
 ```
+
+- `build_server` returns the server for an attack: `None` gives the honest `Server`, one of `VARIANTS` a `MaliciousServer`, and `DIFFERENCE` a `DifferencingServer` (see the part on dropout recovery). The script `run_server.py` and `trace.py` both use it.
 
 - `variant` is `"suppression"` or `"learning_rate"`; anything else, or a target outside 1..5, is a `ValueError`. Everything except `round_message_for` is inherited unchanged: the attack is only in which bytes each client receives.
 - The target receives the honest round message. Every other client receives:
@@ -174,7 +184,7 @@ default_home() -> pathlib.Path
     # The directory for key files and the roster: the value of the environment variable
     # SECAGG_HOME if set, else ~/.secagg . It is outside the repository (DS-4).
 
-key_file_path(home, client_id) -> pathlib.Path        # home / "client<N>.key"
+key_file_path(home, party_id) -> pathlib.Path         # home / "client<N>.key", or "server.key" for SERVER_ID
 roster_path(home) -> pathlib.Path                      # home / "roster.json"
 
 create_keys(home, passwords: dict[int, str], *, overwrite=False) -> Roster
@@ -361,7 +371,7 @@ find_evidence(round_no, own_id, entries, server_public_key, roster) -> Evidence 
 
 ```python
 Server(weights, learning_rate, *, expect_fingerprints=True, signing_key=None)
-MaliciousServer(weights, learning_rate, target_id, *, variant="suppression", expect_fingerprints=True, signing_key=None)
+MaliciousServer(weights, learning_rate, target_id, *, variant="suppression", **options)      # signing_key included
 Client(client_id, signing_key, roster, sample, *, defence_a=True, defence_b=True, server_key=None)
 ```
 
@@ -554,7 +564,7 @@ New attributes, for reading only:
 ServerState: WAIT_SHARES, WAIT_SURVIVOR_SIGS, WAIT_UNMASK_SHARES        # besides the four above
 Server(weights, learning_rate, *, expect_fingerprints=True, signing_key=None, recovery=False, expect_defence_a=True)
 Server.client_gone(client_id) -> PerClient
-MaliciousServer(..., recovery=False, expect_defence_a=True)
+MaliciousServer(..., **options)                                         # recovery and expect_defence_a included
 DifferencingServer(weights, learning_rate, target_id, **options)        # the options of Server without recovery, which is always on
 difference_of_sums(first, second) -> numpy.ndarray                      # uint32, modulo 2^32
 ```

@@ -54,97 +54,115 @@ def run_round(
         raise ValueError("only the clients 1..5 can drop out")
     if set(clients) != set(CLIENT_IDS):
         raise ValueError("clients must hold exactly the ids 1..5")
+    return _LocalRound(server, clients, tamper, dropouts, connections_close).run(round_no)
 
-    ids = {client_name(client_id): client_id for client_id in CLIENT_IDS}
-    queue = deque()  # (sender, receiver, type, body), first in first out
-    transcript = []
-    got_result = set()
-    aborted_clients = set()
-    dropped = set()
 
-    def queue_from_server(per_client):
+class _LocalRound:
+    """The messages in flight and what has been noted down during one round."""
+
+    def __init__(self, server, clients, tamper, dropouts, connections_close):
+        self.server = server
+        self.clients = clients
+        self.tamper = tamper
+        self.dropouts = dropouts
+        self.connections_close = connections_close
+        self.queue = deque()  # (client id, sent by the server, type, body), first in first out
+        self.transcript = []
+        self.got_result = set()
+        self.aborted_clients = set()
+        self.dropped = set()
+
+    def run(self, round_no: int) -> RoundOutcome:
+        """Deliver messages until the round is over for everybody."""
+        self._queue_from_server(self.server.start_round(round_no))
+        self._deliver_all()
+
+        # With recovery the server's time limit can finish a step, and it comes before those
+        # of the clients (section 12b). Each call ends one step, so this loop ends as well.
+        while self.server.recovery and self.server.state is not ServerState.IDLE:
+            self._queue_from_server(self.server.on_timeout())
+            self._deliver_all()
+
+        if self._somebody_waits():
+            # The message will not come. With real sockets the timers of section 2 would end
+            # the round now.
+            self._queue_from_server(self.server.on_timeout())
+            for client_id, client in self.clients.items():
+                if client_id not in self.dropped:
+                    self._queue_from_client(client_id, client.on_timeout())
+            self._deliver_all()
+        for client_id in self.dropped:
+            # Its process is gone, and its round secrets with it.
+            self.clients[client_id].on_timeout()
+        return self._outcome()
+
+    def _queue_from_server(self, per_client) -> None:
         for client_id, messages in per_client.items():
             for msg_type, body in messages:
-                queue.append((SERVER, client_name(client_id), msg_type, body))
+                self.queue.append((client_id, True, msg_type, body))
 
-    def queue_from_client(client_id, messages):
+    def _queue_from_client(self, client_id, messages) -> None:
         for msg_type, body in messages:
-            if msg_type == dropouts.get(client_id):
-                dropped.add(client_id)
-                if connections_close:
+            if msg_type == self.dropouts.get(client_id):
+                self.dropped.add(client_id)
+                if self.connections_close:
                     # In line with the messages, so what it sent before is delivered first.
-                    queue.append((client_name(client_id), SERVER, None, b""))
+                    self.queue.append((client_id, False, None, b""))
                 return
             # A client sends ABORT exactly when it aborts by itself. This includes
             # refusing a ROUND_START, which leaves its state at IDLE.
             if msg_type == MsgType.ABORT:
-                aborted_clients.add(client_id)
-            queue.append((client_name(client_id), SERVER, msg_type, body))
+                self.aborted_clients.add(client_id)
+            self.queue.append((client_id, False, msg_type, body))
 
-    def deliver_to_client(client_id, msg_type, body):
-        client = clients[client_id]
-        state_before = client.state
+    def _deliver_all(self) -> None:
+        while self.queue:
+            client_id, from_server, msg_type, body = self.queue.popleft()
+            if from_server:
+                self._deliver_to_client(client_id, msg_type, body)
+            elif msg_type is None:
+                self._queue_from_server(self.server.client_gone(client_id))
+            else:
+                self.transcript.append((client_name(client_id), SERVER, msg_type, len(body)))
+                self._queue_from_server(self.server.handle(client_id, msg_type, body))
+
+    def _deliver_to_client(self, client_id, msg_type, body) -> None:
+        if client_id in self.dropped:
+            return
+        if self.tamper is not None:
+            body = self.tamper(client_id, msg_type, body)
+            if body is None:
+                return  # dropped, so it was never delivered
+        self.transcript.append((SERVER, client_name(client_id), msg_type, len(body)))
+        client = self.clients[client_id]
+        was_running = client.state is not ClientState.IDLE
         replies = client.handle(msg_type, body)
         # An ABORT from the server ends a running round without a reply.
-        if msg_type == MsgType.ABORT and state_before is not ClientState.IDLE:
-            aborted_clients.add(client_id)
+        if msg_type == MsgType.ABORT and was_running:
+            self.aborted_clients.add(client_id)
         if msg_type == MsgType.RESULT:
-            got_result.add(client_id)
-        queue_from_client(client_id, replies)
+            self.got_result.add(client_id)
+        self._queue_from_client(client_id, replies)
 
-    def deliver_all():
-        while queue:
-            sender, receiver, msg_type, body = queue.popleft()
-            if msg_type is None:
-                queue_from_server(server.client_gone(ids[sender]))
-                continue
-            if sender == SERVER and ids[receiver] in dropped:
-                continue
-            if sender == SERVER and tamper is not None:
-                body = tamper(ids[receiver], msg_type, body)
-                if body is None:
-                    continue  # dropped, so it was never delivered
-            transcript.append((sender, receiver, msg_type, len(body)))
-            if receiver == SERVER:
-                queue_from_server(server.handle(ids[sender], msg_type, body))
-            else:
-                deliver_to_client(ids[receiver], msg_type, body)
+    def _somebody_waits(self) -> bool:
+        return self.server.state is not ServerState.IDLE or any(
+            client.state is not ClientState.IDLE
+            for client_id, client in self.clients.items()
+            if client_id not in self.dropped
+        )
 
-    queue_from_server(server.start_round(round_no))
-    deliver_all()
-
-    # With recovery the server's time limit can finish a step, and it comes before those of
-    # the clients (section 12b). Each call ends one step, so this loop ends as well.
-    while server.recovery and server.state is not ServerState.IDLE:
-        queue_from_server(server.on_timeout())
-        deliver_all()
-
-    # Somebody still waits for a message that will not come. With real sockets the
-    # timers of section 2 would end the round now.
-    still_waiting = server.state is not ServerState.IDLE or any(
-        client.state is not ClientState.IDLE
-        for client_id, client in clients.items()
-        if client_id not in dropped
-    )
-    if still_waiting:
-        queue_from_server(server.on_timeout())
-        for client_id, client in clients.items():
-            if client_id not in dropped:
-                queue_from_client(client_id, client.on_timeout())
-        deliver_all()
-    for client_id in dropped:
-        clients[client_id].on_timeout()  # its process is gone, and its round secrets with it
-
-    # A client that rejected its RESULT has aborted, so it does not count as served. With
-    # recovery a client that the round went on without does not matter here.
-    all_served = got_result == server.active and not aborted_clients & server.active
-    return RoundOutcome(
-        completed=server.raw_sum is not None and all_served,
-        raw_sum=server.raw_sum,
-        uploads=dict(server.received_updates),
-        aborted_clients=aborted_clients,
-        server_aborted=server.aborted,
-        transcript=transcript,
-        survivors=server.survivors,
-        dropped_clients=dropped,
-    )
+    def _outcome(self) -> RoundOutcome:
+        server = self.server
+        # A client that rejected its RESULT has aborted, so it does not count as served. With
+        # recovery a client that the round went on without does not matter here.
+        all_served = self.got_result == server.active and not self.aborted_clients & server.active
+        return RoundOutcome(
+            completed=server.raw_sum is not None and all_served,
+            raw_sum=server.raw_sum,
+            uploads=dict(server.received_updates),
+            aborted_clients=self.aborted_clients,
+            server_aborted=server.aborted,
+            transcript=self.transcript,
+            survivors=server.survivors,
+            dropped_clients=self.dropped,
+        )

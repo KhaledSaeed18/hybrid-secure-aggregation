@@ -36,9 +36,10 @@ def default_home() -> pathlib.Path:
     return pathlib.Path.home() / ".secagg"
 
 
-def key_file_path(home, client_id: int) -> pathlib.Path:
-    """Return the path of one client's encrypted key file."""
-    return pathlib.Path(home) / f"client{client_id}.key"
+def key_file_path(home, party_id: int) -> pathlib.Path:
+    """Return the path of the encrypted key file of a client, or of the server (SERVER_ID)."""
+    name = "server" if party_id == SERVER_ID else f"client{party_id}"
+    return pathlib.Path(home) / f"{name}.key"
 
 
 def roster_path(home) -> pathlib.Path:
@@ -48,7 +49,7 @@ def roster_path(home) -> pathlib.Path:
 
 def server_key_path(home) -> pathlib.Path:
     """Return the path of the server's encrypted key file."""
-    return pathlib.Path(home) / "server.key"
+    return key_file_path(home, SERVER_ID)
 
 
 def server_public_path(home) -> pathlib.Path:
@@ -75,47 +76,48 @@ def create_keys(home, passwords: dict[int, str], *, overwrite: bool = False) -> 
     """
     home = pathlib.Path(home)
     with_server = SERVER_ID in passwords
+    targets = [key_file_path(home, client_id) for client_id in CLIENT_IDS] + [roster_path(home)]
+    if with_server:
+        targets += [server_key_path(home), server_public_path(home)]
+    _check_setup(home, passwords, [] if overwrite else targets)
+
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    keys = {client_id: generate_signing_key() for client_id in CLIENT_IDS}
+    roster = Roster({client_id: key.public_key() for client_id, key in keys.items()})
+    if with_server:
+        keys[SERVER_ID] = generate_signing_key()
+        server_public = public_key_to_der(keys[SERVER_ID].public_key())
+        # As in the roster: a party with the same key could sign for the other one.
+        if any(server_public == public_key_to_der(roster.public_key(i)) for i in CLIENT_IDS):
+            raise ValueError("the server and a client have the same public key")
+
+    # Inside home, because a move is one step only within one file system.
+    with tempfile.TemporaryDirectory(dir=home, prefix=".setup-") as staging:
+        for party_id, key in keys.items():
+            save_key_file(key_file_path(staging, party_id), key, party_id, passwords[party_id])
+        roster.save(roster_path(staging))
+        if with_server:
+            server_public_path(staging).write_bytes(server_public)
+        for target in targets:
+            os.replace(pathlib.Path(staging) / target.name, target)
+    return roster
+
+
+def _check_setup(home: pathlib.Path, passwords: dict[int, str], must_be_new) -> None:
+    """Refuse a setup that cannot succeed or would be unsafe. Nothing is written here."""
     if set(passwords) - {SERVER_ID} != set(CLIENT_IDS):
         raise ValueError("passwords must hold the client ids 1 to 5, and 0 only for the server")
     if any(len(password) < MIN_PASSWORD_LENGTH for password in passwords.values()):
         raise ValueError(f"each password must have at least {MIN_PASSWORD_LENGTH} characters")
-    targets = [key_file_path(home, client_id) for client_id in CLIENT_IDS] + [roster_path(home)]
-    if with_server:
-        targets += [server_key_path(home), server_public_path(home)]
-    if not overwrite:
-        for target in targets:
-            if target.exists():
-                raise FileExistsError(f"{target} already exists")
+    for path in must_be_new:
+        if path.exists():
+            raise FileExistsError(f"{path} already exists")
     # DS-4: resolve() follows links, so a link cannot hide a place inside the repository.
     if home.resolve().is_relative_to(PROJECT_ROOT):
         raise ValueError("the key directory must be outside the source tree of this project")
     # Refused and not repaired: the directory may be shared with others on purpose.
     if home.exists() and _open_to_others(home):
         raise ValueError(f"{home} is accessible by group or others; it must have mode 0700")
-
-    home.mkdir(mode=0o700, parents=True, exist_ok=True)
-    keys = {client_id: generate_signing_key() for client_id in CLIENT_IDS}
-    roster = Roster({client_id: key.public_key() for client_id, key in keys.items()})
-    if with_server:
-        server_key = generate_signing_key()
-        server_public = public_key_to_der(server_key.public_key())
-        # As in the roster: a party with the same key could sign for the other one.
-        if any(server_public == public_key_to_der(key.public_key()) for key in keys.values()):
-            raise ValueError("the server and a client have the same public key")
-
-    # Inside home, because a move is one step only within one file system.
-    with tempfile.TemporaryDirectory(dir=home, prefix=".setup-") as staging:
-        for client_id in CLIENT_IDS:
-            path = key_file_path(staging, client_id)
-            save_key_file(path, keys[client_id], client_id, passwords[client_id])
-        roster.save(roster_path(staging))
-        if with_server:
-            path = server_key_path(staging)
-            save_key_file(path, server_key, SERVER_ID, passwords[SERVER_ID])
-            server_public_path(staging).write_bytes(server_public)
-        for target in targets:
-            os.replace(pathlib.Path(staging) / target.name, target)
-    return roster
 
 
 def load_roster(home) -> Roster:

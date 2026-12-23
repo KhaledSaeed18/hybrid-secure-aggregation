@@ -1,8 +1,9 @@
-"""The gradient suppression attack (design specification, section 10).
+"""The malicious servers (design specification, sections 10 and 12b).
 
-The malicious server breaks no cryptography. It sends different round messages to
-different clients, so that only the target contributes to the sum. The masks cancel
-as usual, and the sum is then the target's own update.
+None of them breaks any cryptography. MaliciousServer sends different round messages to
+different clients, so that only the target contributes to the sum. The masks cancel as
+usual, and the sum is then the target's own update. DifferencingServer compares the sums
+of two honest rounds instead.
 """
 
 import numpy as np
@@ -17,35 +18,20 @@ from secagg.wire import MsgType
 # W1, b1 and W2. The last N_OUT positions are b2, whose gradient cannot be suppressed.
 ATTACKED_POSITIONS = slice(0, D - N_OUT)
 
-VARIANTS = ("suppression", "learning_rate")
+VARIANTS = ("suppression", "learning_rate")  # the kinds of model inconsistency
+DIFFERENCE = "difference"  # the attack of DifferencingServer, which needs recovery
 
 
 class MaliciousServer(Server):
     """A server that isolates one target. Only round_message_for differs."""
 
-    def __init__(
-        self,
-        weights,
-        learning_rate,
-        target_id,
-        *,
-        variant="suppression",
-        expect_fingerprints=True,
-        signing_key=None,
-        recovery=False,
-        expect_defence_a=True,
-    ):
-        """Take the arguments of Server, the client to attack and the kind of attack."""
-        # With a signing key this server signs each of its different messages, because the
-        # clients refuse an unsigned one. That is what gives them evidence (section 12a).
-        super().__init__(
-            weights,
-            learning_rate,
-            expect_fingerprints=expect_fingerprints,
-            signing_key=signing_key,
-            recovery=recovery,
-            expect_defence_a=expect_defence_a,
-        )
+    def __init__(self, weights, learning_rate, target_id, *, variant="suppression", **options):
+        """Take the arguments of Server, the client to attack and the kind of attack.
+
+        With a signing key this server signs each of its different messages, because the
+        clients refuse an unsigned one. That is what gives them evidence (section 12a).
+        """
+        super().__init__(weights, learning_rate, **options)
         if target_id not in CLIENT_IDS:
             raise ValueError("target id must be 1..5")
         if variant not in VARIANTS:
@@ -89,11 +75,13 @@ class DifferencingServer(Server):
         self._first_round = None
 
     def start_round(self, round_no: int):
+        """Begin a round as an honest server does, and remember which one was the first."""
         if self._first_round is None:
             self._first_round = round_no
         return super().start_round(round_no)
 
     def handle(self, client_id: int, msg_type: MsgType, body: bytes):
+        """Process a message, but treat the target as missing from the second round on."""
         ignored = (
             client_id == self.target_id
             and msg_type == MsgType.MASKED_UPDATE
@@ -106,6 +94,22 @@ class DifferencingServer(Server):
 
     def apply_result(self) -> None:
         """Keep the old model, so that every client computes the same update again."""
+
+
+def build_server(
+    weights, learning_rate, *, attack=None, target_id=1, recovery=False, **options
+) -> Server:
+    """Return the honest server, or the malicious one for an attack.
+
+    `attack` is None, one of VARIANTS, or DIFFERENCE. The options are those of Server.
+    """
+    if attack is None:
+        return Server(weights, learning_rate, recovery=recovery, **options)
+    if attack == DIFFERENCE:
+        return DifferencingServer(weights, learning_rate, target_id, **options)
+    return MaliciousServer(
+        weights, learning_rate, target_id, variant=attack, recovery=recovery, **options
+    )
 
 
 def difference_of_sums(first: np.ndarray, second: np.ndarray) -> np.ndarray:

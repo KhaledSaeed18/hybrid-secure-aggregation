@@ -99,7 +99,7 @@ def serve(
     connections = {}  # client id -> socket; a client whose connection failed is removed
     outcomes = []
     try:
-        _accept_clients(listener, connections, timeout, say)
+        _Lobby(listener, connections, timeout, say).wait_for_everybody()
         for round_no in range(first_round, first_round + rounds):
             _run_round(server, connections, round_no, timeout, say)
             completed = server.raw_sum is not None
@@ -126,8 +126,8 @@ def serve(
     return outcomes
 
 
-def _accept_clients(listener, connections, timeout, say) -> None:
-    """Fill `connections` until all five clients have sent a valid HELLO.
+class _Lobby:
+    """The wait for the five clients before the first round.
 
     A connection that sends nothing only sits in the selector, and is closed when it has not
     said HELLO within `timeout` seconds. At most MAX_SILENT of them are kept: when that many
@@ -138,51 +138,78 @@ def _accept_clients(listener, connections, timeout, say) -> None:
     A client stays in the selector after its HELLO. If it leaves before the first round, we
     notice and its id is free again.
     """
-    listener.setblocking(False)  # a connection may be gone again before accept is called
-    silent = {}  # connected, but no HELLO yet: socket -> the moment its time is up
-    try:
-        with selectors.DefaultSelector() as selector:
-            selector.register(listener, selectors.EVENT_READ)
-            while len(connections) < N_CLIENTS:
+
+    def __init__(self, listener, connections, timeout, say):
+        self.listener = listener
+        self.connections = connections  # client id -> socket, filled here
+        self.timeout = timeout
+        self.say = say
+        self.silent = {}  # connected, but no HELLO yet: socket -> the moment its time is up
+        self.selector = selectors.DefaultSelector()
+
+    def wait_for_everybody(self) -> None:
+        """Return when all five clients have sent a valid HELLO."""
+        self.listener.setblocking(False)  # a connection may be gone before accept is called
+        try:
+            self.selector.register(self.listener, selectors.EVENT_READ)
+            while len(self.connections) < N_CLIENTS:
                 # Wake up at least once a second to close connections whose time is up.
-                for key, _ in selector.select(timeout=1.0):
-                    sock = key.fileobj
-                    if sock is listener:
-                        new_sock = _accept(listener)
-                        if new_sock is None:
-                            continue
-                        if len(silent) >= MAX_SILENT:
-                            new_sock.close()
-                            say("connection refused: too many connections without a HELLO")
-                            continue
-                        silent[new_sock] = time.monotonic() + timeout
-                        selector.register(new_sock, selectors.EVENT_READ)
-                        continue
-                    if sock not in silent:
-                        # This client has said HELLO already (key.data is its id). Usually it
-                        # has closed the connection, and _receive drops it. A complete frame
-                        # is ignored, because no round is running yet.
-                        if _receive(connections, key.data, timeout, say) is None:
-                            selector.unregister(sock)
-                        continue
-                    client_id = _read_hello(sock, timeout)
-                    del silent[sock]
-                    if client_id is None or client_id in connections:
-                        selector.unregister(sock)
-                        sock.close()
-                        say("connection refused: no valid HELLO, or the id is already taken")
-                        continue
-                    connections[client_id] = sock
-                    selector.modify(sock, selectors.EVENT_READ, client_id)
-                    say(f"client {client_id} connected")
-                for sock in [s for s, limit in silent.items() if time.monotonic() > limit]:
-                    del silent[sock]
-                    selector.unregister(sock)
-                    sock.close()
-                    say("connection closed: no HELLO in time")
-    finally:
-        for sock in silent:
+                for key, _ in self.selector.select(timeout=1.0):
+                    if key.fileobj is self.listener:
+                        self._admit()
+                    elif key.fileobj in self.silent:
+                        self._greet(key.fileobj)
+                    else:
+                        self._hear_again(key.fileobj, key.data)
+                self._close_expired()
+        finally:
+            self.selector.close()
+            for sock in self.silent:
+                sock.close()
+
+    def _admit(self) -> None:
+        """Take a new connection, unless too many are already waiting without a HELLO."""
+        sock = _accept(self.listener)
+        if sock is None:
+            return
+        if len(self.silent) >= MAX_SILENT:
             sock.close()
+            self.say("connection refused: too many connections without a HELLO")
+            return
+        self.silent[sock] = time.monotonic() + self.timeout
+        self.selector.register(sock, selectors.EVENT_READ)
+
+    def _greet(self, sock) -> None:
+        """Read the first frame of a connection and keep it only if it is a valid HELLO."""
+        client_id = _read_hello(sock, self.timeout)
+        del self.silent[sock]
+        if client_id is None or client_id in self.connections:
+            self._turn_away(sock, "connection refused: no valid HELLO, or the id is already taken")
+            return
+        self.connections[client_id] = sock
+        self.selector.modify(sock, selectors.EVENT_READ, client_id)
+        self.say(f"client {client_id} connected")
+
+    def _hear_again(self, sock, client_id: int) -> None:
+        """Something came from a client that has said HELLO already.
+
+        Usually it has closed the connection, and _receive drops it. A complete frame is
+        ignored, because no round is running yet.
+        """
+        if _receive(self.connections, client_id, self.timeout, self.say) is None:
+            self.selector.unregister(sock)
+
+    def _close_expired(self) -> None:
+        """Close the connections that have not said HELLO in time."""
+        now = time.monotonic()
+        for sock in [sock for sock, limit in self.silent.items() if now > limit]:
+            del self.silent[sock]
+            self._turn_away(sock, "connection closed: no HELLO in time")
+
+    def _turn_away(self, sock, reason: str) -> None:
+        self.selector.unregister(sock)
+        sock.close()
+        self.say(reason)
 
 
 def _accept(listener) -> socket.socket | None:

@@ -13,25 +13,15 @@ import os
 
 import numpy as np
 from cryptography.exceptions import InvalidTag
-from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import dh, rsa
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from secagg.errors import ProtocolError
 from secagg.group15 import G, P, Q
 from secagg.identity import Roster, sign, verify
-from secagg.kex import (
-    ID_BYTES,
-    ROUND_BYTES,
-    decode_public_value,
-    dh_public_bytes,
-    encode_id,
-    shared_secret,
-)
-from secagg.masks import derive_mask_key, mask_vector
+from secagg.kex import decode_public_value, dh_public_bytes, encode_id, shared_secret
+from secagg.masks import derive_key, derive_mask_key, mask_vector
 from secagg.params import (
-    AES_KEY_BYTES,
     CLIENT_IDS,
     DH_BYTES,
     GCM_NONCE_BYTES,
@@ -49,7 +39,7 @@ from secagg.params import (
     THRESHOLD,
 )
 from secagg.shamir import check_share, combine, split
-from secagg.wire import pack_round
+from secagg.wire import ID_BYTES, ROUND_BYTES, pack_round, split_evenly
 
 ADVERT2_BYTES = ROUND_BYTES + ID_BYTES + DH_BYTES + DH_BYTES + SIG_BYTES  # 1,161
 PAIR_BYTES = SHARE_BYTES + SHARE_BYTES  # share of x_i, then share of b_i: 768
@@ -63,11 +53,6 @@ UNMASK_REQUEST_BYTES = ROUND_BYTES + FLAGS_BYTES + N_CLIENTS * SIG_BYTES  # 1,93
 UNMASK_SHARES_BYTES = ROUND_BYTES + ID_BYTES + N_CLIENTS * SHARE_BYTES  # 1,929
 
 NO_SIGNATURE = bytes(SIG_BYTES)  # the slot of a client that did not sign
-
-
-def _split_evenly(data: bytes, size: int) -> list[bytes]:
-    """Cut a field of equal entries into its entries."""
-    return [data[start : start + size] for start in range(0, len(data), size)]
 
 
 # --- step 1: the key advert with two public values
@@ -117,7 +102,7 @@ def check_key_list2(
         raise ProtocolError("the key list has the wrong length")
 
     pubs, cpubs = {}, {}
-    for j, entry in zip(CLIENT_IDS, _split_evenly(body, ADVERT2_BYTES)):
+    for j, entry in zip(CLIENT_IDS, split_evenly(body, ADVERT2_BYTES)):
         if entry[ROUND_BYTES : ROUND_BYTES + ID_BYTES] != encode_id(j):
             raise ProtocolError(f"key list position {j} holds another id")
         if entry[:ROUND_BYTES] != pack_round(round_no):
@@ -165,9 +150,7 @@ def derive_channel_key(secret: bytes, round_no: int, sender: int, receiver: int)
     """
     if len(secret) != DH_BYTES:
         raise ValueError(f"the DH secret must have {DH_BYTES} bytes")
-    info = _pair_info(round_no, sender, receiver)
-    hkdf = HKDF(algorithm=hashes.SHA256(), length=AES_KEY_BYTES, salt=None, info=info)
-    return hkdf.derive(secret)
+    return derive_key(secret, _pair_info(round_no, sender, receiver))
 
 
 def _associated_data(round_no: int, sender: int, receiver: int, t: bytes) -> bytes:
@@ -237,7 +220,7 @@ def build_share_lists(round_no: int, bodies: dict[int, bytes]) -> dict[int, byte
     entries = {}  # (sender, receiver) -> entry
     for sender, body in bodies.items():
         receivers = [j for j in CLIENT_IDS if j != sender]
-        parts = _split_evenly(body[ROUND_BYTES + ID_BYTES :], SHARE_ENTRY_BYTES)
+        parts = split_evenly(body[ROUND_BYTES + ID_BYTES :], SHARE_ENTRY_BYTES)
         entries.update({(sender, j): part for j, part in zip(receivers, parts)})
     return {
         receiver: pack_round(round_no)
@@ -261,7 +244,7 @@ def open_share_list(
         raise ProtocolError("the share list is for another round")
     senders = [j for j in CLIENT_IDS if j != own_id]
     pairs = {}
-    for j, entry in zip(senders, _split_evenly(body[ROUND_BYTES:], SHARE_ENTRY_BYTES)):
+    for j, entry in zip(senders, split_evenly(body[ROUND_BYTES:], SHARE_ENTRY_BYTES)):
         key = derive_channel_key(shared_secret(channel_key, cpubs[j]), round_no, j, own_id)
         pairs[j] = open_pair(key, round_no, j, own_id, t, entry)
         check_share(pairs[j][:SHARE_BYTES])  # both raise if the share is not below q
@@ -277,8 +260,7 @@ def self_mask(seed: bytes, round_no: int, client_id: int) -> np.ndarray:
     if len(seed) != SEED_BYTES:
         raise ValueError(f"the seed must have {SEED_BYTES} bytes")
     info = LABEL_SELF + pack_round(round_no) + encode_id(client_id)
-    hkdf = HKDF(algorithm=hashes.SHA256(), length=AES_KEY_BYTES, salt=None, info=info)
-    return mask_vector(hkdf.derive(seed))
+    return mask_vector(derive_key(seed, info))
 
 
 # --- step 5: the survivor list
@@ -366,7 +348,7 @@ def check_unmask_request(
 
     signed = survivor_signed_bytes(round_no, t, flags)  # from our own values only
     count = 0
-    for j, slot in zip(CLIENT_IDS, _split_evenly(body[flags_end:], SIG_BYTES)):
+    for j, slot in zip(CLIENT_IDS, split_evenly(body[flags_end:], SIG_BYTES)):
         if j == own_id and slot != own_signature:
             raise ProtocolError("our own survivor signature was changed")
         if slot == NO_SIGNATURE:
@@ -436,7 +418,7 @@ def remove_masks(
     the h that went into the mask keys of each survivor, or None without defence A.
     """
     columns = {
-        holder: _split_evenly(body[ROUND_BYTES + ID_BYTES :], SHARE_BYTES)
+        holder: split_evenly(body[ROUND_BYTES + ID_BYTES :], SHARE_BYTES)
         for holder, body in released.items()
     }
     survivors = survivors_of(flags)

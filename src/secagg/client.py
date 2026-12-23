@@ -21,14 +21,7 @@ from secagg.evidence import (
 )
 from secagg.fingerprints import FINGERPRINT_BYTES, check_fingerprint_list, make_fingerprint
 from secagg.identity import Roster, public_key_to_der
-from secagg.kex import (
-    ROUND_BYTES,
-    check_key_list,
-    key_list_hash,
-    make_advert,
-    new_dh_key,
-    shared_secret,
-)
+from secagg.kex import check_key_list, key_list_hash, make_advert, new_dh_key, shared_secret
 from secagg.masks import apply_masks, derive_mask_key, mask_vector
 from secagg.model import compute_update
 from secagg.params import CLIENT_IDS, D, N_CLIENTS, N_IN, N_OUT, ROUNDMSG_BYTES, SEED_BYTES
@@ -48,7 +41,15 @@ from secagg.recovery import (
     survivors_of,
 )
 from secagg.roundmsg import fingerprint, parse
-from secagg.wire import MsgType, bytes_to_vector, pack_id, pack_round, vector_to_bytes
+from secagg.wire import (
+    ROUND_BYTES,
+    MsgType,
+    bytes_to_vector,
+    pack_id,
+    pack_round,
+    split_evenly,
+    vector_to_bytes,
+)
 
 Outgoing = list[tuple[MsgType, bytes]]  # messages a client sends to the server
 
@@ -212,20 +213,16 @@ class Client:
             return []  # the server already knows, so there is no reply
         if msg_type != LEGAL_MESSAGE[self.state]:
             raise ProtocolError(f"message {msg_type!r} is not legal in {self.state.name}")
-
-        if self.state is ClientState.WAIT_KEY_LIST:
-            return self._on_key_list(body)
-        if self.state is ClientState.WAIT_ROUND_MSG:
-            return self._on_round_msg(body)
-        if self.state is ClientState.WAIT_FP_LIST:
-            return self._on_fingerprint_list(body)
-        if self.state is ClientState.WAIT_SHARE_LIST:
-            return self._on_share_list(body)
-        if self.state is ClientState.WAIT_SURVIVORS:
-            return self._on_survivors(body)
-        if self.state is ClientState.WAIT_UNMASK_REQUEST:
-            return self._on_unmask_request(body)
-        return self._on_result(body)
+        method = {
+            MsgType.KEY_LIST: self._on_key_list,
+            MsgType.SHARE_LIST: self._on_share_list,
+            MsgType.ROUND_MSG: self._on_round_msg,
+            MsgType.FINGERPRINT_LIST: self._on_fingerprint_list,
+            MsgType.SURVIVORS: self._on_survivors,
+            MsgType.UNMASK_REQUEST: self._on_unmask_request,
+            MsgType.RESULT: self._on_result,
+        }[msg_type]
+        return method(body)
 
     def _start_round(self, round_no: int) -> Outgoing:
         """Step 1, first half: make a new DH key and send it signed."""
@@ -345,10 +342,10 @@ class Client:
         """
         if len(body) != N_CLIENTS * SIGNED_FINGERPRINT_BYTES:
             raise ProtocolError("the signed fingerprint list has the wrong length")
-        entries = []
-        for index in range(N_CLIENTS):
-            entry = body[index * SIGNED_FINGERPRINT_BYTES : (index + 1) * SIGNED_FINGERPRINT_BYTES]
-            entries.append((entry[:FINGERPRINT_BYTES], entry[FINGERPRINT_BYTES:]))
+        entries = [
+            (entry[:FINGERPRINT_BYTES], entry[FINGERPRINT_BYTES:])
+            for entry in split_evenly(body, SIGNED_FINGERPRINT_BYTES)
+        ]
         plain_list = b"".join(fingerprint_body for fingerprint_body, _ in entries)
 
         # Our own statement comes from our memory, not from the server, which could have
@@ -395,7 +392,7 @@ class Client:
         return [(MsgType.UNMASK_SHARES, reply)]
 
     def _on_result(self, body: bytes) -> Outgoing:
-        """Step 5: decode the sum. Its value cannot be checked (section 1, not goals)."""
+        """The end of a round: decode the sum. Its value cannot be checked (section 1, not goals)."""
         if body[:ROUND_BYTES] != pack_round(self.last_round):
             raise ProtocolError("the result is for another round")
         self.result = decode_sum(bytes_to_vector(body[ROUND_BYTES:], D))
