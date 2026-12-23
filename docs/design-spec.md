@@ -417,7 +417,7 @@ src/secagg/
   errors.py     the error types
   group15.py    the RFC 3526 prime
   keystore.py   save_key_file, load_key_file                      (section 3)
-  identity.py   generate_signing_key, sign, verify, Roster        (section 3)
+  identity.py   generate_signing_key(s), sign, verify, Roster     (section 3)
   kex.py        new_dh_key, make_advert, check_key_list, shared_secret, key_list_hash   (section 6.1)
   masks.py      derive_key, derive_mask_key, mask_vector, apply_masks   (section 7)
   encoding.py   encode_update, decode_sum                         (section 8)

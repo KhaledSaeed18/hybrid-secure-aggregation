@@ -14,10 +14,10 @@ from secagg.attack import build_server
 from secagg.client import Client
 from secagg.data import default_sample
 from secagg.evidence import verify_evidence
-from secagg.identity import Roster, generate_signing_key
+from secagg.identity import Roster, generate_signing_keys
 from secagg.local import SERVER, RoundOutcome, client_name, run_round
 from secagg.model import init_weights
-from secagg.params import CLIENT_IDS, N_CLIENTS, ROUNDMSG_BYTES
+from secagg.params import CLIENT_IDS, N_CLIENTS, ROUNDMSG_BYTES, SERVER_ID
 from secagg.scenarios import LEARNING_RATE, ROUND, SCENARIOS, Scenario
 from secagg.server import Server
 from secagg.wire import MsgType
@@ -118,9 +118,9 @@ def _make_parties(
 
     Their keys are new and exist only in memory, so no key file and no password is needed.
     """
-    keys = {client_id: generate_signing_key() for client_id in CLIENT_IDS}
+    keys = generate_signing_keys((*CLIENT_IDS, SERVER_ID) if settings.signed else CLIENT_IDS)
+    signing_key = keys.pop(SERVER_ID, None)
     roster = Roster({client_id: key.public_key() for client_id, key in keys.items()})
-    signing_key = generate_signing_key() if settings.signed else None
     server_key = signing_key.public_key() if settings.signed else None
     server = build_server(
         init_weights(seed),

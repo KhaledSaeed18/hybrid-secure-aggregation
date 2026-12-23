@@ -165,6 +165,39 @@ def test_one_round_runs_at_a_time(server, monkeypatch):
     assert most == 1
 
 
+def test_an_address_that_cannot_be_parsed_gets_status_404(server, quick_replay):
+    with socket.create_connection(("127.0.0.1", server.server_port), timeout=20) as sock:
+        host = f"127.0.0.1:{server.server_port}"
+        sock.sendall(f"GET http://[ HTTP/1.1\r\nHost: {host}\r\n\r\n".encode())
+        assert sock.recv(100).split()[1:2] == [b"404"]
+    assert quick_replay == []
+
+
+@pytest.mark.parametrize("error, silent", [
+    (BrokenPipeError(), True), (ConnectionResetError(), True), (TimeoutError(), True),
+    (FileNotFoundError(), False), (ValueError(), False),
+])
+def test_only_a_lost_connection_is_no_error(server, capsys, error, silent):
+    """A browser that leaves before its answer is normal. A mistake in the program is not."""
+    try:
+        raise error
+    except Exception:
+        server.handle_error(None, ("127.0.0.1", 1))
+    assert (capsys.readouterr().err == "") is silent
+
+
+def test_no_round_runs_for_a_browser_that_has_left(server, quick_replay):
+    """Otherwise a page that is reloaded a few times waits for all the rounds before it."""
+    with server.round_lock:  # a round is running, so the request has to wait
+        with socket.create_connection(("127.0.0.1", server.server_port)) as sock:
+            host = f"127.0.0.1:{server.server_port}"
+            sock.sendall(f"GET /rounds/attack-3.json HTTP/1.1\r\nHost: {host}\r\n\r\n".encode())
+            time.sleep(0.3)  # let the server read it
+        time.sleep(0.1)
+    request(server, "/rounds/honest-1.json")
+    assert quick_replay == [("honest", 1)]
+
+
 # --- the files of the page
 
 

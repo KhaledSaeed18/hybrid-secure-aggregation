@@ -8,12 +8,15 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
 
 import pytest
 
+from secagg import identity, trace
+from secagg.identity import generate_signing_key
 from secagg.params import D
 from secagg.trace import Step, format_steps, group_steps, steps_to_svg, traced_round
 from secagg.wire import MsgType
@@ -209,6 +212,19 @@ def test_a_signed_attack_does_not_complete(evidence):
 def test_a_signed_round_has_the_longer_messages(evidence, message, size):
     """trace.py, traced_round: a server key is made for a signed scenario."""
     assert {step.size for step in evidence[1] if step.message == message} == {size}
+
+
+def test_the_keys_are_made_side_by_side(monkeypatch):
+    """One after the other they take far longer than the round itself."""
+    together = threading.Barrier(6, timeout=10)  # five clients and the server
+
+    def generate():
+        together.wait()  # raises unless all six are being made at the same time
+        return generate_signing_key()
+
+    monkeypatch.setattr(identity, "generate_signing_key", generate)
+    outcome, _ = trace.traced_round("honest-signed")
+    assert outcome.completed is True
 
 
 def test_an_unknown_scenario_is_refused():
