@@ -61,6 +61,9 @@ def parse_arguments() -> argparse.Namespace:
 
 def run(args: argparse.Namespace) -> None:
     """Serve the rounds, then print and write what came out of them."""
+    # The clients check this too, but their reason stays with them (section 4). NaN fails as well.
+    if not 0.0 <= args.learning_rate <= 1.0:
+        raise ValueError("the learning rate must be from 0 to 1")
     signing_key = None
     if args.signed:
         signing_key = load_server_key(args.home, read_password("Password for the server: "))
