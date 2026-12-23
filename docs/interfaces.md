@@ -236,7 +236,8 @@ connect(host, port, timeout=TIMEOUT_SECONDS) -> socket.socket
 | `scenarios.py` | the scenarios as data |
 | `processes.py` | starting, watching and stopping the six processes, signals included |
 | `handover.py` | the lines and files through which the processes report to the program that started them |
-| `demo.py` | running a scenario or a training, comparing the numbers, and the expected results |
+| `results.py` | comparing the numbers of a scenario, and the expected results |
+| `demo.py` | running a scenario or a training with six processes |
 | `cli.py` | `exit_status`, the error handling that all scripts share |
 
 The files in `scripts/` are thin command-line wrappers that add `src/` to `sys.path`, parse arguments with `argparse`, read passwords, and call these modules.
@@ -251,7 +252,7 @@ class Scenario:
     defence_a: bool
     defence_b: bool
 
-# demo.py
+# results.py
 @dataclass
 class ScenarioResult:
     scenario: str
@@ -262,8 +263,12 @@ class ScenarioResult:
     reconstruction_error: float | None      # largest pixel error of the rebuilt image; None unless the attack worked
     reconstructed: numpy.ndarray | None     # the rebuilt 784 values, when available
 
-run_scenario(name, home, passwords, *, target_id=1, python=sys.executable, timeout=60.0, echo=None) -> ScenarioResult
+compare(name, target_id, uploads, survivors, sums, updates) -> ScenarioResult
+found_by_attack(attack, sums) -> numpy.ndarray | None   # the numbers an attacking server looks at
 as_expected(result, target_id=1) -> bool        # whether the result is the one the design gives
+
+# demo.py
+run_scenario(name, home, passwords, *, target_id=1, python=sys.executable, timeout=60.0, echo=None) -> ScenarioResult
 
 # processes.py
 run_processes(server_arguments, client_options, home, passwords, python, deadline, echo, *, server_password=None) -> list[str]
@@ -280,6 +285,7 @@ save_dump(path, array) -> None                  # numpy file with mode 0600
 exit_status(action) -> int
 ```
 
+- `compare` makes the exact integer comparisons of section 11. `sums` holds the raw sum of every round, `None` for an aborted one, and `updates` a dictionary for every round, from client id to encoded update. `run_demo.py` and the web page share it.
 - `run_processes` starts the server, waits for the line with its port, starts the five clients, and returns the lines the server printed. `client_options` maps a client id to further command-line options. `DemoError` (from `errors.py`) if a process fails or the deadline passes. No process is left behind when it returns or raises.
 - `exit_status` calls the action and returns 0, or 1 if it returns `False`. The errors that user input, files or the network can cause are printed as one line and give 1. Any other exception is a programming error and is not caught.
 
@@ -450,13 +456,23 @@ class Step:
     count: int             # how many messages this step stands for (1 or 5)
     same_bytes: bool | None   # for a server-to-all step: whether all five bodies were identical; None otherwise
 
-traced_round(scenario: str, *, target_id=1, seed=0) -> tuple[RoundOutcome, list[Step]]
+@dataclass(frozen=True)
+class Playback:            # one scenario, run in this process
+    outcome: RoundOutcome  # of the last round
+    steps: list[Step]      # of the last round
+    sums: list             # raw sum of every round, None for an aborted one
+    updates: list[dict]    # for every round: client id -> encoded update
+    round_messages: dict[int, bytes]   # client id -> the round message it got in the last round, without a signature
+    evidence: int | None   # valid evidence records; None if the scenario is not signed
+
+play_scenario(scenario: str, *, target_id=1, seed=0) -> Playback
+traced_round(scenario: str, *, target_id=1, seed=0) -> tuple[RoundOutcome, list[Step]]   # outcome and steps of play_scenario
 group_steps(transcript, bodies=None) -> list[Step]
 format_steps(steps) -> str
 steps_to_svg(steps, title: str) -> str
 ```
 
-- `traced_round` takes a scenario name of `scenarios.SCENARIOS`, generates five client signing keys (and a server key for a signed scenario) in memory, builds the server (`attack.build_server`, weights `model.init_weights(seed)`, learning rate 0.1) and the five clients with `data.default_sample`, runs round 0 with `local.run_round`, and returns the outcome and the grouped steps. `ValueError` for an unknown scenario or a target outside 1..5.
+- `play_scenario` takes a scenario name of `scenarios.SCENARIOS`, generates five client signing keys (and a server key for a signed scenario) in memory, builds the server (`attack.build_server`, weights `model.init_weights(seed)`, learning rate 0.1) and the five clients with `data.default_sample`, runs round 0 with `local.run_round`, and returns the outcome and the grouped steps. `ValueError` for an unknown scenario or a target outside 1..5.
 - `group_steps` turns the transcript of `run_round` (tuples of sender, receiver, type, body length) into steps: consecutive messages of the same type from the server to the five clients become one step with `count == 5` and receiver `"clients"`; consecutive messages of the same type from the five clients to the server become one step with sender `"clients"`. The server sends `KEY_LIST` and `ROUND_MSG` client by client, so these ten messages alternate in the transcript: within one unbroken run of server-to-client messages the function groups by type, in the order in which each type first appears, so the result is one `KEY_LIST` step and then one `ROUND_MSG` step. Everything else stays a step with `count == 1`. `same_bytes` is filled only when the bodies are known: `traced_round` records them with the `tamper` hook of `run_round` (it returns every body unchanged) and passes a list `bodies` aligned with the server-to-client messages; without `bodies` it is `None`. Of a `ROUND_MSG`, `traced_round` records only the round message itself (the first 203,656 bytes): the server's signature of a signed scenario differs for every client even when the server is honest, because RSA-PSS signatures are randomised.
 - `format_steps` gives a plain text table, one line per step: a running number, sender, an arrow, receiver, message name, size, and for a server-to-all step the note `same for all` or `DIFFERENT per client`. No colour codes.
 - `steps_to_svg` gives a complete SVG document (a string starting with `<svg` and containing `xmlns="http://www.w3.org/2000/svg"`): six vertical lifelines (server, client 1..5), one horizontal arrow per step from sender to receiver in order from top to bottom (a group step is drawn as arrows between the server and all five clients on one row), each row labelled with the message name and size, and a step with `same_bytes is False` drawn in a second colour with the label `different per client`. The title is at the top. Text is escaped for XML. The picture uses only plain SVG elements (`line`, `text`, `rect`, `polygon`/`path`), fixed fonts and sizes, and no script, so it shows on a web page as it is.
@@ -466,6 +482,48 @@ steps_to_svg(steps, title: str) -> str
 `scripts/show_round.py [--scenario NAME] [--target N] [--svg FILE]`: runs `traced_round` (default scenario `honest`), prints the table of `format_steps` and one line with the outcome (completed or aborted, number of uploads), and with `--svg FILE` writes the picture. It reads no key file and asks for no password. Exit status 0; 1 with a one-line message for an unknown scenario or a file that cannot be written.
 
 The repository holds two pictures made with it, `docs/figures/honest-round.svg` and `docs/figures/attack-defence-b.svg`, shown in the README.
+
+# Module Interfaces: the Web Page
+
+Design section 12c.
+
+## replay.py
+
+```python
+catalogue() -> list[dict]                       # name, title, group and settings of every scenario
+replay(scenario: str, target_id: int = 1) -> dict   # runs the scenario and describes it for the page
+```
+
+Both return only what `json.dumps` accepts. `replay` raises `ValueError` for an unknown scenario or target. Its keys:
+
+| Key | Content |
+|---|---|
+| `scenario`, `target` | the entry of `catalogue()` and the attacked client |
+| `steps` | the messages: `message`, `from_server`, `clients` (ids), `size` in bytes, `same` (`true`, `false` or `null`, as in `trace.Step`) and `note`, one or two sentences for the reader. Neighbouring single messages of one kind are one step |
+| `clients` | for each client: `id`, `image` (784 values from 0 to 1), `upload` (the first 784 numbers of its masked update as grey values from 0 to 255, or `null` if the server got none), `state` (`uploaded`, `left out` if it did upload but the server had gone on without it, `stopped` or `lost`), `rigged` (it got another round message than the target) |
+| `pairs` | the ten pairs of clients: `clients` and `state`: `cancel`, `remain` (defence A bound the two masks to different messages) or `removed` (one of the two is not in the sum and recovery took the masks off) or `none` (there is no sum) |
+| `result` | the fields of `ScenarioResult` without the picture, and `as_expected` |
+| `rebuilt` | what the attack's reconstruction gives, 784 values cut to 0 to 1, or `null` without an attack or a sum |
+| `conclusion` | one or two sentences on what the server has learned |
+
+## webserver.py
+
+```python
+create_server(port: int) -> ThreadingHTTPServer     # bound to 127.0.0.1; port 0 picks a free one
+page_url(server) -> str
+```
+
+| Path | Answer |
+|---|---|
+| `/`, `/style.css`, `/app.js` | the files of `src/secagg/page/` |
+| `/api/scenarios` | `catalogue()` as JSON |
+| `/api/run?scenario=NAME&target=N` | `replay(NAME, N)` as JSON; `target` may be left out and is then 1 |
+
+Status 400 with `{"error": ...}` for a wrong scenario or target, 403 for a foreign `Host` or another site, 404 for any other path, 501 for any method but GET. Rules DS-25 and DS-26.
+
+## scripts/run_web.py
+
+`scripts/run_web.py [--port 8000] [--open]`: prints the address of the page and serves it until Ctrl-C, which ends it with status 0. `--open` also opens the browser. Status 1 with a one-line message if the port is taken or not a port.
 
 # Module Interfaces: Dropout Recovery
 

@@ -4,7 +4,7 @@ A pairwise-masking secure aggregation protocol built from standard cryptographic
 
 **Author:** Khaled Saeed ([@KhaledSaeed18](https://github.com/KhaledSaeed18))
 
-> **Status:** the protocol, the attack and both defences work and are tested, in one process and as six real processes over local sockets. Two optional extensions are included: evidence against the server, and dropout recovery.
+> **Status:** the protocol, the attack and both defences work and are tested, in one process and as six real processes over local sockets. Two optional extensions are included: evidence against the server, and dropout recovery. A local web page shows every scenario step by step.
 
 ## What it is
 
@@ -101,6 +101,16 @@ The parties can also be started by hand, in six terminals:
 
 Add `--attack suppression --target 1` to the server for an attacked round, and `--no-defence-a` or `--no-defence-b` to the clients to switch a defence off (with `--no-defence-b` on the clients, start the server with `--no-fingerprints`).
 
+## Watch it on a web page
+
+```bash
+.venv/bin/python scripts/run_web.py --open
+```
+
+![The page after an attack against defence A: the masks of client 3 do not cancel, and the server reads noise](docs/figures/web-page.jpg)
+
+The page shows any scenario step by step: the messages, what each client uploads, whether the pair masks cancel, and what the server can read from the sum. Everything on it comes from a real round, which runs in one process with keys made in memory. So it needs no key files and no password. The page is served on 127.0.0.1 only, uses no library beyond those above, and loads nothing from the internet. Ctrl-C stops it, and `--port N` chooses another port than 8000.
+
 ## Evidence against the server
 
 Defence B stops the attack, but a client that sees a different fingerprint cannot prove who caused it. With signing switched on, the server signs every round message, and a client that catches two different ones keeps a record that anyone can check with public keys alone.
@@ -154,9 +164,9 @@ It runs the server and the five clients for 20 honest rounds with both defences 
 
 ```
 src/secagg/    the protocol code
-tests/         2,457 tests, about one file per module, plus fuzz, hostile-peer and property suites
+tests/         2,579 tests, about one file per module, plus fuzz, hostile-peer and property suites
 scripts/       key setup, the server, the client, the demonstration, training,
-               the evidence check, the round view
+               the evidence check, the round view, the web page
 docs/          the protocol design, the security properties, and the module interfaces
 ```
 

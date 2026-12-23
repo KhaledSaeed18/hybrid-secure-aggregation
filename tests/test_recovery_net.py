@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from secagg import demo, enrol, net, params
+from secagg import demo, enrol, net, params, results
 from secagg.client import Client, ClientState
 from secagg.data import default_sample, digit_image
 from secagg.encoding import add_mod
@@ -222,7 +222,7 @@ def test_a_recovery_scenario_gives_the_expected_result(keys, name):
     """Section 12b, with six real processes."""
     completed, uploads, survivors, equals_true, equals_target = EXPECTED[name]
     result = demo.run_scenario(name, *keys, timeout=40)
-    assert demo.as_expected(result)
+    assert results.as_expected(result)
     assert result.completed is completed
     assert result.uploads == uploads if uploads is not None else result.uploads <= 2
     assert result.survivors == survivors
@@ -236,7 +236,7 @@ def test_the_difference_limit_works_for_another_target(keys):
     """Section 12b, limits: the server picks the client that it leaves out."""
     result = demo.run_scenario("recovery-difference", *keys, target_id=4, timeout=40)
     assert result.survivors == (1, 2, 3, 5)
-    assert demo.as_expected(result, 4) and not demo.as_expected(result, 1)
+    assert results.as_expected(result, 4) and not results.as_expected(result, 1)
 
 
 @pytest.mark.parametrize("name", EXPECTED)

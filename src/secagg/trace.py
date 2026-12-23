@@ -8,9 +8,12 @@ from dataclasses import dataclass
 from itertools import groupby
 from xml.sax.saxutils import escape
 
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
+
 from secagg.attack import build_server
 from secagg.client import Client
 from secagg.data import default_sample
+from secagg.evidence import verify_evidence
 from secagg.identity import Roster, generate_signing_key
 from secagg.local import SERVER, RoundOutcome, client_name, run_round
 from secagg.model import init_weights
@@ -51,43 +54,74 @@ class Step:
     same_bytes: bool | None
 
 
-def traced_round(scenario: str, *, target_id=1, seed=0) -> tuple[RoundOutcome, list[Step]]:
-    """Run one round of a demonstration scenario in this process and return its steps.
+@dataclass(frozen=True)
+class Playback:
+    """One scenario, run in this process. The single values describe its last round."""
 
-    Of a scenario with several rounds, the last one is shown.
-    """
+    outcome: RoundOutcome
+    steps: list[Step]
+    sums: list  # the raw sum of every round, None for an aborted one
+    updates: list[dict]  # for every round: client id -> encoded update
+    round_messages: dict[int, bytes]  # client id -> what it received, without a signature
+    evidence: int | None  # valid evidence records; None if the scenario is not signed
+
+
+def traced_round(scenario: str, *, target_id=1, seed=0) -> tuple[RoundOutcome, list[Step]]:
+    """Run a demonstration scenario and return the outcome and the steps of its last round."""
+    playback = play_scenario(scenario, target_id=target_id, seed=seed)
+    return playback.outcome, playback.steps
+
+
+def play_scenario(scenario: str, *, target_id=1, seed=0) -> Playback:
+    """Run a demonstration scenario in this process, with keys made in memory."""
     if scenario not in SCENARIOS:
         raise ValueError("unknown scenario")
     if target_id not in CLIENT_IDS:
         raise ValueError("target id must be 1 to 5")
     settings = SCENARIOS[scenario]
-    server, clients = _make_parties(settings, target_id, seed)
+    server, clients, roster, server_key = _make_parties(settings, target_id, seed)
     bodies = []
+    round_messages = {}
 
     def record(client_id, msg_type, body):
         """Note the body, because the transcript has only its length. Do not change it."""
         bodies.append(_comparable(msg_type, body))
+        if msg_type == MsgType.ROUND_MSG:
+            round_messages[client_id] = bodies[-1]
         return body
 
     dropouts = dict.fromkeys(settings.lost_before_upload, MsgType.MASKED_UPDATE)
     dropouts |= dict.fromkeys(settings.lost_after_upload, MsgType.SURVIVOR_SIG)
     last_round = ROUND + settings.rounds - 1
-    for round_no in range(ROUND, last_round):
-        run_round(server, clients, round_no)
-    outcome = run_round(server, clients, last_round, tamper=record, dropouts=dropouts)
-    return outcome, group_steps(outcome.transcript, bodies)
+    sums, updates = [], []
+    for round_no in range(ROUND, last_round + 1):
+        last = {"tamper": record, "dropouts": dropouts} if round_no == last_round else {}
+        outcome = run_round(server, clients, round_no, **last)
+        sums.append(outcome.raw_sum)
+        updates.append({i: c.encoded_update for i, c in clients.items()
+                        if c.encoded_update is not None})
+    evidence = _count_evidence(clients, server_key, roster) if settings.signed else None
+    return Playback(outcome, group_steps(outcome.transcript, bodies), sums, updates,
+                    round_messages, evidence)
+
+
+def _count_evidence(clients, server_key, roster) -> int:
+    """Count the clients whose record holds for somebody who has only the public keys."""
+    records = [client.evidence for client in clients.values() if client.evidence is not None]
+    return sum(verify_evidence(record, server_key, roster) for record in records)
 
 
 def _make_parties(
     settings: Scenario, target_id: int, seed: int
-) -> tuple[Server, dict[int, Client]]:
-    """Build the server and the five clients of a scenario.
+) -> tuple[Server, dict[int, Client], Roster, RSAPublicKey | None]:
+    """Build the server and the five clients of a scenario, with their public keys.
 
     Their keys are new and exist only in memory, so no key file and no password is needed.
     """
     keys = {client_id: generate_signing_key() for client_id in CLIENT_IDS}
     roster = Roster({client_id: key.public_key() for client_id, key in keys.items()})
-    server_key = generate_signing_key() if settings.signed else None
+    signing_key = generate_signing_key() if settings.signed else None
+    server_key = signing_key.public_key() if settings.signed else None
     server = build_server(
         init_weights(seed),
         LEARNING_RATE,
@@ -96,7 +130,7 @@ def _make_parties(
         recovery=settings.recovery,
         expect_fingerprints=settings.defence_b,
         expect_defence_a=settings.defence_a,
-        signing_key=server_key,
+        signing_key=signing_key,
     )
     clients = {
         client_id: Client(
@@ -106,12 +140,12 @@ def _make_parties(
             default_sample(client_id),
             defence_a=settings.defence_a,
             defence_b=settings.defence_b,
-            server_key=server_key.public_key() if settings.signed else None,
+            server_key=server_key,
             recovery=settings.recovery,
         )
         for client_id in CLIENT_IDS
     }
-    return server, clients
+    return server, clients, roster, server_key
 
 
 def _comparable(msg_type: MsgType, body: bytes) -> bytes | None:

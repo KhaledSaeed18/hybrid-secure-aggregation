@@ -10,10 +10,11 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 from secagg.attack import DIFFERENCE
 from secagg.cli import exit_status
 from secagg.data import IMAGE_SIDE, default_sample, render_image
-from secagg.demo import as_expected, run_scenario
+from secagg.demo import run_scenario
 from secagg.enrol import default_home, read_passwords
 from secagg.params import CLIENT_IDS, N_CLIENTS
 from secagg.processes import install_stop_handlers
+from secagg.results import as_expected
 from secagg.scenarios import SCENARIOS
 
 DEFAULT_SCENARIOS = ["honest", "attack", "attack-defence-a", "attack-defence-b", "lr-attack"]

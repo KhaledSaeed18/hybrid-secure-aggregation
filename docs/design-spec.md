@@ -381,6 +381,24 @@ Limits, stated plainly:
 - The extension adds three exchanges (shares, survivor list, unmasking) and about 13 kB per client to every round, also when nobody is missing (measured: 12,962 bytes of message bodies, sent and received together).
 - The result is not verifiable, as before: a wrong share or a false sum is not the concern of this protocol, only disclosure is.
 
+## 12c. Extension: a local web page for the demonstration
+
+`scripts/run_web.py` serves one page on this computer. The user picks a scenario and a client to attack, and watches the messages of the round, what each client sends, whether the pair masks cancel, and what the server can read from the sum. It is a tool for looking, like the round view, and not part of the protocol: no protocol module knows about it, and it adds no library.
+
+**What is shown is real.** Every run of the page runs the real clients and the real server through `run_round`. The picture of a client is its training sample. The picture of an upload is the first 784 numbers of the masked update that the server received. The picture on the server's side is the result of the attack's own reconstruction, also when a defence has made it useless. The verdict comes from the same function as that of `run_demo.py`.
+
+**DS-25: the page has no access to stored keys.** It runs the round in one process with signing keys made in memory for that run, so it needs no key file and no password, and no password is ever typed into a browser. Six real processes with stored keys remain the job of `run_demo.py`. No key, mask or shared secret is part of an answer to the page. The answers do contain the sample pictures, which the masks are there to hide: they are the built-in digits, shown for the demonstration.
+
+**DS-26: the web server is local and has no other function.**
+
+- It listens on 127.0.0.1 only. There is no option for another address.
+- It answers only requests whose `Host` is its own address, so that a web site cannot reach it through a name that it points to 127.0.0.1 (DNS rebinding). A request that the browser marks as coming from another site is refused.
+- It knows a fixed list of paths and never turns a path of a request into a file name. It accepts GET only, and a scenario and a target only from the lists that the program has.
+- One round runs at a time.
+- The page loads nothing from the internet, and a content security policy forbids inline scripts and every other origin.
+
+It uses no TLS and no login: whoever can use this computer's loopback address can see the demonstration, which holds no secret.
+
 ## 12. Code layout
 
 ```
@@ -409,13 +427,16 @@ src/secagg/
   scenarios.py  the scenarios of the demonstration as data        (sections 11 to 12b)
   processes.py  six real processes: start, watch, stop
   handover.py   the lines and files the processes report with
-  demo.py       run_scenario, run_training: the numeric check     (section 11)
+  results.py    the numeric check of a scenario and the expected results   (section 11)
+  demo.py       run_scenario, run_training: with six real processes   (section 11)
   cli.py        exit status and error messages of the scripts
   training.py   several rounds, compared with unprotected averaging
   evidence.py   signed round messages and evidence records           (section 12a)
   trace.py      the message flow of one round as a table and a picture
+  replay.py     one round as plain data for the web page           (section 12c)
+  webserver.py  the local web server; page/ holds the HTML, CSS and JavaScript   (section 12c)
 scripts/        setup_keys.py, run_server.py, run_client.py, run_demo.py,
-                run_training.py, verify_evidence.py, show_round.py
+                run_training.py, verify_evidence.py, show_round.py, run_web.py
 tests/          one test file per module, plus test_rounds.py for section 11,
                 test_recovery_rounds.py and test_recovery_net.py for section 12b;
                 test_recovery_independent.py, written from this document alone;
@@ -450,4 +471,5 @@ Invalid and adversarial inputs, each expected to end in a clean abort or error. 
 | Recovery, rounds | every choice of one or two missing clients, with a closed connection and with a silent one; loss after the upload; three missing; different survivor lists for different clients; a second list or request; a late upload with all pairwise masks stripped; a damaged share; a secret and a seed with leading zero bytes; a silent client while the others wait |
 | Properties (randomized) | over random updates and keys: encode is clip-then-round to the grid; the five masked updates sum to the five plain ones exactly; a different fingerprint on one pair breaks the sum (defence A); the five encoded updates never wrap; `add_mod` is order-independent; the self mask cancels and separates round and client; any three shares rebuild a secret and a fourth off the line is refused |
 | Robustness (fuzz) | random and mutated bytes to `unpack_frame` and every standalone parser raise only `ProtocolError` or a documented `ValueError`, never `IndexError`, `struct.error` or the like; one corrupted or random body injected into a live round leaves `Client.handle` and `Server.handle` without an exception escaping, in every state and every defence setting; a self-test shows the harness catches a parser that leaks a forbidden exception; and at the socket a hostile byte stream (a length field that lies, a truncated or drip-fed frame, a stall, a 16 MiB claim with nothing behind it) ends `recv_frame` in a `ProtocolError` within its time limit, never a hang nor a buffer the size of the claimed length |
+| Web page | every scenario gives the expected verdict; the data equals what the round produced; no key in an answer; a foreign `Host`, another site, another method, an unknown path, scenario or target are refused; the page names no other origin |
 | Recovery, limits | the difference of two sums gives one update; defence A alone gives the correct sum of three clients that received the same message; a small error in a seed share among exactly three is not noticed. These tests document limits, not guarantees |

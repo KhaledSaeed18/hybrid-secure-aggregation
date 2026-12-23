@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Secure aggregation, one round</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1>What can the server read?</h1>
+    <form id="setup">
+      <label for="scenario">Scenario</label>
+      <select id="scenario"></select>
+      <fieldset id="targets">
+        <legend>Attacked client</legend>
+      </fieldset>
+      <button type="submit" id="run">Run scenario</button>
+    </form>
+  </header>
+
+  <main>
+    <section class="stage" aria-label="The round">
+      <svg id="stage" viewBox="0 0 960 590" preserveAspectRatio="xMinYMin meet" role="img" aria-labelledby="stage-title">
+        <title id="stage-title">The server above, the five clients below</title>
+      </svg>
+    </section>
+
+    <section class="messages" aria-label="Messages">
+      <h2>Messages, size in bytes</h2>
+      <ol id="steps"></ol>
+      <div class="transport">
+        <button type="button" id="back" disabled>Back</button>
+        <button type="button" id="play" disabled>Play</button>
+        <button type="button" id="next" disabled>Next</button>
+        <button type="button" id="end" disabled>Result</button>
+      </div>
+    </section>
+
+    <section class="reading" aria-live="polite">
+      <p id="note">Loading the scenarios.</p>
+      <dl id="facts"></dl>
+    </section>
+  </main>
+</body>
+</html>
