@@ -1,0 +1,44 @@
+name: Something is wrong
+description: A program, a test, the web site or a document does not do or say what it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If this lets someone learn or forge something they should not, stop here and read the [security policy](https://github.com/KhaledSaeed18/hybrid-secure-aggregation/blob/main/SECURITY.md) instead.
+        Never paste a password, a private key or a key file.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where is it?
+      options:
+        - The protocol code
+        - A script or the demonstration
+        - The web site or the simulation
+        - The tests or the installation
+        - The documents
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it ourselves?
+      description: The exact command, or the scenario and the attacked client in the simulation.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      render: text
+  - type: input
+    id: versions
+    attributes:
+      label: Commit, Python version and system
+      placeholder: 759fe9b, Python 3.15, macOS

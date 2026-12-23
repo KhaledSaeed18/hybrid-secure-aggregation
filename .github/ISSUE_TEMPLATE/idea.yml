@@ -1,0 +1,14 @@
+name: An idea or a question
+description: Suggest a change, or ask how or why something works.
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea or question
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why does it matter?
+      description: For a change to the cryptography, say which attack or limit it addresses, and name the paper or standard.

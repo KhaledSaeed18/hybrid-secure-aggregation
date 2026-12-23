@@ -5,6 +5,7 @@
 [![Web site](https://img.shields.io/website?url=https%3A%2F%2Fsecagg.khaledsaeed.tech&label=web%20site&up_message=online&down_message=offline&style=flat-square&labelColor=041E13&up_color=2F7550)](https://secagg.khaledsaeed.tech/)
 [![Tests: 2,680](https://img.shields.io/badge/tests-2%2C680-2F7550?style=flat-square&labelColor=041E13)](#run-the-tests)
 [![Python 3.15](https://img.shields.io/badge/python-3.15-2F7550?style=flat-square&labelColor=041E13&logo=python&logoColor=9FDDB8)](#install)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-2F7550?style=flat-square&labelColor=041E13)](LICENSE)
 [![Paper: arXiv 2111.07380](https://img.shields.io/badge/paper-arXiv%3A2111.07380-2F7550?style=flat-square&labelColor=041E13)](https://arxiv.org/abs/2111.07380)
 
 A pairwise-masking secure aggregation protocol built from standard cryptographic primitives, a published attack against it, and two defences.
@@ -183,3 +184,11 @@ docs/          the protocol design, the security properties, the module interfac
 ## Keys and secrets
 
 Private keys are generated on the machine at setup and stored only in password-encrypted key files, in a directory outside this repository. No key, key file or password is ever committed.
+
+## Contributing
+
+Corrections, tests and questions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains the set-up and the rules, and the [code of conduct](CODE_OF_CONDUCT.md) applies to everyone. To report a weakness, read the [security policy](SECURITY.md) first. [ACCESSIBILITY.md](ACCESSIBILITY.md) says what works on the web site, what does not yet, and how to report a barrier.
+
+## Licence
+
+[MIT](LICENSE). The icons and the typeface keep their own licences, which are stored next to them.

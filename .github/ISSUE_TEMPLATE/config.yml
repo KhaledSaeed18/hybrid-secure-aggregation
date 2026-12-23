@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A weakness in the protocol or the code
+    url: https://github.com/KhaledSaeed18/hybrid-secure-aggregation/blob/main/SECURITY.md
+    about: Read the security policy first. Please do not publish the details in an issue.
+  - name: What the project protects, and what it does not
+    url: https://github.com/KhaledSaeed18/hybrid-secure-aggregation/blob/main/docs/security.md
+    about: The known limits are listed here.

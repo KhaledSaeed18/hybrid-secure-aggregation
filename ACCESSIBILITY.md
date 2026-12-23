@@ -1,0 +1,30 @@
+# Accessibility
+
+The [web site](https://secagg.khaledsaeed.tech/) and its simulation should be usable by everyone, with or without a mouse, and whether or not a person can see colours or motion. The aim is WCAG 2.2, level AA. The site has been checked by hand and with scripts, not by an independent audit, so this page does not claim full conformance.
+
+## What works
+
+- **Keyboard.** All links, fields and buttons can be reached with Tab, and the focus is clearly outlined. In the simulation the arrow keys move one step, the space bar plays and pauses, and End jumps to the result.
+- **Names.** Every control has a text label. Pictures that carry meaning have a text alternative, and decorative icons are hidden from screen readers.
+- **The result in words.** The simulation writes what the server can read as text, in a region that screen readers announce when it changes.
+- **Motion.** If your system asks for reduced motion, the pages do not animate.
+- **Contrast.** Main text and buttons have a contrast of at least 5.5 to 1.
+- **Text size.** The pages fit without sideways scrolling at 200% zoom on a window 1,280 pixels wide, and on phones from 360 pixels.
+
+## Known limits
+
+- The drawing of the round has only a short general description. Its steps are not described one by one; the list of messages and the result in words cover part of it.
+- The four masks of a client appear only when a pointer is over that client. There is no keyboard equivalent yet.
+- On screens 320 pixels wide, both pages scroll sideways by a small amount.
+- The simulation needs JavaScript. The overview can be read without it.
+- The site has not been tested by people who use a screen reader every day.
+
+## Where it was checked
+
+Current Google Chrome on macOS, at several window sizes. Other browsers should work but have not been checked in the same way.
+
+The command-line programs print plain text and need no pointer. The two diagrams in the README are pictures; `scripts/show_round.py --scenario NAME` prints the same flow as text.
+
+## Report a barrier
+
+Open an [accessibility issue](https://github.com/KhaledSaeed18/hybrid-secure-aggregation/issues/new?template=accessibility.yml). Say what you wanted to do, what stopped you, and which browser and assistive technology you use. A barrier is treated as a bug.
