@@ -246,35 +246,18 @@ def _read_hello(sock, timeout) -> int | None:
 
 
 def _run_round(server, connections, round_no, timeout, say) -> None:
-    """Pass frames to the server state machine until the round is completed or aborted."""
+    """Pass frames to the server state machine until the round is completed or aborted.
+
+    A lost connection is reported at once, and the state machine decides whether the round
+    goes on. There is one deadline for a step and all clients together. If every message
+    restarted it, a slow round could outlast the patience of the clients that have already
+    answered, and a client could hold up the round with frames that the server ignores.
+    """
     say(f"round {round_no}: start")
     _send_all(connections, server.start_round(round_no), timeout, say)
-    if server.recovery:
-        _finish_round_with_dropouts(server, connections, timeout, say)
-        return
-    while server.state is not ServerState.IDLE:
-        # A lost client cannot come back during a run, so waiting for it has no use.
-        everybody_here = len(connections) == N_CLIENTS
-        deadline = time.monotonic() + timeout  # one limit for the wait and the whole frame
-        client_id = _wait_readable(connections, timeout) if everybody_here else None
-        if client_id is None:
-            _send_all(connections, server.on_timeout(), timeout, say)
-            continue
-        frame = _receive(connections, client_id, deadline - time.monotonic(), say)
-        if frame is not None:
-            _send_all(connections, server.handle(client_id, *frame), timeout, say)
-
-
-def _finish_round_with_dropouts(server, connections, timeout, say) -> None:
-    """The loop of _run_round with dropout recovery on (section 12b).
-
-    There are two differences. A lost connection is reported at once, and the state machine
-    decides whether the round goes on. And there is one deadline for a step and all clients
-    together: if every message restarted it, a slow round could outlast the patience of the
-    clients that have already answered.
-    """
     step = None
     while server.state is not ServerState.IDLE:
+        # A lost client cannot come back during a run, so waiting for it has no use.
         lost = [i for i in sorted(server.active) if i not in connections]
         if lost:
             _send_all(connections, server.client_gone(lost[0]), timeout, say)
@@ -282,10 +265,18 @@ def _finish_round_with_dropouts(server, connections, timeout, say) -> None:
         if server.state is not step:
             step = server.state
             deadline = time.monotonic() + timeout
-        client_id = _wait_readable(connections, max(0, deadline - time.monotonic()))
+            read_late = set()
+        remaining = deadline - time.monotonic()
+        waiting = connections
+        if remaining <= 0:
+            # A frame that is already here still counts, but only one from each client.
+            waiting = {i: sock for i, sock in connections.items() if i not in read_late}
+        client_id = _wait_readable(waiting, max(0, remaining))
         if client_id is None:
             _send_all(connections, server.on_timeout(), timeout, say)
             continue
+        if remaining <= 0:
+            read_late.add(client_id)
         # At least a moment, so that a complete frame that is already here can be read.
         limit = max(MIN_READ_SECONDS, deadline - time.monotonic())
         frame = _receive(connections, client_id, limit, say)

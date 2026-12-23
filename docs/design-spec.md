@@ -34,7 +34,7 @@ All of these are fixed in the client code (`params.py`). **DS-1: no constant in 
 | Clip `C` | 16.0 | Bound on every element of an update (section 8) |
 | Model | 784 inputs, 32 hidden units (ReLU), 10 outputs (softmax). `D = 25,450` parameters | The smallest network that shows the attack |
 | Training | 1 step, 1 sample, loss = cross-entropy | |
-| Timeout | 10 s for each expected message, as one deadline for the whole frame. Sending has the same limit. A client waits without limit for a round to begin, but once the first byte of a frame arrives the rest must follow within 10 s | Dropouts are not handled: a missing message stops the round, unless the extension of section 12b is on (it also has its own time limits) |
+| Timeout | A client waits 10 s for each expected message, as one deadline for the whole frame. The server waits 10 s for each step, as one deadline for all clients together, which a message does not restart. Sending has the same limit. A client waits without limit for a round to begin, but once the first byte of a frame arrives the rest must follow within 10 s | If a message restarted the server's deadline, a client could hold up a round without end, and the clients that answered first would have given up already. Dropouts are not handled: a missing message stops the round, unless the extension of section 12b is on (it also has its own time limits) |
 
 The asymmetric parameters give about 128 bits of strength, which sets the strength of the protocol. AES-256 adds margin but does not raise it.
 
@@ -343,7 +343,7 @@ A second `SURVIVORS` or a second request, a request without a list before it, a 
 
 **The survivor list is frozen when `SURVIVORS` is sent.** An update that arrives later is discarded. The server sends `ABORT(r)` to every connected client that is not in the list; that client erases its secrets and returns to `IDLE`, so it can take part in the next round. From step 4 on, an `ABORT` from a client counts as that client disappearing, not as the end of the round.
 
-**Time limits.** With recovery on, the server uses one deadline of 10 s for each step, for all clients together, and does not restart it for each message. A client waits 30 s for `SURVIVORS`, `UNMASK_REQUEST` and `RESULT`, because the server may first have to wait for a client that is silent. All other limits are as in section 2.
+**Time limits.** The server uses one deadline of 10 s for each step, as in section 2. A client waits 30 s for `SURVIVORS`, `UNMASK_REQUEST` and `RESULT`, because the server may first have to wait for a client that is silent. All other limits are as in section 2.
 
 **Step 5, the survivor list.** A client accepts `SURVIVORS` only if its own flag is 1, every flag is 0 or 1, and at least `t` flags are 1. It signs the list and sends `SURVIVOR_SIG`.
 
