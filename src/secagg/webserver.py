@@ -4,6 +4,8 @@ It serves the fixed files of the site and runs its rounds on 127.0.0.1. It has n
 """
 
 import json
+import select
+import socket
 import socketserver
 import sys
 import threading
@@ -68,9 +70,16 @@ class PageHandler(BaseHTTPRequestHandler):
             return self._send_json(200, index())
         if name in ROUNDS:
             with self.server.round_lock:
+                if self._browser_has_left():  # while this request waited for its turn
+                    return None
                 answer = replay(*ROUNDS[name])
             return self._send_json(200, answer)
         return self._send_json(404, {"error": "not found"})
+
+    def _browser_has_left(self) -> bool:
+        """Say whether the other side has closed the connection."""
+        readable, _, _ = select.select([self.connection], [], [], 0)
+        return bool(readable) and not self.connection.recv(1, socket.MSG_PEEK)
 
     def _send_json(self, status: int, content) -> None:
         self._send(status, "application/json", json.dumps(content).encode())
