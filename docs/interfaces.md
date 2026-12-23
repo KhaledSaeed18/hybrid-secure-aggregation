@@ -483,7 +483,7 @@ steps_to_svg(steps, title: str) -> str
 
 The repository holds two pictures made with it, `docs/figures/honest-round.svg` and `docs/figures/attack-defence-b.svg`, shown in the README.
 
-# Module Interfaces: the Web Page
+# Module Interfaces: the Web Site
 
 Design section 12c.
 
@@ -506,6 +506,19 @@ Both return only what `json.dumps` accepts. `replay` raises `ValueError` for an 
 | `rebuilt` | what the attack's reconstruction gives, 784 values cut to 0 to 1, or `null` without an attack or a sum |
 | `conclusion` | one or two sentences on what the server has learned |
 
+## site.py
+
+```python
+PAGE_DIRECTORY                          # src/secagg/page/
+FILES: dict[str, str]                   # name of a file of the site -> its content type
+ROUNDS: dict[str, tuple[str, int]]      # "rounds/attack-3.json" -> ("attack", 3); 62 names
+INDEX = "rounds/index.json"
+index(recorded: str | None = None) -> dict          # {"recorded": day or None, "scenarios": catalogue()}
+record_site(directory: Path, recorded: str) -> None # runs all rounds, writes the site as plain files
+```
+
+A scenario with an attack has a round for each of the five targets, any other one a round with target 1. `record_site` raises `ValueError` and writes nothing if a round does not end as the design predicts, and `FileExistsError` if the directory exists.
+
 ## webserver.py
 
 ```python
@@ -515,15 +528,20 @@ page_url(server) -> str
 
 | Path | Answer |
 |---|---|
-| `/`, `/style.css`, `/icons.svg`, `/app.js`, `/dom.js`, `/round.js`, `/stage.js` | the files of `src/secagg/page/` |
-| `/api/scenarios` | `catalogue()` as JSON |
-| `/api/run?scenario=NAME&target=N` | `replay(NAME, N)` as JSON; `target` may be left out and is then 1 |
+| `/` | the first page, `index.html` |
+| `/` and a name of `FILES` | that file |
+| `/rounds/index.json` | `index()` as JSON |
+| `/` and a name of `ROUNDS` | `replay` of that scenario and target as JSON: a new round for every request |
 
-Status 400 with `{"error": ...}` for a wrong scenario or target, 403 for a foreign `Host` or another site, 404 for any other path, 501 for any method but GET. Rules DS-25 and DS-26.
+Status 403 with `{"error": ...}` for a foreign `Host` or another site, 404 for any other path, 501 for any method but GET. A query is ignored. Rules DS-25 and DS-26.
 
 ## scripts/run_web.py
 
-`scripts/run_web.py [--port 8000] [--open]`: prints the address of the page and serves it until Ctrl-C, which ends it with status 0. `--open` also opens the browser. Status 1 with a one-line message if the port is taken or not a port.
+`scripts/run_web.py [--port 8000] [--open]`: prints the address of the site and serves it until Ctrl-C, which ends it with status 0. `--open` also opens the browser. Status 1 with a one-line message if the port is taken or not a port.
+
+## scripts/build_site.py
+
+`scripts/build_site.py DIRECTORY`: `record_site` with today's date, about one to two minutes. Status 1 with a one-line message if the directory exists or a round is wrong. `.github/workflows/site.yml` runs it for every push to the main branch and publishes the result with GitHub Pages.
 
 # Module Interfaces: Dropout Recovery
 

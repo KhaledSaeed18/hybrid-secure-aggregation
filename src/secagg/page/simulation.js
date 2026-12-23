@@ -1,14 +1,15 @@
-// The demonstration page: the controls, the list of messages and the words below the picture.
-// It shows what /api/run has returned and decides nothing itself.
-import { $, changeIcon, html, icon, loadIcons } from "/dom.js";
-import { Round } from "/round.js";
-import { MESSAGE_ICONS, Stage } from "/stage.js";
+// The simulation page: the controls, the list of messages and the words below the picture.
+// It shows what a round has given and decides nothing itself.
+import { $, changeIcon, html, icon, loadIcons } from "./dom.js";
+import { Round } from "./round.js";
+import { getIndex, getRound } from "./rounds.js";
+import { MESSAGE_ICONS, Stage } from "./stage.js";
 
 const PAUSE_MS = 1500;        // between two steps
-const ANSWER_MS = 60_000;     // a round takes a few seconds, also on a slow computer
 const SPEEDS = [1, 2, 0.5];
 
 let scenarios = [];
+let runWords = "Run scenario";  // on the public site, where nothing runs: "Show scenario"
 let round = null;             // the round on the screen
 let stage = null;
 let speed = SPEEDS[0];
@@ -196,19 +197,6 @@ function changeSpeed() {
 
 // Choosing and running a scenario
 
-async function getJson(path) {
-  let response;
-  try {
-    response = await fetch(path, { signal: AbortSignal.timeout(ANSWER_MS) });
-  } catch {
-    throw new Error("The program run_web.py does not answer. Check that it is still running in "
-      + "the terminal.");
-  }
-  const answer = await response.json();
-  if (!response.ok) throw new Error(`The program refused the request: ${answer.error}.`);
-  return answer;
-}
-
 // What the controls say. The target counts only in a scenario that has one.
 function choice() {
   const target = $("targets").disabled ? "1" : new FormData($("setup")).get("target");
@@ -240,33 +228,34 @@ function showChoice() {
   lock(!isCurrent());
   if (isCurrent()) return;
   const { title } = scenarios.find(({ name }) => name === $("scenario").value);
-  say(`Press Run scenario to see “${title}”${$("targets").disabled
+  say(`Press ${runWords} to see “${title}”${$("targets").disabled
     ? "" : ` against client ${choice().target}`}.`);
   $("facts").replaceChildren();
 }
 
-// Run the chosen scenario on the server. Resolves to true when it is ready to play.
+// Get a round of the chosen scenario. Resolves to true when it is ready to play.
 async function load() {
   if (round) {
     pause();
     jump(round.position);
   }
   lock(true);
-  const wanted = new URLSearchParams(choice());
+  const { scenario, target } = choice();
   $("run").disabled = true;
-  setButton("run", "refresh-cw", "Running");
+  setButton("run", "refresh-cw", "Loading");
   let failure = null;
   try {
-    round = new Round(await getJson(`/api/run?${wanted}`));
+    round = new Round(await getRound(scenario, target));
     stage = new Stage(round);
     showSteps();
     jump(-1);
-    history.replaceState(null, "", `#${wanted}`);  // a reload shows the same scenario
+    // A reload shows the same scenario.
+    history.replaceState(null, "", `#${new URLSearchParams({ scenario, target })}`);
   } catch (error) {
     failure = error;
   }
   $("run").disabled = false;
-  setButton("run", "refresh-cw", "Run scenario");
+  setButton("run", "refresh-cw", runWords);
   showChoice();
   if (failure) say(failure.message, { kind: "error", iconName: "triangle-alert" });
   return failure === null && isCurrent();
@@ -329,9 +318,23 @@ function pressKey(event) {
   $(KEYS[event.key]).click();  // does nothing while the button is disabled
 }
 
+// Say whether the rounds are new or recorded.
+function showSource(recorded) {
+  if (recorded === null) {
+    $("source").textContent = "Every round is new and runs on this computer";
+    return;
+  }
+  const day = new Date(recorded).toLocaleDateString(
+    "en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  $("source").textContent = `Recordings of real rounds, made on ${day}`;
+  runWords = "Show scenario";
+}
+
 async function begin() {
   try {
-    scenarios = await getJson("/api/scenarios");
+    const index = await getIndex();
+    scenarios = index.scenarios;
+    showSource(index.recorded);
   } catch (error) {
     say(error.message, { kind: "error", iconName: "triangle-alert" });
     return;

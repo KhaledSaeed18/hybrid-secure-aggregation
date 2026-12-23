@@ -1,3 +1,5 @@
+/* What both pages share: colours, type, icons, buttons, the bar at the top, the drawing. */
+
 :root {
   --ink: #17261e;
   --quiet: #55665c;
@@ -19,18 +21,6 @@ body {
   font: 1rem/1.45 "Avenir Next", "Segoe UI", "Helvetica Neue", sans-serif;
 }
 
-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem 1.25rem;
-  padding: 0.7rem 1.5rem;
-}
-
-h1 { margin: 0; font-size: 1.45rem; font-weight: 700; letter-spacing: -0.01em; }
-h2 { margin: 0; font-size: 1rem; font-weight: 600; }
-
 /* The icons. They take the colour and the size of the words next to them. */
 
 #icons { display: none; }
@@ -45,14 +35,9 @@ h2 { margin: 0; font-size: 1rem; font-weight: 600; }
   stroke-linejoin: round;
 }
 
-/* The controls */
+/* Buttons, and links that look like one */
 
-form { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
-fieldset { display: flex; align-items: center; gap: 0.25rem; margin: 0; padding: 0; border: 0; }
-legend { float: left; margin-right: 0.5rem; padding: 0; }
-fieldset:disabled { opacity: 0.4; }
-
-select, button {
+select, button, .button {
   padding: 0.4rem 0.8rem;
   color: inherit;
   background: var(--paper);
@@ -60,8 +45,7 @@ select, button {
   border-radius: 4px;
   font: inherit;
 }
-select { width: 22rem; padding-right: 0.25rem; max-width: 100%; }
-button {
+button, .button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -71,108 +55,29 @@ button {
 }
 button:active:enabled { background: var(--client-side); }
 [hidden] { display: none; }
-button:hover:enabled { border-color: var(--ink); }
+button:hover:enabled, .button:hover { border-color: var(--ink); }
 button:disabled { cursor: default; opacity: 0.4; }
-#run, #play {
+.strong {
   color: var(--paper);
   background: var(--good);
   border-color: var(--good);
   font-weight: 600;
 }
-#run:hover:enabled, #play:hover:enabled { background: var(--good-dark); }
-#run { min-width: 10rem; }
-#run:disabled { opacity: 0.7; }
-#run:disabled .icon { animation: turn 1s linear infinite; }
+.strong:hover:enabled, a.strong:hover { background: var(--good-dark); border-color: var(--good); }
 :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 
-#targets label {
-  min-width: 2rem;
-  padding: 0.4rem 0.6rem;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  text-align: center;
-  cursor: pointer;
-  transition: background-color 0.15s, border-color 0.15s;
-}
-#targets label:hover { border-color: var(--ink); }
-#targets input { position: absolute; opacity: 0; }
-#targets label:has(:checked) {
-  color: var(--paper);
-  background: var(--ink);
-  border-color: var(--ink);
-}
-#targets label:has(:focus-visible) { outline: 3px solid var(--ink); outline-offset: 2px; }
+/* The bar at the top of both pages */
 
-/* The page */
-
-main {
-  display: grid;
-  grid-template: "stage messages" auto "reading reading" auto / minmax(0, 1fr) 20.5rem;
-  gap: 0.75rem 1.5rem;
-  padding: 0 1.5rem 1rem;
-}
-#stage-area { grid-area: stage; }
-#messages { grid-area: messages; display: flex; flex-direction: column; }
-#reading { grid-area: reading; }
-#stage-area, #messages { transition: opacity 0.2s; }
-#stage-area[inert], #messages[inert] { opacity: 0.4; }
-
-.heading {
+nav {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: 0.4rem;
+  gap: 1.5rem;
+  padding: 0.5rem 1.5rem;
+  border-bottom: 1px solid var(--line);
 }
-#speed { padding: 0.1rem 0.5rem; color: var(--quiet); font-size: 0.85rem; }
-
-#stage { display: block; width: 100%; max-height: calc(100vh - 14rem); min-height: 20rem; }
-
-#steps { flex: 1; margin: 0 0 0.75rem; padding: 0; list-style: none; }
-#steps button {
-  width: 100%;
-  padding: 0.2rem 0.5rem;
-  border: 0;
-  border-left: 4px solid var(--line);
-  border-radius: 0;
-  color: var(--quiet);
-  font-size: 0.9rem;
-  text-align: left;
-}
-#steps .done { border-left-color: var(--good); color: var(--ink); }
-#steps .current { background: var(--client-side); font-weight: 600; }
-#steps .different { border-left-color: var(--bad); }
-#steps .different .icon { color: var(--bad); }
-#steps button:hover { background: var(--server-side); }
-#steps .current:hover { background: var(--client-side); }
-#steps .name { flex: 1; }
-#steps .size { font-variant-numeric: tabular-nums; }
-
-.transport { display: grid; grid-template-columns: repeat(4, auto); gap: 0.35rem; }
-.transport button { gap: 0.3rem; padding: 0.4rem 0.25rem; }
-#play { min-width: 5.5rem; }
-
-#note {
-  display: flex;
-  gap: 0.6rem;
-  max-width: 74rem;
-  min-height: 2.9em;
-  margin: 0;
-  font-size: 1.2rem;
-}
-#note .icon { width: 1.4em; height: 1.4em; color: var(--good); }
-#note.verdict { font-weight: 600; }
-#note.warning .icon, #note.error .icon { color: var(--bad); }
-
-#facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 2rem;
-  min-height: 1.5rem;
-  margin: 0.4rem 0 0;
-}
-#facts div { display: flex; gap: 0.5rem; }
-#facts dt { color: var(--quiet); }
-#facts dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+nav a { color: var(--quiet); text-decoration: none; }
+nav a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 0.25em; }
+nav a[aria-current] { color: var(--ink); font-weight: 600; }
 
 /* The drawing. Its sizes are in the units of the viewBox. */
 
@@ -201,7 +106,7 @@ main {
 #stage .badge .icon, #stage .packet .icon { color: var(--paper); }
 #stage .badge .icon { width: 16px; height: 16px; }
 #stage .packet .icon { width: 18px; height: 18px; }
-#stage-area .sum .badge:not(.warning) circle { fill: var(--good); }
+#stage .sum .badge:not(.warning) circle { fill: var(--good); }
 
 #stage .mask { fill: none; stroke: var(--good); stroke-width: 2.5; }
 #stage .mask.gone.shown { stroke-width: 1; stroke-dasharray: 2 5; opacity: 0.6; }
@@ -227,10 +132,4 @@ main {
 
 @media (prefers-reduced-motion: reduce) {
   *, #stage * { transition: none !important; animation: none !important; }
-}
-
-@media (max-width: 60rem) {
-  #stage { min-height: 0; }
-  main { grid-template: "stage" auto "reading" auto "messages" auto / minmax(0, 1fr); }
-  .transport { order: -1; margin-bottom: 0.75rem; }
 }

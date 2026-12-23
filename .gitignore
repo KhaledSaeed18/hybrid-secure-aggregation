@@ -11,5 +11,8 @@ __pycache__/
 roster.json
 .env
 
+# The recorded web site
+site/
+
 # Operating system
 .DS_Store

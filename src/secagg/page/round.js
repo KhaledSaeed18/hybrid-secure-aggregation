@@ -1,4 +1,4 @@
-// One round, as /api/run has returned it, and how far the reader has come in it.
+// One round, as the file rounds.js has got it, and how far the reader has come in it.
 
 export class Round {
   position = -1;       // the last step that has happened; -1 before the first one

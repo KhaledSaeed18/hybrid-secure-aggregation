@@ -1,7 +1,7 @@
 // The picture of the round. Its elements are made once for each round. After that, update()
 // sets every one of them from the state of the round, so going back needs no code of its own,
 // and the style sheet can turn each change into a smooth one.
-import { $, changeIcon, icon, ink, noise, picture, svg } from "/dom.js";
+import { $, changeIcon, icon, ink, noise, picture, svg } from "./dom.js";
 
 // The drawing, in the units of the viewBox. One column for each client, one for the sum.
 const WIDTH = 960;

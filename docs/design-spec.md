@@ -381,23 +381,31 @@ Limits, stated plainly:
 - The extension adds three exchanges (shares, survivor list, unmasking) and about 13 kB per client to every round, also when nobody is missing (measured: 12,962 bytes of message bodies, sent and received together).
 - The result is not verifiable, as before: a wrong share or a false sum is not the concern of this protocol, only disclosure is.
 
-## 12c. Extension: a local web page for the demonstration
+## 12c. Extension: a web site for the demonstration
 
-`scripts/run_web.py` serves one page on this computer. The user picks a scenario and a client to attack, and watches the messages of the round, what each client sends, whether the pair masks cancel, and what the server can read from the sum. It is a tool for looking, like the round view, and not part of the protocol: no protocol module knows about it, and it adds no library.
+The site has two pages. The first one explains the project. The second one is the simulation: the user picks a scenario and a client to attack, and watches the messages of the round, what each client sends, whether the pair masks cancel, and what the server can read from the sum. `scripts/run_web.py` serves the site on this computer, and `scripts/build_site.py` writes it as plain files for the public site. It is a tool for looking, like the round view, and not part of the protocol: no protocol module knows about it, and it adds no library.
 
-**What is shown is real.** Every run of the page runs the real clients and the real server through `run_round`. The picture of a client is its training sample. The picture of an upload is the first 784 numbers of the masked update that the server received. The picture on the server's side is the result of the attack's own reconstruction, also when a defence has made it useless. The verdict comes from the same function as that of `run_demo.py`.
+**What is shown is real.** Every round on the site is a round of the real clients and the real server through `run_round`: a new one for every request on this computer, a recorded one on the public site (DS-27). The picture of a client is its training sample. The picture of an upload is the first 784 numbers of the masked update that the server received. The picture on the server's side is the result of the attack's own reconstruction, also when a defence has made it useless. The verdict comes from the same function as that of `run_demo.py`.
 
-**DS-25: the page has no access to stored keys.** It runs the round in one process with signing keys made in memory for that run, so it needs no key file and no password, and no password is ever typed into a browser. Six real processes with stored keys remain the job of `run_demo.py`. No key, mask or shared secret is part of an answer to the page. The answers do contain the sample pictures, which the masks are there to hide: they are the built-in digits, shown for the demonstration.
+**DS-25: the site has no access to stored keys.** The round runs in one process with signing keys made in memory for that run, so it needs no key file and no password, and no password is ever typed into a browser. Six real processes with stored keys remain the job of `run_demo.py`. No key, mask or shared secret is part of an answer to the page. The answers do contain the sample pictures, which the masks are there to hide: they are the built-in digits, shown for the demonstration.
 
 **DS-26: the web server is local and has no other function.**
 
 - It listens on 127.0.0.1 only. There is no option for another address.
 - It answers only requests whose `Host` is its own address, so that a web site cannot reach it through a name that it points to 127.0.0.1 (DNS rebinding). A request that the browser marks as coming from another site is refused.
-- It knows a fixed list of paths and never turns a path of a request into a file name. It accepts GET only, and a scenario and a target only from the lists that the program has.
+- It knows a fixed list of paths, one for each file and one for each round (a scenario with an attacked client), and never turns a path of a request into a file name. It accepts GET only and reads no parameters.
 - One round runs at a time.
-- The page loads nothing from the internet, and a content security policy forbids inline scripts and every other origin.
+- The pages load nothing from the internet, and a content security policy forbids inline scripts and every other origin.
 
-**How the page is built.** Four small script files without a framework: `dom.js` (helpers), `round.js` (the round and how far the reader has come), `stage.js` (the picture) and `app.js` (controls and words). The picture is always computed from the round and the position alone, so every step can be reached from every other one, forwards and backwards. Movements only decorate a step: stopping one, or switching movement off in the system settings, never changes what is shown in the end. While the controls name another scenario than the picture, the picture is dimmed and locked. The icons are copies from the open-source set Lucide, stored in `icons.svg` with their licence beside them.
+**DS-27: the public site is a recording.** It consists of plain files, and no program of this project runs behind it. So there is nothing on it to attack that could reach a key, and nothing that a visitor sends is processed.
+
+- `build_site.py` runs every scenario once for every possible target (62 rounds), with keys made in memory and forgotten at the end, and writes each answer to a file. The pages ask for the same names in both places, so the pages and their scripts are identical.
+- It writes no site if one of the rounds does not end as the design predicts.
+- The simulation says that the rounds are recordings, and from which day. A visitor who wants new rounds runs the program.
+- The site is built from the public repository after every change of its main branch, so it always shows the present code.
+- A static host sends no headers of its own choice. The pages therefore carry the content security policy themselves as well.
+
+**How the simulation is built.** Small script files without a framework: `dom.js` (helpers), `rounds.js` (asks for rounds), `round.js` (one round and how far the reader has come), `stage.js` (the picture) and `simulation.js` (controls and words). The first page has its own `home.js` and uses the same picture. The picture is always computed from the round and the position alone, so every step can be reached from every other one, forwards and backwards. Movements only decorate a step: stopping one, or switching movement off in the system settings, never changes what is shown in the end. While the controls name another scenario than the picture, the picture is dimmed and locked. The icons are copies from the open-source set Lucide, stored in `icons.svg` with their licence beside them.
 
 It uses no TLS and no login: whoever can use this computer's loopback address can see the demonstration, which holds no secret.
 
@@ -436,9 +444,11 @@ src/secagg/
   evidence.py   signed round messages and evidence records           (section 12a)
   trace.py      the message flow of one round as a table and a picture
   replay.py     one round as plain data for the web page           (section 12c)
+  site.py       the files and the rounds of the web site, and its recording   (section 12c)
   webserver.py  the local web server; page/ holds the HTML, CSS and JavaScript   (section 12c)
 scripts/        setup_keys.py, run_server.py, run_client.py, run_demo.py,
-                run_training.py, verify_evidence.py, show_round.py, run_web.py
+                run_training.py, verify_evidence.py, show_round.py, run_web.py,
+                build_site.py
 tests/          one test file per module, plus test_rounds.py for section 11,
                 test_recovery_rounds.py and test_recovery_net.py for section 12b;
                 test_recovery_independent.py, written from this document alone;
@@ -473,5 +483,5 @@ Invalid and adversarial inputs, each expected to end in a clean abort or error. 
 | Recovery, rounds | every choice of one or two missing clients, with a closed connection and with a silent one; loss after the upload; three missing; different survivor lists for different clients; a second list or request; a late upload with all pairwise masks stripped; a damaged share; a secret and a seed with leading zero bytes; a silent client while the others wait |
 | Properties (randomized) | over random updates and keys: encode is clip-then-round to the grid; the five masked updates sum to the five plain ones exactly; a different fingerprint on one pair breaks the sum (defence A); the five encoded updates never wrap; `add_mod` is order-independent; the self mask cancels and separates round and client; any three shares rebuild a secret and a fourth off the line is refused |
 | Robustness (fuzz) | random and mutated bytes to `unpack_frame` and every standalone parser raise only `ProtocolError` or a documented `ValueError`, never `IndexError`, `struct.error` or the like; one corrupted or random body injected into a live round leaves `Client.handle` and `Server.handle` without an exception escaping, in every state and every defence setting; a self-test shows the harness catches a parser that leaks a forbidden exception; and at the socket a hostile byte stream (a length field that lies, a truncated or drip-fed frame, a stall, a 16 MiB claim with nothing behind it) ends `recv_frame` in a `ProtocolError` within its time limit, never a hang nor a buffer the size of the claimed length |
-| Web page | every scenario gives the expected verdict; the data equals what the round produced; no key in an answer; a foreign `Host`, another site, another method, an unknown path, scenario or target are refused; the page names no other origin; every icon and script that the page asks for is there |
+| Web site | every scenario gives the expected verdict; the recording has every round and is refused if one is wrong; the data equals what the round produced; no key in an answer; a foreign `Host`, another site, another method, an unknown path, scenario or target are refused; the pages load from no other origin; every icon and script that the page asks for is there |
 | Recovery, limits | the difference of two sums gives one update; defence A alone gives the correct sum of three clients that received the same message; a small error in a seed share among exactly three is not noticed. These tests document limits, not guarantees |

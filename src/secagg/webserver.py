@@ -1,34 +1,23 @@
-"""The local web server of the demonstration page (design specification, section 12c, DS-26).
+"""The local web server of the web site (design specification, section 12c, DS-26).
 
-It serves a few fixed files and two JSON answers on 127.0.0.1, and it has no other function.
+It serves the fixed files of the site and runs its rounds on 127.0.0.1. It has no other function.
 """
 
 import json
-import pathlib
 import socketserver
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import urlsplit
 
-from secagg.replay import catalogue, replay
+from secagg.replay import replay
+from secagg.site import FILES, INDEX, PAGE_DIRECTORY, ROUNDS, index
 
 HOST = "127.0.0.1"
-PAGE_DIRECTORY = pathlib.Path(__file__).resolve().parent / "page"
-# The only files there are. A path of a request is looked up here and never becomes a file name.
-FILES = {
-    "/": ("index.html", "text/html; charset=utf-8"),
-    "/style.css": ("style.css", "text/css; charset=utf-8"),
-    "/icons.svg": ("icons.svg", "image/svg+xml"),
-    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-    "/dom.js": ("dom.js", "text/javascript; charset=utf-8"),
-    "/round.js": ("round.js", "text/javascript; charset=utf-8"),
-    "/stage.js": ("stage.js", "text/javascript; charset=utf-8"),
-}
 HEADERS = {
-    # Nothing from another origin, no inline script, and no frame around the page. The page
-    # draws its small pictures itself and uses them as data: images.
+    # Nothing from another origin, no inline script, and no frame around a page. The pages
+    # draw their small pictures themselves and use them as data: images.
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; "
-    "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; "
+    "connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; "
     "frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
@@ -66,26 +55,17 @@ class PageHandler(BaseHTTPRequestHandler):
             return self._send_json(403, {"error": "unknown host"})
         if self.headers.get("Sec-Fetch-Site") == "cross-site":
             return self._send_json(403, {"error": "request from another site"})
-        url = urlsplit(self.path)
-        if url.path in FILES:
-            name, content_type = FILES[url.path]
-            return self._send(200, content_type, (PAGE_DIRECTORY / name).read_bytes())
-        if url.path == "/api/scenarios":
-            return self._send_json(200, catalogue())
-        if url.path == "/api/run":
-            return self._run(url.query)
-        return self._send_json(404, {"error": "not found"})
-
-    def _run(self, query: str) -> None:
-        """Run the scenario that the query names and send what happened."""
-        try:
-            wanted = dict(parse_qsl(query))
-            scenario, target_id = wanted.get("scenario", ""), int(wanted.get("target", "1"))
+        # The path is looked up in fixed lists and never becomes a file name by itself.
+        name = urlsplit(self.path).path.removeprefix("/") or "index.html"
+        if name in FILES:
+            return self._send(200, FILES[name], (PAGE_DIRECTORY / name).read_bytes())
+        if name == INDEX:
+            return self._send_json(200, index())
+        if name in ROUNDS:
             with self.server.round_lock:
-                answer = replay(scenario, target_id)
-        except ValueError as error:
-            return self._send_json(400, {"error": str(error)})
-        return self._send_json(200, answer)
+                answer = replay(*ROUNDS[name])
+            return self._send_json(200, answer)
+        return self._send_json(404, {"error": "not found"})
 
     def _send_json(self, status: int, content) -> None:
         self._send(status, "application/json", json.dumps(content).encode())

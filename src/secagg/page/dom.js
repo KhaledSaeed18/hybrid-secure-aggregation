@@ -30,9 +30,9 @@ export function changeIcon(element, name) {
   element.querySelector("use").setAttribute("href", `#icon-${name}`);
 }
 
-// The icons are put into the page itself, so they stay when the server has been stopped.
+// The icons are put into the page itself, so they stay when the program has been stopped.
 export async function loadIcons() {
-  const answer = await fetch("/icons.svg");
+  const answer = await fetch("icons.svg");
   const icons = new DOMParser().parseFromString(await answer.text(), "image/svg+xml");
   icons.documentElement.id = "icons";
   document.body.prepend(document.importNode(icons.documentElement, true));

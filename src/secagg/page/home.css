@@ -1,0 +1,116 @@
+/* The first page. style.css comes first. */
+
+main, footer { max-width: 63rem; padding: 0 1.5rem; }
+main { padding-top: 3rem; }
+p, li, dd { font-size: 1.125rem; line-height: 1.55; }
+p, ul, dl { max-width: 44rem; margin: 0 0 1rem; }
+a { color: var(--good); text-underline-offset: 0.2em; }
+a:hover { color: var(--good-dark); }
+a.button { font-size: 1.125rem; text-decoration: none; }
+a.button:not(.strong) { color: var(--ink); }
+a.strong, a.strong:hover { color: var(--paper); }
+
+h1 {
+  max-width: 16ch;
+  margin: 0 0 1.25rem;
+  font-size: clamp(2.25rem, 6vw, 4rem);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.05;
+}
+h2 { margin: 0 0 0.75rem; font-size: 1.75rem; letter-spacing: -0.015em; line-height: 1.2; }
+h3 { margin: 0; font-size: 1.125rem; line-height: 1.35; }
+section { margin-top: 4.5rem; }
+.actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1.75rem; }
+.quiet, figcaption { color: var(--quiet); font-size: 1rem; }
+
+/* The round at the top */
+
+figure { margin: 3rem 0 0; }
+#stage { display: block; width: 100%; aspect-ratio: 960 / 590; }
+figcaption { max-width: 44rem; margin-top: 0.75rem; }
+
+/* The masks to play with */
+
+.scroll { overflow-x: auto; margin: 1.5rem 0; }
+#masks { border-collapse: collapse; font-size: 1.125rem; font-variant-numeric: tabular-nums; }
+#masks th, #masks td { padding: 0.55rem 1.5rem; text-align: right; white-space: nowrap; }
+#masks th { font-weight: 600; }
+#masks th:first-child { text-align: left; }
+#masks td:nth-child(2) { background: var(--client-side); }
+#masks td:nth-child(3) { color: var(--quiet); }
+#masks td:nth-child(4) { background: var(--server-side); }
+#masks tfoot th, #masks tfoot td { border-top: 2px solid var(--ink); font-weight: 700; }
+#masks input {
+  width: 4.5rem;
+  padding: 0.2rem 0.4rem;
+  color: inherit;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font: inherit;
+  text-align: right;
+}
+
+/* The attack, three times */
+
+#outcomes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 2.5rem;
+  margin: 2rem 0;
+  padding: 1.5rem;
+  background: var(--server-side);
+}
+#outcomes article { display: grid; grid-template-rows: subgrid; grid-row: span 4; }
+#outcomes p { margin: 0; font-size: 1rem; }
+#outcomes p:last-child { margin-top: 0.75rem; }
+.reading {
+  position: relative;
+  width: 9rem;
+  height: 9rem;
+  margin: 1rem 0;
+  background: var(--paper);
+  outline: 1px solid var(--line);
+}
+.reading img { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+.reading.found { outline: 4px solid var(--bad); }
+.reading .badge {
+  position: absolute;
+  top: -0.9rem;
+  right: -0.9rem;
+  display: grid;
+  place-items: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  color: var(--paper);
+  background: var(--good);
+  border: 2px solid var(--paper);
+  border-radius: 50%;
+}
+.reading.found .badge { background: var(--bad); }
+
+/* The lists */
+
+dl div { display: grid; grid-template-columns: 15rem 1fr; gap: 1rem; padding: 0.6rem 0; }
+dl div + div { border-top: 1px solid var(--line); }
+dt { font-size: 1.125rem; font-weight: 600; line-height: 1.55; }
+dd { margin: 0; }
+dl { max-width: 52rem; }
+ul { padding-left: 1.25rem; }
+li + li { margin-top: 0.5rem; }
+
+footer { margin-top: 5rem; padding-bottom: 2rem; }
+footer p { color: var(--quiet); font-size: 1rem; }
+
+@media (max-width: 48rem) {
+  main { padding-top: 1.75rem; }
+  section { margin-top: 3.25rem; }
+  #outcomes { grid-template-columns: minmax(0, 1fr); gap: 2.5rem; }
+  #outcomes article { display: block; }
+  #masks { font-size: 1rem; }
+  #masks th, #masks td { padding: 0.5rem 0.55rem; }
+  #masks th { white-space: normal; }
+  #masks input { width: 3.75rem; }
+  dl div { grid-template-columns: 1fr; gap: 0; }
+}

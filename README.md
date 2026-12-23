@@ -4,7 +4,7 @@ A pairwise-masking secure aggregation protocol built from standard cryptographic
 
 **Author:** Khaled Saeed ([@KhaledSaeed18](https://github.com/KhaledSaeed18))
 
-> **Status:** the protocol, the attack and both defences work and are tested, in one process and as six real processes over local sockets. Two optional extensions are included: evidence against the server, and dropout recovery. A local web page shows every scenario step by step.
+> **Status:** the protocol, the attack and both defences work and are tested, in one process and as six real processes over local sockets. Two optional extensions are included: evidence against the server, and dropout recovery. A [web site](https://khaledsaeed18.github.io/hybrid-secure-aggregation/) explains the project and shows every scenario step by step.
 
 ## What it is
 
@@ -101,7 +101,9 @@ The parties can also be started by hand, in six terminals:
 
 Add `--attack suppression --target 1` to the server for an attacked round, and `--no-defence-a` or `--no-defence-b` to the clients to switch a defence off (with `--no-defence-b` on the clients, start the server with `--no-fingerprints`).
 
-## Watch it on a web page
+## The web site and its simulation
+
+**[The web site](https://khaledsaeed18.github.io/hybrid-secure-aggregation/)** explains the project and has a simulation of all 18 scenarios. It shows recordings of real rounds, made with the code of this repository. This starts the same site on your own computer, where every round is new:
 
 ```bash
 .venv/bin/python scripts/run_web.py --open
@@ -109,9 +111,11 @@ Add `--attack suppression --target 1` to the server for an attacked round, and `
 
 ![The page after an attack against defence A: the masks of client 3 do not cancel, and the server reads noise](docs/figures/web-page.jpg)
 
-The page shows any scenario step by step: the messages, what each client uploads, whether the pair masks cancel, and what the server can read from the sum. Everything on it comes from a real round, which runs in one process with keys made in memory. So it needs no key files and no password. The page is served on 127.0.0.1 only, uses no library beyond those above, and loads nothing from the internet. Ctrl-C stops it, and `--port N` chooses another port than 8000.
+The simulation shows any scenario step by step: the messages, what each client uploads, whether the pair masks cancel, and what the server can read from the sum. Everything on it comes from a real round, which runs in one process with keys made in memory. So it needs no key files and no password. `run_web.py` serves the site on 127.0.0.1 only, uses no library beyond those above, and loads nothing from the internet. Ctrl-C stops it, and `--port N` chooses another port than 8000.
 
-The arrow keys move one step, the space bar plays and pauses, and End jumps to the result. Pointing at a client shows its four masks. The icons are from [Lucide](https://lucide.dev) (ISC licence, `src/secagg/page/icons-license.txt`).
+The arrow keys move one step, the space bar plays and pauses, and End jumps to the result. Pointing at a client shows its four masks. `scripts/build_site.py DIRECTORY` records all rounds and writes the site as plain files. A workflow does this for every push and publishes the result.
+
+The icons are from [Lucide](https://lucide.dev) (ISC licence, `src/secagg/page/icons-license.txt`).
 
 ## Evidence against the server
 
@@ -166,9 +170,9 @@ It runs the server and the five clients for 20 honest rounds with both defences 
 
 ```
 src/secagg/    the protocol code
-tests/         2,587 tests, about one file per module, plus fuzz, hostile-peer and property suites
+tests/         2,668 tests, about one file per module, plus fuzz, hostile-peer and property suites
 scripts/       key setup, the server, the client, the demonstration, training,
-               the evidence check, the round view, the web page
+               the evidence check, the round view, the web site
 docs/          the protocol design, the security properties, and the module interfaces
 ```
 
