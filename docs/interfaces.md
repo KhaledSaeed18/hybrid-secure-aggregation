@@ -534,7 +534,7 @@ page_url(server) -> str
 | `/rounds/index.json` | `index()` as JSON |
 | `/` and a name of `ROUNDS` | `replay` of that scenario and target as JSON: a new round for every request |
 
-Status 403 with `{"error": ...}` for a foreign `Host` or another site, 404 for any other path, 501 for any method but GET. A query is ignored. Rules DS-25 and DS-26.
+Status 403 with `{"error": ...}` for a foreign `Host` or another site, 404 for any other path, 501 for any method but GET. A query is ignored. A browser that leaves before its answer is not reported as an error. Rules DS-25 and DS-26.
 
 ## scripts/run_web.py
 

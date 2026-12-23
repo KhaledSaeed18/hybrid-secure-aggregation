@@ -5,9 +5,9 @@ It serves the fixed files of the site and runs its rounds on 127.0.0.1. It has n
 
 import json
 import socketserver
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
 
 from secagg.replay import replay
 from secagg.site import FILES, INDEX, PAGE_DIRECTORY, ROUNDS, index
@@ -43,6 +43,11 @@ class PageServer(ThreadingHTTPServer):
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address
 
+    def handle_error(self, request, client_address):
+        """Stay silent if the browser has left before its answer. Show any other error."""
+        if not isinstance(sys.exception(), (ConnectionError, TimeoutError)):
+            super().handle_error(request, client_address)
+
 
 class PageHandler(BaseHTTPRequestHandler):
     """Answers GET requests. The base class refuses every other method with status 501."""
@@ -56,7 +61,7 @@ class PageHandler(BaseHTTPRequestHandler):
         if self.headers.get("Sec-Fetch-Site") == "cross-site":
             return self._send_json(403, {"error": "request from another site"})
         # The path is looked up in fixed lists and never becomes a file name by itself.
-        name = urlsplit(self.path).path.removeprefix("/") or "index.html"
+        name = self.path.partition("?")[0].removeprefix("/") or "index.html"
         if name in FILES:
             return self._send(200, FILES[name], (PAGE_DIRECTORY / name).read_bytes())
         if name == INDEX:

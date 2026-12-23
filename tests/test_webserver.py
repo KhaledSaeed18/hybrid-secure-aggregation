@@ -165,6 +165,27 @@ def test_one_round_runs_at_a_time(server, monkeypatch):
     assert most == 1
 
 
+def test_an_address_that_cannot_be_parsed_gets_status_404(server, quick_replay):
+    with socket.create_connection(("127.0.0.1", server.server_port), timeout=20) as sock:
+        host = f"127.0.0.1:{server.server_port}"
+        sock.sendall(f"GET http://[ HTTP/1.1\r\nHost: {host}\r\n\r\n".encode())
+        assert sock.recv(100).split()[1:2] == [b"404"]
+    assert quick_replay == []
+
+
+@pytest.mark.parametrize("error, silent", [
+    (BrokenPipeError(), True), (ConnectionResetError(), True), (TimeoutError(), True),
+    (FileNotFoundError(), False), (ValueError(), False),
+])
+def test_only_a_lost_connection_is_no_error(server, capsys, error, silent):
+    """A browser that leaves before its answer is normal. A mistake in the program is not."""
+    try:
+        raise error
+    except Exception:
+        server.handle_error(None, ("127.0.0.1", 1))
+    assert (capsys.readouterr().err == "") is silent
+
+
 # --- the files of the page
 
 
