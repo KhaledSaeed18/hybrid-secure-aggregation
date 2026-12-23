@@ -79,19 +79,36 @@ button:disabled { cursor: default; opacity: 0.4; }
 /* The bar at the top of both pages */
 
 nav {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
-  gap: 1.5rem;
-  padding: 0.75rem 1.5rem;
+  gap: 0.25rem;
+  min-height: 3.4rem;
+  padding: 0.5rem 1.5rem;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
 }
-nav a { color: var(--quiet); text-decoration: none; }
-nav a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 0.25em; }
-nav a[aria-current] { color: var(--ink); font-weight: 600; }
+nav a {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.75rem;
+  color: var(--quiet);
+  border-radius: 4px;
+  text-decoration: none;
+  transition: background-color 0.15s, color 0.15s;
+}
+nav a:hover { color: var(--ink); background: var(--server-side); }
+nav a[aria-current]:not(.logo) { color: var(--good-dark); background: var(--client-side); font-weight: 600; }
+nav .github { margin: 0 -0.45rem 0 auto; padding: 0.45rem; color: var(--ink); }
+.github svg { display: block; width: 1.5rem; height: 1.5rem; fill: currentColor; }
 
 /* The logo: five bars, one for each client. Each bar is slid by a mask, and the masks add up to
    zero. When they cancel, the bars read as a sum sign. */
 
-nav .logo, nav .logo:hover { display: flex; margin-right: 0.75rem; color: var(--good); }
+nav .logo, nav .logo:hover { margin-right: 1rem; padding: 0; color: var(--good); background: none; }
 .logo svg { display: block; width: auto; height: 1.9rem; overflow: visible; fill: currentColor; }
 .logo .word { fill: var(--ink); }
 .logo path { transition: transform 0.45s cubic-bezier(0.3, 0, 0.1, 1); }
@@ -101,14 +118,12 @@ nav .logo, nav .logo:hover { display: flex; margin-right: 0.75rem; color: var(--
 .logo:hover path:nth-child(4) { transform: translateX(7px); }
 .logo:hover path:nth-child(5) { transform: translateX(-4px); }
 
-@media (max-width: 30rem) {
-  nav { gap: 0.9rem; }
-  nav .logo, nav .logo:hover { margin-right: 0; }
+@media (max-width: 24rem) {
+  nav .logo, nav .logo:hover { margin-right: 0.25rem; }
   .logo svg { height: 1.5rem; }
 }
 @media (max-width: 22rem) {
-  nav { gap: 0.6rem; padding-inline: 1rem; font-size: 0.94rem; }
-  .logo svg { height: 1.25rem; }
+  nav { padding-inline: 1rem; }
 }
 
 /* The drawing. Its sizes are in the units of the viewBox. */

@@ -178,6 +178,15 @@ def test_the_masks_of_a_client_need_no_mouse():
     assert 'matches("button, [role=button]")' in page_file("simulation.js")
 
 
+def test_every_link_into_the_repository_leads_to_a_file():
+    text = "".join(page_file(page) for page in PAGES)
+    files = re.findall(rf'href="{GITHUB}/hybrid-secure-aggregation/blob/main/([^"#]+)"', text)
+    forms = re.findall(r'/issues/new\?template=([^"&]+)"', text)
+    assert files and forms
+    for name in (*files, *(f".github/ISSUE_TEMPLATE/{form}" for form in forms)):
+        assert (REPOSITORY / name).is_file(), name
+
+
 def test_every_link_to_a_round_leads_to_one():
     links = re.findall(r'href="simulation\.html(#[^"]+)"', page_file("index.html"))
     for link in links:

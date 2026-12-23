@@ -46,7 +46,10 @@ select { width: 22rem; padding-right: 0.25rem; max-width: 100%; }
 
 main {
   display: grid;
-  grid-template: "stage messages" auto "reading reading" auto / minmax(0, 1fr) 20.5rem;
+  /* The drawing is as wide as its height allows, and the messages take the rest. */
+  --stage-height: max(20rem, 100vh - 15.75rem);
+  grid-template: "stage messages" auto "reading reading" auto
+    / minmax(0, calc(var(--stage-height) * 960 / 590)) minmax(20.5rem, 1fr);
   gap: 0.75rem 1.5rem;
   padding: 0 1.5rem 1rem;
 }
@@ -64,7 +67,7 @@ main {
 }
 #speed { padding: 0.1rem 0.5rem; color: var(--quiet); font-size: 0.85rem; }
 
-#stage { display: block; width: 100%; max-height: calc(100vh - 15.75rem); min-height: 20rem; }
+#stage { display: block; width: 100%; max-height: var(--stage-height); }
 
 #steps { flex: 1; margin: 0 0 0.75rem; padding: 0; list-style: none; }
 #steps button {
@@ -93,7 +96,6 @@ main {
 #note {
   display: flex;
   gap: 0.6rem;
-  max-width: 74rem;
   min-height: 2.9em;
   margin: 0;
   font-size: 1.2rem;
@@ -102,7 +104,8 @@ main {
 #note.verdict { font-weight: 600; }
 #note.warning .icon, #note.error .icon { color: var(--bad); }
 
-#source { margin: 0 0 0 auto; color: var(--quiet); font-size: 0.9rem; }
+#source + .github { margin-left: 0; }
+#source { margin: 0 0.5rem 0 auto; color: var(--quiet); font-size: 0.9rem; }
 
 #facts {
   display: flex;
@@ -116,12 +119,13 @@ main {
 #facts dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 60rem) {
-  #stage { min-height: 0; }
   main { grid-template: "stage" auto "reading" auto "messages" auto / minmax(0, 1fr); }
   .transport { order: -1; margin-bottom: 0.75rem; }
-  nav { flex-wrap: wrap; row-gap: 0; }
-  #source { margin: 0; }
+  nav { flex-wrap: wrap; }
+  #source + .github { margin-left: auto; }
+  #source { order: 1; width: 100%; margin: 0; }
 }
 @media (max-width: 22rem) {
+  header, main { padding-inline: 1rem; }
   .transport { grid-template-columns: repeat(2, 1fr); }
 }

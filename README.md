@@ -3,7 +3,7 @@
 # Hybrid Secure Aggregation for Federated Learning with a Guard Against Model Inconsistency
 
 [![Web site](https://img.shields.io/website?url=https%3A%2F%2Fsecagg.khaledsaeed.tech&label=web%20site&up_message=online&down_message=offline&style=flat-square&labelColor=041E13&up_color=2F7550)](https://secagg.khaledsaeed.tech/)
-[![Tests: 2,683](https://img.shields.io/badge/tests-2%2C683-2F7550?style=flat-square&labelColor=041E13)](#run-the-tests)
+[![Tests: 2,684](https://img.shields.io/badge/tests-2%2C684-2F7550?style=flat-square&labelColor=041E13)](#run-the-tests)
 [![Python 3.15](https://img.shields.io/badge/python-3.15-2F7550?style=flat-square&labelColor=041E13&logo=python&logoColor=9FDDB8)](#install)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-2F7550?style=flat-square&labelColor=041E13)](LICENSE)
 [![Paper: arXiv 2111.07380](https://img.shields.io/badge/paper-arXiv%3A2111.07380-2F7550?style=flat-square&labelColor=041E13)](https://arxiv.org/abs/2111.07380)
@@ -119,7 +119,7 @@ The simulation shows any scenario step by step: the messages, what each client u
 
 The arrow keys move one step, the space bar plays and pauses, and End jumps to the result. Pointing at a client shows its four masks, and pressing it (Enter, a click or a tap) keeps them in front. `scripts/build_site.py DIRECTORY` records all rounds and writes the site as plain files. A workflow does this for every push and publishes the result.
 
-The icons are from [Lucide](https://lucide.dev) (ISC licence, `src/secagg/page/icons-license.txt`). The typeface is [Familjen Grotesk](https://github.com/Familjen-Sthlm/Familjen-Grotesk) (SIL Open Font License, `src/secagg/page/familjen-grotesk-license.txt`).
+The icons are from [Lucide](https://lucide.dev) (ISC licence) and the GitHub mark is from [Octicons](https://github.com/primer/octicons) (MIT); both texts are in `src/secagg/page/icons-license.txt`. The typeface is [Familjen Grotesk](https://github.com/Familjen-Sthlm/Familjen-Grotesk) (SIL Open Font License, `src/secagg/page/familjen-grotesk-license.txt`).
 
 ## Evidence against the server
 
@@ -174,7 +174,7 @@ It runs the server and the five clients for 20 honest rounds with both defences 
 
 ```
 src/secagg/    the protocol code
-tests/         2,683 tests, about one file per module, plus fuzz, hostile-peer and property suites
+tests/         2,684 tests, about one file per module, plus fuzz, hostile-peer and property suites
 scripts/       key setup, the server, the client, the demonstration, training,
                the evidence check, the round view, the web site
 docs/          the protocol design, the security properties, the module interfaces,
