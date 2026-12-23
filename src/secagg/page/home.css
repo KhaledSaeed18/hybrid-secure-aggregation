@@ -153,3 +153,7 @@ footer a, footer a:hover { color: var(--mint); }
   #masks input { width: 3.75rem; }
   dl div { grid-template-columns: 1fr; gap: 0; }
 }
+@media (max-width: 22rem) {
+  nav, main, footer div { padding-inline: 1rem; }
+  #masks th, #masks td { padding-inline: 0.45rem; }
+}

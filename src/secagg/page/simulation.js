@@ -313,7 +313,7 @@ function pressKey(event) {
   if (!(event.key in KEYS) || $("messages").inert) return;
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   if (event.target.matches("select, input")) return;
-  if (event.key === " " && event.target.matches("button")) return;  // it presses that button
+  if (event.key === " " && event.target.matches("button, [role=button]")) return;  // it presses that
   event.preventDefault();
   $(KEYS[event.key]).click();  // does nothing while the button is disabled
 }

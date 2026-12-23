@@ -106,6 +106,10 @@ nav .logo, nav .logo:hover { display: flex; margin-right: 0.75rem; color: var(--
   nav .logo, nav .logo:hover { margin-right: 0; }
   .logo svg { height: 1.5rem; }
 }
+@media (max-width: 22rem) {
+  nav { gap: 0.6rem; padding-inline: 1rem; font-size: 0.94rem; }
+  .logo svg { height: 1.25rem; }
+}
 
 /* The drawing. Its sizes are in the units of the viewBox. */
 
@@ -124,6 +128,9 @@ nav .logo, nav .logo:hover { display: flex; margin-right: 0.75rem; color: var(--
 #stage .tile.found { stroke: var(--bad); stroke-width: 4; }
 #stage image { image-rendering: pixelated; }
 #stage .lost { opacity: 0.25; }
+#stage .client { cursor: pointer; outline: none; }
+#stage .ring { fill: none; stroke: none; }
+#stage .client:focus-visible .ring { stroke: var(--ink); stroke-width: 3; }
 
 /* Hidden until the round has come so far */
 #stage .paper ~ image, #stage .exact, #stage .badge, #stage .mask { opacity: 0; }

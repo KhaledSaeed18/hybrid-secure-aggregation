@@ -162,6 +162,22 @@ def test_the_logo_has_five_bars_and_its_masks_cancel(page):
     assert sum(int(mask) for _, mask in masks) == 0
 
 
+@pytest.mark.parametrize("page", PAGES)
+def test_the_drawing_does_not_hide_its_buttons(page):
+    """role="img" would tell a screen reader that there is nothing to use inside."""
+    assert re.search(r'<svg id="stage"[^>]* role="(\w+)"', page_file(page))[1] == "group"
+
+
+def test_the_masks_of_a_client_need_no_mouse():
+    stage = page_file("stage.js")
+    for needed in ('role: "button"', "tabindex: 0", '"aria-label"', '"aria-pressed"',
+                   'addEventListener("click"', 'addEventListener("keydown"'):
+        assert needed in stage
+    assert "#stage .client:focus-visible .ring" in page_file("style.css")
+    # The space bar on a client must not also start the round.
+    assert 'matches("button, [role=button]")' in page_file("simulation.js")
+
+
 def test_every_link_to_a_round_leads_to_one():
     links = re.findall(r'href="simulation\.html(#[^"]+)"', page_file("index.html"))
     for link in links:

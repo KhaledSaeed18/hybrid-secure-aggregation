@@ -8,6 +8,7 @@ const WIDTH = 960;
 const HEIGHT = 590;
 const COLUMNS = { 1: 85, 2: 222, 3: 359, 4: 496, 5: 633, sum: 830 };
 const TILE = 92;
+const RING = 5;              // from a tile to the ring that shows the keyboard focus
 const SERVER_TILE_Y = 40;
 const CLIENT_TILE_Y = 330;
 const SERVER_EDGE = 172;     // where the server's side ends
@@ -83,6 +84,7 @@ export class Stage {
   constructor(round) {
     this.round = round;
     this.movement = 0;       // increases when a movement must stop
+    this.chosen = null;      // the client whose masks stay in front
     this.packets = svg("g");
     this.legend = svg("g");
     this.arcs = round.pairs.map((pair) => this.makeArc(pair));
@@ -122,10 +124,36 @@ export class Stage {
       lane, upload.element, label(x, SERVER_TILE_Y + TILE + 19, `upload ${client.id}`, "small"),
       own.element, label(x, CLIENT_TILE_Y + TILE + 18, `client ${client.id}`), words);
     if (client.id < 5) element.append(label(x + 68.5, SIGN_Y, "+", "sign"));
-    // Pointing at a client shows which four masks are its own.
-    own.element.addEventListener("pointerenter", () => this.pointAt(client.id));
-    own.element.addEventListener("pointerleave", () => this.pointAt(null));
+    this.makeButton(own.element, client.id);
     return { client, element, lane, upload, own, words, source };
+  }
+
+  // Pointing at a client shows which four masks are its own. Pressing it, with a pointer or a
+  // key, keeps them in front until it is pressed again.
+  makeButton(element, id) {
+    const size = TILE + 2 * RING;
+    element.prepend(svg("rect", {
+      class: "ring", x: COLUMNS[id] - size / 2, y: CLIENT_TILE_Y - RING, width: size, height: size }));
+    const attributes = {
+      class: "client", role: "button", tabindex: 0,
+      "aria-label": `Show only the masks of client ${id}`, "aria-pressed": false };
+    for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+    element.addEventListener("pointerenter", () => this.pointAt(id));
+    element.addEventListener("pointerleave", () => this.pointAt(this.chosen));
+    element.addEventListener("click", () => this.choose(id));
+    element.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      if (!event.repeat) this.choose(id);
+    });
+  }
+
+  choose(id) {
+    this.chosen = this.chosen === id ? null : id;
+    this.columns.forEach(({ client, own }) => {
+      own.element.setAttribute("aria-pressed", client.id === this.chosen);
+    });
+    this.pointAt(this.chosen);
   }
 
   makeSum() {
