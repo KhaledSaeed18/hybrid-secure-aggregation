@@ -45,6 +45,8 @@ body {
   stroke-linejoin: round;
 }
 
+.icon.filled { fill: currentColor; stroke: none; }
+
 /* Buttons, and links that look like one */
 
 select, button, .button {
