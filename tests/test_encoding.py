@@ -83,7 +83,7 @@ def test_values_beyond_the_clip_bound_are_clipped(value, expected):
 @pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
 @pytest.mark.parametrize("position", [0, 12345, params.D - 1])
 def test_a_non_finite_value_anywhere_is_rejected(bad, position):
-    """Section 8: a value that is not finite ends the round, also infinity that clipping would hide."""
+    """Section 8: a value that is not finite is refused, also infinity, which clipping hides."""
     u = full(0.5)
     u[position] = bad
     with pytest.raises(ProtocolError):

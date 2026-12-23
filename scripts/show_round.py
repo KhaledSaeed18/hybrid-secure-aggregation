@@ -7,7 +7,8 @@ import sys
 # Lets the script run from any directory without installing the package.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
-from secagg.demo import SCENARIOS
+from secagg.cli import exit_status
+from secagg.scenarios import SCENARIOS
 from secagg.trace import format_steps, steps_to_svg, traced_round
 
 
@@ -39,15 +40,7 @@ def run(args: argparse.Namespace) -> None:
 
 def main() -> int:
     args = parse_arguments()
-    try:
-        run(args)
-        return 0
-    except (OSError, ValueError) as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 1
-    except KeyboardInterrupt:
-        print("error: interrupted", file=sys.stderr)
-        return 1
+    return exit_status(lambda: run(args))
 
 
 if __name__ == "__main__":

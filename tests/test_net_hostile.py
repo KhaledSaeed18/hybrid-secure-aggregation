@@ -12,17 +12,16 @@ The sockets are a `socket.socketpair()`: two connected endpoints in the process.
 raw bytes to one end and call the framing on the other, so the input is exactly the bytes a
 hostile peer could put on the wire. A short timeout keeps the stall tests quick.
 """
+import contextlib
 import socket
 import struct
 import threading
 import time
 
-import contextlib
 import pytest
 
-from secagg import wire
 from secagg.errors import ProtocolError
-from secagg.wire import LENGTH, MAX_FRAME_BYTES, MsgType, pack_frame, recv_frame, send_frame
+from secagg.wire import MAX_FRAME_BYTES, MsgType, pack_frame, recv_frame, send_frame
 
 FORBIDDEN = (IndexError, struct.error, OverflowError, MemoryError, TypeError, OSError)
 
@@ -147,7 +146,7 @@ def test_two_frames_in_one_write_are_read_one_at_a_time(pair):
 def test_send_frame_to_a_peer_that_never_reads_times_out(pair):
     """A peer that stops reading fills the socket buffer. send_frame must give up at its
     time limit with a ProtocolError, not block for ever."""
-    peer, victim = pair
+    _, victim = pair
     body = b"z" * (4 * 1024 * 1024)       # larger than the socket buffers, within the max
     start = time.monotonic()
     with pytest.raises(ProtocolError):
@@ -157,7 +156,7 @@ def test_send_frame_to_a_peer_that_never_reads_times_out(pair):
 
 def test_send_frame_restores_the_socket_timeout(pair):
     """After a send the socket keeps the timeout it had, so later reads are not cut short."""
-    peer, victim = pair
+    _, victim = pair
     victim.settimeout(12.5)
     send_frame(victim, MsgType.HELLO, b"\x01", timeout=0.3)
     assert victim.gettimeout() == 12.5

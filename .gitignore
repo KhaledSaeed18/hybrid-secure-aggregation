@@ -11,8 +11,5 @@ __pycache__/
 roster.json
 .env
 
-# Data downloaded at setup
-data/
-
 # Operating system
 .DS_Store

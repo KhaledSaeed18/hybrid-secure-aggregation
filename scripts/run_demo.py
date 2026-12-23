@@ -7,19 +7,14 @@ import sys
 # Lets the script run from any directory without installing the package.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
-from secagg.data import IMAGE_SIDE, default_sample
-from secagg.demo import (
-    SCENARIOS,
-    DIFFERENCE,
-    DemoError,
-    as_expected,
-    install_stop_handlers,
-    render_image,
-    run_scenario,
-)
+from secagg.attack import DIFFERENCE
+from secagg.cli import exit_status
+from secagg.data import IMAGE_SIDE, default_sample, render_image
+from secagg.demo import as_expected, run_scenario
 from secagg.enrol import default_home, read_passwords
-from secagg.errors import KeyFileError
 from secagg.params import CLIENT_IDS, N_CLIENTS
+from secagg.processes import install_stop_handlers
+from secagg.scenarios import SCENARIOS
 
 DEFAULT_SCENARIOS = ["honest", "attack", "attack-defence-a", "attack-defence-b", "lr-attack"]
 
@@ -148,14 +143,7 @@ def run(args: argparse.Namespace) -> bool:
 def main() -> int:
     args = parse_arguments()
     install_stop_handlers()
-    try:
-        return 0 if run(args) else 1
-    except (DemoError, KeyFileError, OSError, ValueError) as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 1
-    except KeyboardInterrupt:
-        print("error: interrupted", file=sys.stderr)
-        return 1
+    return exit_status(lambda: run(args))
 
 
 if __name__ == "__main__":

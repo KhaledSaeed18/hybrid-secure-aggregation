@@ -1,4 +1,4 @@
-"""The two error types of the package.
+"""The error types of the package.
 
 Every check that the design specification says must end in an abort raises
 ProtocolError. The caller (the client state machine) turns it into an abort
@@ -13,3 +13,7 @@ class ProtocolError(Exception):
 
 class KeyFileError(Exception):
     """A key file could not be read: wrong format, wrong client, or failed authentication."""
+
+
+class DemoError(Exception):
+    """A process of the demonstration failed or did not finish in time."""

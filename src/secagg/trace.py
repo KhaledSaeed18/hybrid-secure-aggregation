@@ -8,14 +8,14 @@ from dataclasses import dataclass
 from itertools import groupby
 from xml.sax.saxutils import escape
 
-from secagg.attack import DifferencingServer, MaliciousServer
+from secagg.attack import build_server
 from secagg.client import Client
 from secagg.data import default_sample
-from secagg.demo import DIFFERENCE, LEARNING_RATE, ROUND, SCENARIOS
 from secagg.identity import Roster, generate_signing_key
 from secagg.local import SERVER, RoundOutcome, client_name, run_round
 from secagg.model import init_weights
 from secagg.params import CLIENT_IDS, N_CLIENTS, ROUNDMSG_BYTES
+from secagg.scenarios import LEARNING_RATE, ROUND, SCENARIOS, Scenario
 from secagg.server import Server
 from secagg.wire import MsgType
 
@@ -61,24 +61,43 @@ def traced_round(scenario: str, *, target_id=1, seed=0) -> tuple[RoundOutcome, l
     if target_id not in CLIENT_IDS:
         raise ValueError("target id must be 1 to 5")
     settings = SCENARIOS[scenario]
+    server, clients = _make_parties(settings, target_id, seed)
+    bodies = []
 
-    # New keys that exist only in memory, so no key file and no password is needed.
+    def record(client_id, msg_type, body):
+        """Note the body, because the transcript has only its length. Do not change it."""
+        bodies.append(_comparable(msg_type, body))
+        return body
+
+    dropouts = dict.fromkeys(settings.lost_before_upload, MsgType.MASKED_UPDATE)
+    dropouts |= dict.fromkeys(settings.lost_after_upload, MsgType.SURVIVOR_SIG)
+    last_round = ROUND + settings.rounds - 1
+    for round_no in range(ROUND, last_round):
+        run_round(server, clients, round_no)
+    outcome = run_round(server, clients, last_round, tamper=record, dropouts=dropouts)
+    return outcome, group_steps(outcome.transcript, bodies)
+
+
+def _make_parties(
+    settings: Scenario, target_id: int, seed: int
+) -> tuple[Server, dict[int, Client]]:
+    """Build the server and the five clients of a scenario.
+
+    Their keys are new and exist only in memory, so no key file and no password is needed.
+    """
     keys = {client_id: generate_signing_key() for client_id in CLIENT_IDS}
     roster = Roster({client_id: key.public_key() for client_id, key in keys.items()})
     server_key = generate_signing_key() if settings.signed else None
-
-    weights = init_weights(seed)
-    options = {"expect_fingerprints": settings.defence_b, "signing_key": server_key,
-               "expect_defence_a": settings.defence_a}
-    if settings.attack == DIFFERENCE:
-        server = DifferencingServer(weights, LEARNING_RATE, target_id, **options)
-    elif settings.attack is None:
-        server = Server(weights, LEARNING_RATE, recovery=settings.recovery, **options)
-    else:
-        server = MaliciousServer(
-            weights, LEARNING_RATE, target_id, variant=settings.attack,
-            recovery=settings.recovery, **options
-        )
+    server = build_server(
+        init_weights(seed),
+        LEARNING_RATE,
+        attack=settings.attack,
+        target_id=target_id,
+        recovery=settings.recovery,
+        expect_fingerprints=settings.defence_b,
+        expect_defence_a=settings.defence_a,
+        signing_key=server_key,
+    )
     clients = {
         client_id: Client(
             client_id,
@@ -92,31 +111,18 @@ def traced_round(scenario: str, *, target_id=1, seed=0) -> tuple[RoundOutcome, l
         )
         for client_id in CLIENT_IDS
     }
+    return server, clients
 
-    bodies = []
 
-    def record(client_id, msg_type, body):
-        # The transcript has only lengths, but same_bytes needs the bodies themselves.
-        # Of a ROUND_MSG only the round message itself is compared. A signature of the server
-        # after it differs for every client even when the server is honest, because every
-        # RSA-PSS signature has a random salt.
-        if msg_type == MsgType.ROUND_MSG:
-            bodies.append(body[:ROUNDMSG_BYTES])
-        elif msg_type == MsgType.SHARE_LIST:
-            # These differ by design, because each client gets its own shares. Comparing them
-            # would raise a false alarm in the table.
-            bodies.append(None)
-        else:
-            bodies.append(body)
-        return body  # unchanged, so looking does not disturb the round
-
-    dropouts = dict.fromkeys(settings.lost_before_upload, MsgType.MASKED_UPDATE)
-    dropouts |= dict.fromkeys(settings.lost_after_upload, MsgType.SURVIVOR_SIG)
-    last_round = ROUND + settings.rounds - 1
-    for round_no in range(ROUND, last_round):
-        run_round(server, clients, round_no)
-    outcome = run_round(server, clients, last_round, tamper=record, dropouts=dropouts)
-    return outcome, group_steps(outcome.transcript, bodies)
+def _comparable(msg_type: MsgType, body: bytes) -> bytes | None:
+    """Return the part of a message that should be the same for every client, or None."""
+    if msg_type == MsgType.ROUND_MSG:
+        # Without the server's signature, if there is one. It differs for every client even
+        # when the server is honest, because every RSA-PSS signature has a random salt.
+        return body[:ROUNDMSG_BYTES]
+    if msg_type == MsgType.SHARE_LIST:
+        return None  # differs by design: each client gets its own shares
+    return body
 
 
 def group_steps(transcript, bodies=None) -> list[Step]:

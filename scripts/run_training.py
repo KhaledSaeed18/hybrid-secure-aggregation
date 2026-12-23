@@ -8,9 +8,11 @@ REPOSITORY = pathlib.Path(__file__).resolve().parents[1]
 # Lets the script run from any directory without installing the package.
 sys.path.insert(0, str(REPOSITORY / "src"))
 
-from secagg.demo import DemoError, install_stop_handlers, run_training
+from secagg.cli import exit_status
+from secagg.demo import run_training
 from secagg.enrol import default_home, read_passwords
 from secagg.params import N_CLIENTS
+from secagg.processes import install_stop_handlers
 
 # Rounding is the only difference between the two runs (section 8). It grows slowly over the
 # rounds, and with the default settings it stays far below this limit.
@@ -102,14 +104,7 @@ def run(args: argparse.Namespace) -> bool:
 def main() -> int:
     args = parse_arguments()
     install_stop_handlers()
-    try:
-        return 0 if run(args) else 1
-    except (DemoError, OSError, ValueError) as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 1
-    except KeyboardInterrupt:
-        print("error: interrupted", file=sys.stderr)
-        return 1
+    return exit_status(lambda: run(args))
 
 
 if __name__ == "__main__":

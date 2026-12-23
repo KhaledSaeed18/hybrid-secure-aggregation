@@ -24,6 +24,7 @@ from secagg.attack import (
 from secagg.client import Client, ClientState
 from secagg.data import default_sample
 from secagg.encoding import add_mod, decode_sum
+from secagg.evidence import verify_evidence
 from secagg.group15 import G, P, Q
 from secagg.identity import sign
 from secagg.kex import _dh_numbers, new_dh_key
@@ -35,7 +36,7 @@ from secagg.recovery import rebuild_exponent, secret_from_exponent, self_mask
 from secagg.roundmsg import RoundMessage, encode, fingerprint
 from secagg.server import Server, ServerState
 from secagg.shamir import combine
-from secagg.training import plain_round, train_secure, weights_from_sums, max_difference
+from secagg.training import max_difference, plain_round, train_secure, weights_from_sums
 from secagg.wire import MsgType
 
 IDS = (1, 2, 3, 4, 5)
@@ -230,7 +231,6 @@ def test_recovery_works_together_with_signed_round_messages(
 
 def test_evidence_is_still_found_with_recovery_on(make_clients, outsider_key, roster):
     """Sections 12a and 12b: the records hold for the public keys alone."""
-    from secagg.evidence import verify_evidence
     server = make_server(cls=MaliciousServer, args=(1,), recovery=True, signing_key=outsider_key)
     clients = make_clients(server_key=outsider_key.public_key())
     outcome = run_round(server, clients, ROUND)

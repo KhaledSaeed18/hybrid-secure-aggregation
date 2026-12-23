@@ -152,7 +152,8 @@ def test_encode_rejects_a_round_number_out_of_range(round_no):
 def test_encode_rejects_a_wrong_shape_or_dtype(name, bad):
     """Section 5: the four arrays have fixed shapes and are float64."""
     msg = make_message()
-    fields = {key: getattr(msg, key) for key in ("round_no", "learning_rate", "W1", "b1", "W2", "b2")}
+    names = ("round_no", "learning_rate", "W1", "b1", "W2", "b2")
+    fields = {key: getattr(msg, key) for key in names}
     fields[name] = bad
     with pytest.raises(ValueError):
         encode(RoundMessage(**fields))
@@ -314,7 +315,8 @@ def test_changing_one_byte_in_any_field_changes_the_fingerprint(start, end):
 
 def test_a_different_learning_rate_gives_a_different_fingerprint():
     """DS-7: the training settings are covered by h, not only the weights."""
-    assert fingerprint(encode(make_message(learning_rate=0.0))) != fingerprint(encode(make_message()))
+    rigged = encode(make_message(learning_rate=0.0))
+    assert fingerprint(rigged) != fingerprint(encode(make_message()))
 
 
 def test_a_round_message_is_frozen_and_can_be_compared():

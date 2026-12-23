@@ -7,8 +7,8 @@ import sys
 # Lets the script run from any directory without installing the package.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
+from secagg.cli import exit_status
 from secagg.enrol import default_home, load_roster, load_server_public_key
-from secagg.errors import KeyFileError, ProtocolError
 from secagg.evidence import parse_evidence, verify_evidence
 
 SHOWN_HEX_DIGITS = 16  # enough to see that two fingerprints differ
@@ -47,14 +47,7 @@ def run(args: argparse.Namespace) -> bool:
 
 def main() -> int:
     args = parse_arguments()
-    try:
-        return 0 if run(args) else 1
-    except (KeyFileError, OSError, ProtocolError, ValueError) as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 1
-    except KeyboardInterrupt:
-        print("error: interrupted", file=sys.stderr)
-        return 1
+    return exit_status(lambda: run(args))
 
 
 if __name__ == "__main__":

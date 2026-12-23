@@ -22,22 +22,16 @@ import struct
 import numpy as np
 import pytest
 
-from secagg import encoding, evidence, kex, recovery, roundmsg, shamir, wire
+from secagg import encoding, evidence, kex, recovery, roundmsg, shamir
 from secagg.client import Client
 from secagg.data import default_sample
 from secagg.errors import ProtocolError
 from secagg.group15 import P, Q
-from secagg.kex import ROUND_BYTES
 from secagg.local import run_round
 from secagg.model import init_weights
-from secagg.params import (
-    DH_BYTES,
-    EVIDENCE_MAGIC,
-    HASH_BYTES,
-    SHARE_BYTES,
-)
+from secagg.params import DH_BYTES, EVIDENCE_MAGIC, HASH_BYTES, SHARE_BYTES, D
 from secagg.server import Server
-from secagg.wire import MAX_FRAME_BYTES, MsgType, pack_frame, unpack_frame
+from secagg.wire import MAX_FRAME_BYTES, ROUND_BYTES, MsgType, pack_frame, unpack_frame
 
 IDS = (1, 2, 3, 4, 5)
 RATE = 0.1
@@ -192,7 +186,6 @@ def test_survivors_of_never_raises():
 def test_decode_sum_never_raises_on_any_uint32_vector():
     """The server builds this array, but a hostile sum must still only decode, never crash."""
     rng = random.Random(16)
-    from secagg.params import D
     for _ in range(200):
         vector = np.frombuffer(rng.randbytes(4 * D), dtype=">u4").astype(np.uint32)
         encoding.decode_sum(vector)

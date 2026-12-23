@@ -18,7 +18,7 @@ import pytest
 
 from secagg.encoding import add_mod, decode_sum, encode_update, to_signed
 from secagg.errors import ProtocolError
-from secagg.group15 import P, Q
+from secagg.group15 import Q
 from secagg.kex import dh_public_bytes, new_dh_key, shared_secret
 from secagg.masks import apply_masks, derive_mask_key, mask_vector
 from secagg.params import CLIP, D, MODULUS, SCALE, SEED_BYTES

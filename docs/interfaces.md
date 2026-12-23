@@ -48,6 +48,9 @@ digit_image(digit: int) -> numpy.ndarray
 
 default_sample(client_id: int) -> tuple[numpy.ndarray, int]
     # (digit_image(client_id), client_id) for client ids 1..5. ValueError otherwise.
+
+render_image(x) -> str
+    # The 28x28 image as 28 lines of text, '#' where the value is at least 0.5, '.' elsewhere.
 ```
 
 ## client.py (design section 6, rules DS-1, DS-6, DS-8, DS-13)
@@ -144,14 +147,13 @@ reconstruct_input(update, learning_rate) -> numpy.ndarray
 build_server(weights, learning_rate, *, attack=None, target_id=1, recovery=False, **options) -> Server
 ```
 
-- `build_server` returns the server for an attack: `None` gives the honest `Server`, one of `VARIANTS` a `MaliciousServer`, and `DIFFERENCE` a `DifferencingServer` (see the part on dropout recovery). The script `run_server.py` and `trace.py` both use it.
-
 - `variant` is `"suppression"` or `"learning_rate"`; anything else, or a target outside 1..5, is a `ValueError`. Everything except `round_message_for` is inherited unchanged: the attack is only in which bytes each client receives.
 - The target receives the honest round message. Every other client receives:
   - `"suppression"`: the same message with `W1` all zero and `b1` all -1;
   - `"learning_rate"`: the same message with the learning rate 0.
 - `recover_target_update(raw_sum)` returns `decode_sum(raw_sum)` (float64, shape (D,)). Under the suppression attack it equals the target's update at `ATTACKED_POSITIONS`; under the learning-rate variant at every position.
 - `reconstruct_input(update, learning_rate)` rebuilds the target's input from a recovered update: the gradient is `-update / learning_rate`; with `k` the hidden unit whose `gb1[k]` has the largest absolute value, the input is `gW1[k, :] / gb1[k]`. Returns float64 of shape (784,). `ValueError` if the learning rate is 0 or every `gb1` is 0.
+- `build_server` returns the server for an attack: `None` gives the honest `Server`, one of `VARIANTS` a `MaliciousServer`, and `DIFFERENCE` a `DifferencingServer` (see the part on dropout recovery). The script `run_server.py` and `trace.py` both use it.
 
 ## local.py (a whole round in one process, DS-11)
 
@@ -227,11 +229,20 @@ connect(host, port, timeout=TIMEOUT_SECONDS) -> socket.socket
 - `on_event`, if given, is called with one short line of text at each step worth showing (connection, round start, message received or sent with its type and size, abort with the local reason, result). It is for the demonstration output only; it must never receive key material, passwords or update values.
 - Both functions use only `wire.send_frame` / `wire.recv_frame` for the transport and make no protocol decision of their own.
 
-## demo.py and the scripts
+## The demonstration: scenarios.py, processes.py, handover.py, demo.py, cli.py and the scripts
 
-`demo.py` holds the logic; the files in `scripts/` are thin command-line wrappers that add `src/` to `sys.path`, parse arguments with `argparse`, read passwords, and call it.
+| Module | Holds |
+|---|---|
+| `scenarios.py` | the scenarios as data |
+| `processes.py` | starting, watching and stopping the six processes, signals included |
+| `handover.py` | the lines and files through which the processes report to the program that started them |
+| `demo.py` | running a scenario or a training, comparing the numbers, and the expected results |
+| `cli.py` | `exit_status`, the error handling that all scripts share |
+
+The files in `scripts/` are thin command-line wrappers that add `src/` to `sys.path`, parse arguments with `argparse`, read passwords, and call these modules.
 
 ```python
+# scenarios.py
 SCENARIOS: dict[str, Scenario]      # name -> settings
 @dataclass(frozen=True)
 class Scenario:
@@ -240,6 +251,7 @@ class Scenario:
     defence_a: bool
     defence_b: bool
 
+# demo.py
 @dataclass
 class ScenarioResult:
     scenario: str
@@ -251,8 +263,25 @@ class ScenarioResult:
     reconstructed: numpy.ndarray | None     # the rebuilt 784 values, when available
 
 run_scenario(name, home, passwords, *, target_id=1, python=sys.executable, timeout=60.0, echo=None) -> ScenarioResult
-render_image(x) -> str              # the 28x28 image as 28 lines of text, '#' where the value is at least 0.5, '.' elsewhere
+as_expected(result, target_id=1) -> bool        # whether the result is the one the design gives
+
+# processes.py
+run_processes(server_arguments, client_options, home, passwords, python, deadline, echo, *, server_password=None) -> list[str]
+temporary_directory() -> tempfile.TemporaryDirectory
+install_stop_handlers() -> None
+
+# handover.py
+listening_line(port) -> str,  uploads_line(round_no, uploads) -> str,  survivors_line(round_no, survivors) -> str
+last_round(server_lines) -> tuple[int | None, tuple[int, ...] | None]    # (uploads, survivors)
+sum_file_name(round_no), update_file_name(client_id, round_no), evidence_file_name(client_id, round_no) -> str
+save_dump(path, array) -> None                  # numpy file with mode 0600
+
+# cli.py
+exit_status(action) -> int
 ```
+
+- `run_processes` starts the server, waits for the line with its port, starts the five clients, and returns the lines the server printed. `client_options` maps a client id to further command-line options. `DemoError` (from `errors.py`) if a process fails or the deadline passes. No process is left behind when it returns or raises.
+- `exit_status` calls the action and returns 0, or 1 if it returns `False`. The errors that user input, files or the network can cause are printed as one line and give 1. Any other exception is a programming error and is not caught.
 
 - The scenario names are `honest`, `attack`, `attack-defence-a`, `attack-defence-b`, `attack-both`, `lr-attack`, `lr-attack-defence-a`, `lr-attack-defence-b`.
 - `run_scenario` starts SIX REAL PROCESSES: one server (`scripts/run_server.py`) and five clients (`scripts/run_client.py`), on a free local port. Each client gets its password through standard input, never through arguments or the environment (DS-4). The server process writes its sum, and each client process its encoded update, to files in a fresh temporary directory, which is the demonstration's stand-in for the test-only hook of design section 8; `run_scenario` reads them, makes the exact integer comparisons, and deletes the directory. `echo`, if given, receives each line the processes print.
@@ -403,8 +432,7 @@ enrol.load_roster(home) -> Roster               # the roster alone, with the dir
 - `scripts/run_server.py --signed`: reads the server's password (getpass on a terminal, else one line from standard input), loads the key with `load_server_key` and passes it as `signing_key`.
 - `scripts/run_client.py --signed [--evidence DIR]`: loads `server.pub` and passes it as `server_key`. With `--evidence DIR`, when a round ends with `client.evidence` set it writes `evidence.encode()` to `DIR/evidence-client<N>-round<R>.bin`. `--evidence` without `--signed` is a usage error.
 - `scripts/verify_evidence.py FILE [--home DIR]`: reads the record, loads the roster and `server.pub` from the home directory (no password is needed: only public keys are used), and prints the round, the two clients, the first 16 hex digits of each fingerprint, and the verdict. Exit status 0 if `verify_evidence` holds, 1 if not or if the file cannot be read.
-- `demo.py`: `Scenario` gets a field `signed: bool` (default `False`) and `ScenarioResult` a field `evidence_records: int | None` (how many clients wrote a record that `verify_evidence` accepts; `None` for a scenario that is not signed). Two more scenarios: `honest-signed` (no attack, both defences, signed: completed, true sum, 0 records) and `attack-evidence` (suppression, both defences, signed: not completed, 0 uploads, 5 valid records). For a signed scenario `passwords` must also hold `passwords[0]`, the server's password (`ValueError` if it is missing), and the server process gets it through standard input. `passwords[0]` is accepted and ignored by scenarios that are not signed. `run_demo.py` runs these two only when they are named with `--scenario`, and asks for the server's password (the sixth line on standard input) only then; it then prints how many records were written and verified.
-
+- `Scenario` gets a field `signed: bool` (default `False`) and `ScenarioResult` a field `evidence_records: int | None` (how many clients wrote a record that `verify_evidence` accepts; `None` for a scenario that is not signed). Two more scenarios: `honest-signed` (no attack, both defences, signed: completed, true sum, 0 records) and `attack-evidence` (suppression, both defences, signed: not completed, 0 uploads, 5 valid records). For a signed scenario `passwords` must also hold `passwords[0]`, the server's password (`ValueError` if it is missing), and the server process gets it through standard input. `passwords[0]` is accepted and ignored by scenarios that are not signed. `run_demo.py` runs these two only when they are named with `--scenario`, and asks for the server's password (the sixth line on standard input) only then; it then prints how many records were written and verified.
 
 # Module Interfaces: a View of One Round
 
@@ -428,7 +456,7 @@ format_steps(steps) -> str
 steps_to_svg(steps, title: str) -> str
 ```
 
-- `traced_round` takes a scenario name of `demo.SCENARIOS` (signed ones included), generates five client signing keys (and a server key for a signed scenario) in memory, builds the server (`Server` or `MaliciousServer`, weights `model.init_weights(seed)`, learning rate 0.1) and the five clients with `data.default_sample`, runs round 0 with `local.run_round`, and returns the outcome and the grouped steps. `ValueError` for an unknown scenario or a target outside 1..5.
+- `traced_round` takes a scenario name of `scenarios.SCENARIOS`, generates five client signing keys (and a server key for a signed scenario) in memory, builds the server (`attack.build_server`, weights `model.init_weights(seed)`, learning rate 0.1) and the five clients with `data.default_sample`, runs round 0 with `local.run_round`, and returns the outcome and the grouped steps. `ValueError` for an unknown scenario or a target outside 1..5.
 - `group_steps` turns the transcript of `run_round` (tuples of sender, receiver, type, body length) into steps: consecutive messages of the same type from the server to the five clients become one step with `count == 5` and receiver `"clients"`; consecutive messages of the same type from the five clients to the server become one step with sender `"clients"`. The server sends `KEY_LIST` and `ROUND_MSG` client by client, so these ten messages alternate in the transcript: within one unbroken run of server-to-client messages the function groups by type, in the order in which each type first appears, so the result is one `KEY_LIST` step and then one `ROUND_MSG` step. Everything else stays a step with `count == 1`. `same_bytes` is filled only when the bodies are known: `traced_round` records them with the `tamper` hook of `run_round` (it returns every body unchanged) and passes a list `bodies` aligned with the server-to-client messages; without `bodies` it is `None`. Of a `ROUND_MSG`, `traced_round` records only the round message itself (the first 203,656 bytes): the server's signature of a signed scenario differs for every client even when the server is honest, because RSA-PSS signatures are randomised.
 - `format_steps` gives a plain text table, one line per step: a running number, sender, an arrow, receiver, message name, size, and for a server-to-all step the note `same for all` or `DIFFERENT per client`. No colour codes.
 - `steps_to_svg` gives a complete SVG document (a string starting with `<svg` and containing `xmlns="http://www.w3.org/2000/svg"`): six vertical lifelines (server, client 1..5), one horizontal arrow per step from sender to receiver in order from top to bottom (a group step is drawn as arrows between the server and all five clients on one row), each row labelled with the message name and size, and a step with `same_bytes is False` drawn in a second colour with the label `different per client`. The title is at the top. Text is escaped for XML. The picture uses only plain SVG elements (`line`, `text`, `rect`, `polygon`/`path`), fixed fonts and sizes, and no script, so it shows on a web page as it is.
@@ -609,7 +637,7 @@ history_from_sums(weights, raw_sums, samples, counts=None) -> TrainingHistory
 - `run_client` uses `recovery_timeout` in place of `timeout` for waiting while `client.waits_longer` is true. `stop_before` is demonstration instrumentation: just before the client would send its first message of this type, it erases its round secrets, closes the connection without a word, and returns `False`.
 - `counts` gives the number of updates in each sum; `None` means five in each. `ValueError` if the lengths differ.
 
-## demo.py, trace.py and the scripts (additions)
+## scenarios.py, demo.py, trace.py and the scripts (additions)
 
 ```python
 Scenario.recovery: bool = False
@@ -618,7 +646,6 @@ Scenario.lost_after_upload: tuple[int, ...] = ()
 Scenario.rounds -> int                                  # 2 for the attack "difference", else 1
 Scenario.expected_survivors(target_id=1) -> tuple[int, ...]
 ScenarioResult.survivors: tuple[int, ...] | None = None # None without recovery and when there is no sum
-as_expected(result, target_id=1) -> bool
 ```
 
 | Scenario | Settings | Expected |

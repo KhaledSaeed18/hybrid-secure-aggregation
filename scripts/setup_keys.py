@@ -7,6 +7,7 @@ import sys
 # Lets the script run from any directory without installing the package.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
+from secagg.cli import exit_status
 from secagg.enrol import (
     create_keys,
     default_home,
@@ -16,7 +17,6 @@ from secagg.enrol import (
     server_key_path,
     server_public_path,
 )
-from secagg.errors import KeyFileError
 from secagg.params import CLIENT_IDS
 
 
@@ -36,29 +36,26 @@ def parse_arguments() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def main() -> int:
-    args = parse_arguments()
+def run(args: argparse.Namespace) -> None:
+    """Ask for the passwords, write the files and name them."""
+    passwords = read_passwords(
+        same_password=args.same_password, confirm=True, with_server=args.server_key
+    )
     try:
-        passwords = read_passwords(
-            same_password=args.same_password, confirm=True, with_server=args.server_key
-        )
         create_keys(args.home, passwords, overwrite=args.overwrite)
     except FileExistsError as error:
-        print(f"error: {error} (use --overwrite to replace the keys)", file=sys.stderr)
-        return 1
-    except (KeyFileError, OSError, ValueError) as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 1
-    except KeyboardInterrupt:
-        print("error: interrupted", file=sys.stderr)
-        return 1
+        raise FileExistsError(f"{error} (use --overwrite to replace the keys)") from error
     for client_id in CLIENT_IDS:
         print(f"wrote {key_file_path(args.home, client_id)}")
     print(f"wrote {roster_path(args.home)}")
     if args.server_key:
         print(f"wrote {server_key_path(args.home)}")
         print(f"wrote {server_public_path(args.home)}")
-    return 0
+
+
+def main() -> int:
+    args = parse_arguments()
+    return exit_status(lambda: run(args))
 
 
 if __name__ == "__main__":

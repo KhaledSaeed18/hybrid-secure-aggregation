@@ -101,6 +101,12 @@ def digit_image(digit: int) -> np.ndarray:
     return image.ravel()  # row order, the input order of the model
 
 
+def render_image(x: np.ndarray) -> str:
+    """Draw a picture of 784 values as 28 lines of text."""
+    rows = np.asarray(x).reshape(IMAGE_SIDE, IMAGE_SIDE)
+    return "\n".join("".join("#" if value >= 0.5 else "." for value in row) for row in rows)
+
+
 def default_sample(client_id: int) -> tuple[np.ndarray, int]:
     """Return (picture, label) for a client: client i holds the digit i.
 

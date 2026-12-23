@@ -386,11 +386,12 @@ Limits, stated plainly:
 ```
 src/secagg/
   params.py     constants of section 2
+  errors.py     the error types
   group15.py    the RFC 3526 prime
   keystore.py   save_key_file, load_key_file                      (section 3)
   identity.py   generate_signing_key, sign, verify, Roster        (section 3)
   kex.py        new_dh_key, make_advert, check_key_list, shared_secret, key_list_hash   (section 6.1)
-  masks.py      derive_mask_key, mask_vector, apply_masks         (section 7)
+  masks.py      derive_key, derive_mask_key, mask_vector, apply_masks   (section 7)
   encoding.py   encode_update, decode_sum                         (section 8)
   roundmsg.py   RoundMessage, encode, parse, fingerprint          (section 5)
   model.py      init_weights, gradient, flatten, unflatten        (section 9)
@@ -405,7 +406,11 @@ src/secagg/
   local.py      run_round: a whole round in one process           (DS-11)
   enrol.py      create_keys, load_identity: keys on disk          (section 3)
   net.py        serve, run_client: the state machines over TCP    (sections 4 and 6)
-  demo.py       run_scenario: six real processes and the numeric check   (section 11)
+  scenarios.py  the scenarios of the demonstration as data        (sections 11 to 12b)
+  processes.py  six real processes: start, watch, stop
+  handover.py   the lines and files the processes report with
+  demo.py       run_scenario, run_training: the numeric check     (section 11)
+  cli.py        exit status and error messages of the scripts
   training.py   several rounds, compared with unprotected averaging
   evidence.py   signed round messages and evidence records           (section 12a)
   trace.py      the message flow of one round as a table and a picture
@@ -444,5 +449,5 @@ Invalid and adversarial inputs, each expected to end in a clean abort or error. 
 | Recovery, messages | each public value out of range, validly signed; a share entry with one changed bit, or moved to another pair, round or run; two signatures only; a forged signature, a moved one, and a genuine one for other flags, another round or another run |
 | Recovery, rounds | every choice of one or two missing clients, with a closed connection and with a silent one; loss after the upload; three missing; different survivor lists for different clients; a second list or request; a late upload with all pairwise masks stripped; a damaged share; a secret and a seed with leading zero bytes; a silent client while the others wait |
 | Properties (randomized) | over random updates and keys: encode is clip-then-round to the grid; the five masked updates sum to the five plain ones exactly; a different fingerprint on one pair breaks the sum (defence A); the five encoded updates never wrap; `add_mod` is order-independent; the self mask cancels and separates round and client; any three shares rebuild a secret and a fourth off the line is refused |
-| Robustness (fuzz) | random and mutated bytes to `unpack_frame` and every standalone parser raise only `ProtocolError` or a documented `ValueError`, never `IndexError`, `struct.error` or the like; one corrupted or random body injected into a live round leaves `Client.handle` and `Server.handle` without an exception escaping, in every state and every defence setting; a self-test shows the harness catches a parser that leaks a forbidden exception; and at the socket a hostile byte stream — a length field that lies, a truncated or drip-fed frame, a stall, a 16 MiB claim with nothing behind it — ends `recv_frame` in a `ProtocolError` within its time limit, never a hang nor a buffer the size of the claimed length |
+| Robustness (fuzz) | random and mutated bytes to `unpack_frame` and every standalone parser raise only `ProtocolError` or a documented `ValueError`, never `IndexError`, `struct.error` or the like; one corrupted or random body injected into a live round leaves `Client.handle` and `Server.handle` without an exception escaping, in every state and every defence setting; a self-test shows the harness catches a parser that leaks a forbidden exception; and at the socket a hostile byte stream (a length field that lies, a truncated or drip-fed frame, a stall, a 16 MiB claim with nothing behind it) ends `recv_frame` in a `ProtocolError` within its time limit, never a hang nor a buffer the size of the claimed length |
 | Recovery, limits | the difference of two sums gives one update; defence A alone gives the correct sum of three clients that received the same message; a small error in a seed share among exactly three is not noticed. These tests document limits, not guarantees |

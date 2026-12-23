@@ -6,7 +6,9 @@ import pytest
 
 from secagg.attack import (
     ATTACKED_POSITIONS,
+    DifferencingServer,
     MaliciousServer,
+    build_server,
     reconstruct_input,
     recover_target_update,
 )
@@ -125,3 +127,25 @@ def test_reconstruction_with_an_all_zero_gb1_is_rejected():
     update[32 * 784 : 32 * 784 + 32] = 0.0
     with pytest.raises(ValueError):
         reconstruct_input(update, LEARNING_RATE)
+
+
+@pytest.mark.parametrize("attack, kind", [
+    (None, Server), ("suppression", MaliciousServer), ("learning_rate", MaliciousServer),
+    ("difference", DifferencingServer),
+])
+def test_build_server_returns_the_server_for_the_attack(attack, kind):
+    """attack.py: one function chooses the server, and passes the options of Server on."""
+    server = build_server(init_weights(0), LEARNING_RATE, attack=attack, target_id=3,
+                          recovery=True, expect_fingerprints=False)
+    assert type(server) is kind
+    assert server.recovery is True
+    if attack is not None:
+        assert server.target_id == 3
+    if kind is MaliciousServer:
+        assert server.variant == attack
+
+
+def test_build_server_refuses_an_unknown_attack():
+    """attack.py: ValueError for a kind of attack that does not exist."""
+    with pytest.raises(ValueError):
+        build_server(init_weights(0), LEARNING_RATE, attack="unknown")

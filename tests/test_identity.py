@@ -1,4 +1,4 @@
-"""Checks signatures, public-key encoding and the roster (design specification, sections 2 and 3)."""
+"""Signatures, public-key encoding and the roster (design specification, sections 2 and 3)."""
 import base64
 import json
 
@@ -31,7 +31,9 @@ def der_of(public_key):
 
 def roster_document(public_keys):
     """The roster file content that the specification describes, built by hand."""
-    clients = {str(i): base64.b64encode(der_of(key)).decode("ascii") for i, key in public_keys.items()}
+    clients = {
+        str(i): base64.b64encode(der_of(key)).decode("ascii") for i, key in public_keys.items()
+    }
     return {"version": 1, "clients": clients}
 
 
@@ -110,7 +112,9 @@ def test_verify_rejects_a_signature_by_another_key(signing_keys, public_keys):
 
 
 @pytest.mark.parametrize("length", [0, 1, 383, 385, 768])
-def test_verify_returns_false_for_a_signature_of_the_wrong_length(signing_keys, public_keys, length):
+def test_verify_returns_false_for_a_signature_of_the_wrong_length(
+    signing_keys, public_keys, length
+):
     """DS-12: a signature is exactly 384 bytes; verify does not raise."""
     signature = (sign(signing_keys[1], MESSAGE) * 2)[:length]
     assert verify(public_keys[1], MESSAGE, signature) is False
@@ -317,7 +321,9 @@ def test_a_roster_file_whose_clients_are_not_an_object_is_rejected(tmp_path, bad
 
 
 @pytest.mark.parametrize("bad_entry", [None, 5, "", "abc", "bm90IGEga2V5"])
-def test_a_roster_file_with_an_entry_that_is_not_a_key_is_rejected(public_keys, tmp_path, bad_entry):
+def test_a_roster_file_with_an_entry_that_is_not_a_key_is_rejected(
+    public_keys, tmp_path, bad_entry
+):
     """Section 3: every entry is the base64 of a DER public key ("bm90IGEga2V5" is "not a key")."""
     document = roster_document(public_keys)
     document["clients"]["3"] = bad_entry

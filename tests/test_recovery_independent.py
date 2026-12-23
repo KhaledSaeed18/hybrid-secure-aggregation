@@ -520,7 +520,8 @@ def test_a_client_shares_its_mask_exponent_and_its_seed(scene_for):
     assert len(exponents) == len(seeds) == 1
     assert u3072(pow(2, exponents.pop(), P)) == scene.pubs[2]
 
-    expected = [scene.clients[2].encoded_update, own_mask(seeds.pop().to_bytes(32, "big"), ROUND, 2)]
+    seed = seeds.pop().to_bytes(32, "big")
+    expected = [scene.clients[2].encoded_update, own_mask(seed, ROUND, 2)]
     for j, puppet in scene.puppets.items():
         mask = pair_mask(u3072(pow(num(scene.pubs[2]), puppet.x, P)), ROUND, 2, j, scene.h)
         expected.append(mask if j > 2 else minus(np.zeros(D, np.uint32), mask))
@@ -840,7 +841,7 @@ def test_an_abort_or_a_timeout_between_list_and_request_ends_the_release(uploade
     assert client.handle(MsgType.UNMASK_REQUEST, uploaded.request(LIST, slots)) == []
 
 
-# ---------------------------------------------------------------- 5. what is released (DS-20, DS-21)
+# --------------------------------------------------------------- 5. what is released (DS-20, DS-21)
 
 
 @pytest.mark.parametrize("survivors", [IDS, (1, 2, 3, 4), (2, 3, 5), (1, 2, 4)])
@@ -991,7 +992,7 @@ def test_limit_a_server_can_force_the_subtraction(signing_keys, roster):
     assert np.array_equal(minus(first.raw_sum, second.raw_sum), update)
 
 
-# ---------------------------------------------------------------- 8. nothing before the shares (DS-24)
+# ------------------------------------------------------------- 8. nothing before the shares (DS-24)
 
 
 def assert_nothing_was_sent(scene, reply):

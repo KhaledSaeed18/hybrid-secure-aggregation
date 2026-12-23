@@ -249,7 +249,7 @@ def test_run_demo_succeeds_when_every_scenario_gives_the_expected_result(demo_ru
 @pytest.mark.parametrize("heading", ["[1/3] honest:", "[2/3] attack:", "[3/3] attack-defence-b:"])
 def test_run_demo_runs_every_scenario_named_on_the_command_line(demo_run, heading):
     """A repeated --scenario option runs all the named scenarios, in order."""
-    status, output, commands = demo_run
+    _, output, _ = demo_run
     assert heading in output
 
 

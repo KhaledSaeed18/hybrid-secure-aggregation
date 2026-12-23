@@ -17,7 +17,7 @@ from secagg.group15 import G, P, Q
 from secagg.identity import sign, verify
 from secagg.kex import _dh_numbers, dh_public_bytes, new_dh_key, shared_secret
 from secagg.masks import derive_mask_key, mask_vector
-from secagg.shamir import combine
+from secagg.shamir import combine, split
 
 IDS = (1, 2, 3, 4, 5)
 ROUND = 0x0102030405060708
@@ -389,7 +389,6 @@ def test_a_rebuilt_exponent_must_match_the_public_value(mask_keys, sent):
 
 def test_a_rebuilt_seed_must_be_below_2_to_the_256():
     """DS-22, at the limit and with exactly three shares."""
-    from secagg.shamir import split
     largest = split(2**256 - 1)
     assert rec.rebuild_seed({i: largest[i] for i in (1, 2, 3)}) == b"\xff" * 32
     over = split(2**256)
@@ -399,7 +398,6 @@ def test_a_rebuilt_seed_must_be_below_2_to_the_256():
 
 def test_a_seed_with_leading_zero_bytes_keeps_its_32_bytes():
     """Section 12b, step 7: fixed widths."""
-    from secagg.shamir import split
     seed = bytes(3) + b"\x07" * 29
     shares = split(int.from_bytes(seed, "big"))
     assert rec.rebuild_seed({i: shares[i] for i in (1, 3, 5)}) == seed

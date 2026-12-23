@@ -223,7 +223,9 @@ def test_a_genuine_record_is_accepted(record, public, roster):
     assert verify_evidence(record, public, roster) is True
 
 
-def test_a_record_with_one_client_twice_is_rejected(record, signing_keys, server_key, public, roster):
+def test_a_record_with_one_client_twice_is_rejected(
+    record, signing_keys, server_key, public, roster
+):
     """Interfaces, verify_evidence: the two client ids differ."""
     second = statement(2, H_B, signing_keys, server_key)
     assert verify_evidence(replace(record, second=second), public, roster) is False
@@ -399,7 +401,9 @@ def test_find_evidence_needs_five_entries(equal_entries, public, roster, count):
         find((equal_entries * 2)[:count], public, roster)
 
 
-@pytest.mark.parametrize("body_length, signature_length", [(456, 384), (458, 384), (457, 383), (457, 385)])
+@pytest.mark.parametrize(
+    "body_length, signature_length", [(456, 384), (458, 384), (457, 383), (457, 385)]
+)
 def test_find_evidence_refuses_an_entry_of_the_wrong_length(
     equal_entries, public, roster, body_length, signature_length
 ):

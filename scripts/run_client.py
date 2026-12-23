@@ -7,20 +7,14 @@ import sys
 # Lets the script run from any directory without installing the package.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
+from secagg.cli import exit_status
 from secagg.client import Client, ClientState
 from secagg.data import default_sample
-from secagg.demo import evidence_file_name, save_dump
-from secagg.enrol import (
-    default_home,
-    load_identity,
-    load_server_public_key,
-    read_password,
-)
-from secagg.errors import KeyFileError
+from secagg.enrol import default_home, load_identity, load_server_public_key, read_password
+from secagg.handover import evidence_file_name, save_dump, update_file_name
 from secagg.net import connect, run_client
 from secagg.params import CLIENT_IDS
 from secagg.wire import MsgType
-
 
 # The message before which a client with --crash stops. A client that has uploaded next sends its
 # signature of the survivor list.
@@ -42,13 +36,14 @@ class WritingClient(Client):
     evidence_directory = None
 
     def handle(self, msg_type, body):
+        """Process one message as Client does, then write what it has produced."""
         was_running = self.state is not ClientState.IDLE
         replies = super().handle(msg_type, body)
         if self.dump_directory is not None and any(
             reply_type == MsgType.MASKED_UPDATE for reply_type, _ in replies
         ):
-            name = f"update-client{self.client_id}-round{self.last_round}.npy"
-            save_dump(self.dump_directory / name, self.encoded_update)
+            path = self.dump_directory / update_file_name(self.client_id, self.last_round)
+            save_dump(path, self.encoded_update)
         round_ended = was_running and self.state is ClientState.IDLE
         if self.evidence_directory is not None and round_ended and self.evidence is not None:
             path = self.evidence_directory / evidence_file_name(self.client_id, self.last_round)
@@ -95,6 +90,7 @@ def parse_arguments() -> argparse.Namespace:
 
 
 def run(args: argparse.Namespace) -> None:
+    """Load the keys and take part in rounds until the server closes the connection."""
     password = read_password(f"Password for client {args.id}: ")
     signing_key, roster = load_identity(args.home, args.id, password)
     server_key = load_server_public_key(args.home) if args.signed else None
@@ -113,21 +109,13 @@ def run(args: argparse.Namespace) -> None:
     ended_idle = run_client(client, connect(args.host, args.port), stop_before=stop_before,
                             on_event=lambda text: print(text, flush=True))
     if not ended_idle and stop_before is None:
-        # An OSError, so main prints it as one line and exits with status 1.
+        # An OSError, so it is printed as one line and the exit status is 1.
         raise ConnectionError("the connection broke in the middle of a round")
 
 
 def main() -> int:
     args = parse_arguments()
-    try:
-        run(args)
-    except (KeyFileError, OSError, OverflowError, ValueError) as error:  # OverflowError: bad port
-        print(f"error: {error}", file=sys.stderr)
-        return 1
-    except KeyboardInterrupt:
-        print("error: interrupted", file=sys.stderr)
-        return 1
-    return 0
+    return exit_status(lambda: run(args))
 
 
 if __name__ == "__main__":

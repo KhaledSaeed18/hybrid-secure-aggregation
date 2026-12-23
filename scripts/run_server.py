@@ -7,14 +7,19 @@ import sys
 # Lets the script run from any directory without installing the package.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
-from secagg.attack import VARIANTS, DifferencingServer, MaliciousServer
-from secagg.demo import DIFFERENCE, listening_line, save_dump, survivors_line, uploads_line
+from secagg.attack import DIFFERENCE, VARIANTS, build_server
+from secagg.cli import exit_status
 from secagg.enrol import default_home, load_server_key, read_password
-from secagg.errors import KeyFileError
+from secagg.handover import (
+    listening_line,
+    save_dump,
+    sum_file_name,
+    survivors_line,
+    uploads_line,
+)
 from secagg.model import init_weights
 from secagg.net import open_listener, serve
 from secagg.params import CLIENT_IDS
-from secagg.server import Server
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -54,25 +59,21 @@ def parse_arguments() -> argparse.Namespace:
     return args
 
 
-def build_server(args: argparse.Namespace) -> Server:
-    """Build the honest server, or the malicious one if an attack was chosen."""
-    weights = init_weights(args.seed)
-    expect_fingerprints = not args.no_fingerprints
+def run(args: argparse.Namespace) -> None:
+    """Serve the rounds, then print and write what came out of them."""
     signing_key = None
     if args.signed:
         signing_key = load_server_key(args.home, read_password("Password for the server: "))
-    options = {"expect_fingerprints": expect_fingerprints, "signing_key": signing_key,
-               "expect_defence_a": not args.no_defence_a}
-    if args.attack is None:
-        return Server(weights, args.learning_rate, recovery=args.recovery, **options)
-    if args.attack == DIFFERENCE:
-        return DifferencingServer(weights, args.learning_rate, args.target, **options)
-    return MaliciousServer(weights, args.learning_rate, args.target, variant=args.attack,
-                           recovery=args.recovery, **options)
-
-
-def run(args: argparse.Namespace) -> None:
-    server = build_server(args)
+    server = build_server(
+        init_weights(args.seed),
+        args.learning_rate,
+        attack=args.attack,
+        target_id=args.target,
+        recovery=args.recovery,
+        expect_fingerprints=not args.no_fingerprints,
+        expect_defence_a=not args.no_defence_a,
+        signing_key=signing_key,
+    )
     if args.dump is not None:
         args.dump.mkdir(parents=True, exist_ok=True)
     with open_listener(port=args.port) as listener:
@@ -81,7 +82,7 @@ def run(args: argparse.Namespace) -> None:
                          on_event=lambda text: print(text, flush=True))
     for outcome in outcomes:
         if args.dump is not None and outcome.completed:
-            save_dump(args.dump / f"sum-round{outcome.round_no}.npy", outcome.raw_sum)
+            save_dump(args.dump / sum_file_name(outcome.round_no), outcome.raw_sum)
         print(uploads_line(outcome.round_no, len(outcome.received_updates)))
         if args.recovery:
             print(survivors_line(outcome.round_no, outcome.survivors))
@@ -89,15 +90,7 @@ def run(args: argparse.Namespace) -> None:
 
 def main() -> int:
     args = parse_arguments()
-    try:
-        run(args)
-    except (KeyFileError, OSError, OverflowError, ValueError) as error:  # OverflowError: bad port
-        print(f"error: {error}", file=sys.stderr)
-        return 1
-    except KeyboardInterrupt:
-        print("error: interrupted", file=sys.stderr)
-        return 1
-    return 0
+    return exit_status(lambda: run(args))
 
 
 if __name__ == "__main__":

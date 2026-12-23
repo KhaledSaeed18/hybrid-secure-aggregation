@@ -392,7 +392,7 @@ class Client:
         return [(MsgType.UNMASK_SHARES, reply)]
 
     def _on_result(self, body: bytes) -> Outgoing:
-        """The end of a round: decode the sum. Its value cannot be checked (section 1, not goals)."""
+        """The end of a round: decode the sum. Its value cannot be checked (section 1)."""
         if body[:ROUND_BYTES] != pack_round(self.last_round):
             raise ProtocolError("the result is for another round")
         self.result = decode_sum(bytes_to_vector(body[ROUND_BYTES:], D))

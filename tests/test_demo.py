@@ -98,27 +98,6 @@ def test_a_scenario_has_a_title(name):
     assert demo.SCENARIOS[name].title
 
 
-def test_render_image_draws_28_lines_of_28_characters():
-    """Interface: the picture as text."""
-    lines = demo.render_image(digit_image(3)).splitlines()
-    assert len(lines) == 28
-    assert all(len(line) == 28 and set(line) <= {"#", "."} for line in lines)
-
-
-def test_render_image_marks_values_of_at_least_one_half():
-    """Interface: '#' where the value is at least 0.5, in row order."""
-    image = np.zeros((28, 28))
-    image[0, 0] = 1.0
-    image[0, 27] = 0.5
-    image[1, 0] = 0.49
-    image[2, 3] = 0.9
-    image[27, 26] = 0.7
-    expected = [["."] * 28 for _ in range(28)]
-    for row, column in [(0, 0), (0, 27), (2, 3), (27, 26)]:
-        expected[row][column] = "#"
-    assert demo.render_image(image.ravel()).splitlines() == ["".join(row) for row in expected]
-
-
 @pytest.mark.parametrize("name", EXPECTED)
 def test_a_scenario_gives_the_result_the_design_expects(keys, name):
     """Design section 11: the acceptance table, with six real processes."""
