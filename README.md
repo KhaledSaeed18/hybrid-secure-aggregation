@@ -4,7 +4,7 @@ A pairwise-masking secure aggregation protocol built from standard cryptographic
 
 **Author:** Khaled Saeed ([@KhaledSaeed18](https://github.com/KhaledSaeed18))
 
-> **Status:** the protocol, the attack and both defences work and are tested, in one process and as six real processes over local sockets. Optional extensions are being added.
+> **Status:** the protocol, the attack and both defences work and are tested, in one process and as six real processes over local sockets. Two optional extensions are included: evidence against the server, and dropout recovery.
 
 ## What it is
 
@@ -25,9 +25,10 @@ It is a hybrid cryptographic application:
 | Symmetric | AES-256 in CTR mode | The keystream used as the mask that hides each update |
 | Symmetric | AES-256-GCM with PBKDF2 | Encrypts each stored private key |
 | Symmetric | AES-256-GCM | With dropout recovery: encrypts the secret shares on their way |
-| Hash | SHA-256, HKDF | Fingerprint of the round message; mask key derivation |
+| Hash | SHA-256, HKDF | Fingerprint of the round message; derivation of the AES keys |
+| Secret sharing | Shamir, 3 of 5 | With dropout recovery: any three clients can help to remove the masks of a missing one |
 
-The full design, with every byte layout and the reason for each parameter, is in [docs/design-spec.md](docs/design-spec.md). The security argument — what is protected, under which assumptions, and what is not — is in [docs/security.md](docs/security.md).
+The full design, with every byte layout and the reason for each parameter, is in [docs/design-spec.md](docs/design-spec.md). The security argument (what is protected, under which assumptions, and what is not) is in [docs/security.md](docs/security.md).
 
 ## One round, message by message
 
@@ -153,7 +154,7 @@ It runs the server and the five clients for 20 honest rounds with both defences 
 
 ```
 src/secagg/    the protocol code
-tests/         2,433 tests, about one file per module, plus fuzz, hostile-peer and property suites
+tests/         2,457 tests, about one file per module, plus fuzz, hostile-peer and property suites
 scripts/       key setup, the server, the client, the demonstration, training,
                the evidence check, the round view
 docs/          the protocol design, the security properties, and the module interfaces

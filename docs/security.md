@@ -60,7 +60,7 @@ random (assumption 4).
 **What breaks it.** If every other client gave the server its pairwise mask with the target,
 the target would be exposed; with fewer, the server learns the sum of the honest clients'
 updates. This is the honest-client assumption (assumption 1). The sum itself still reveals
-information about the inputs — that is inherent to aggregation, not a break (see R3).
+information about the inputs. That is inherent to aggregation, not a break (section 7, item 3).
 
 **Tests.** `test_properties.py` (the masks cancel for any updates and keys; one differing
 fingerprint breaks the sum); `test_rounds.py`, `test_net.py` (whole rounds, exact sums);
@@ -184,19 +184,22 @@ The protocol does **not** provide these, by design:
 
 ## 6. Side channels and implementation notes
 
-- **No secret-dependent comparison.** Every byte-string equality in the protocol is on
-  **public** data: received fingerprints, the key-list hash `T`, a client's own broadcast
-  signature. None depends on a secret, so an early-exit `==` leaks nothing an attacker does
-  not already have. For this reason no constant-time comparison helper is needed; adding one
-  would suggest a secret comparison that does not exist.
-- **Authentication runs in constant time through the library.** Signatures are checked with
-  `public_key.verify`, which raises on failure rather than returning a byte comparison; the
-  key-file tag is checked by AES-256-GCM `decrypt`, which raises `InvalidTag`. A wrong
-  password is detected by that tag, not by comparing the password.
-- **Timing of the arithmetic is not a concern here** because the masked update, the sums and
-  the fingerprints are not secret, and the one secret-bearing step, mask-key derivation, runs
-  the same work regardless of the key's value. Timing side channels of the underlying
-  primitives were not measured; this rests on assumption 5.
+- **No secret byte string is compared with `==`.** Every byte-string equality in the protocol
+  is on **public** data: received fingerprints, the key-list hash `T`, a client's own
+  broadcast signature. An early exit leaks nothing an attacker does not already have, so no
+  constant-time comparison helper is needed.
+- **Tags and signatures are checked by the library.** Signatures go through
+  `public_key.verify`, and the tags of key files and of encrypted shares through AES-256-GCM
+  `decrypt`, which raises `InvalidTag`. A wrong password is detected by that tag, not by
+  comparing the password.
+- **Secret sharing is not constant-time.** With dropout recovery on, a client splits its mask
+  exponent and its seed, and checks the shares it receives, with Python integers
+  (`shamir.py`). The time of that arithmetic can depend on the values. The server sees only
+  when a message arrives, over a network and after other work, but this was not measured. A
+  production build would use a constant-time library.
+- **Everything else that touches a secret runs in the library or on whole arrays:** the
+  Diffie-Hellman exchange, HKDF and AES in the `cryptography` library, the training step and
+  the masking in NumPy. Their timing was not measured either; this rests on assumption 5.
 - **Memory.** Python cannot reliably erase a password or a secret from memory; the code drops
   its references on abort and at the end of a round, but a copy may linger. A production
   build would use a language with explicit zeroing.
@@ -215,9 +218,10 @@ The protocol does **not** provide these, by design:
 5. **The defences are heuristics**, in the words of their authors (Pasquini, Francati,
    Ateniese, ACM CCS 2022); no proof of security is claimed.
 6. **The result is not verifiable** (section 5).
-7. **Timing side channels were not measured** (section 6).
+7. **Timing side channels were not measured,** and the secret sharing is not constant-time
+   (section 6).
 8. **A review by reading only** covered the round, server and network code; the basic modules
-   had a review with deliberate code changes. All of it is under automated tests (2,433).
+   had a review with deliberate code changes. All of it is under automated tests (2,457).
 
 ## 8. Primitive strengths
 
@@ -225,10 +229,12 @@ The protocol does **not** provide these, by design:
 |---|---|---|
 | Diffie-Hellman | RFC 3526 group 15, 3072-bit, generator 2 | ~128-bit |
 | RSA signatures | 3072-bit, PSS, SHA-256, 32-byte salt | ~128-bit |
-| AES | 256-bit, CTR for masks, GCM for key files | >=128-bit |
-| HKDF, SHA-256 | — | ~128-bit (collision ~128) |
+| AES | 256-bit, CTR for masks, GCM for key files and for the shares of dropout recovery | >=128-bit |
+| HKDF, SHA-256 | 256-bit output | ~128-bit (limited by collisions) |
+| Shamir secret sharing | 3 of 5, modulo the 3071-bit prime `q` | unconditional: two shares reveal nothing |
 | PBKDF2-HMAC-SHA-256 | 600,000 iterations, 16-byte salt | slows each password guess |
 
-All are set at or above the 128-bit level, so no single primitive is the weak point. A
+The primitives are set at or above the 128-bit level, so none of them is the weak point; the
+password of a key file can be (C3). A
 quantum computer would break Diffie-Hellman and RSA; AES-256 and SHA-256 would keep a reduced
 but usable margin.
