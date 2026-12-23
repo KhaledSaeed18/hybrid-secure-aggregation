@@ -2,11 +2,12 @@
 
 # Hybrid Secure Aggregation for Federated Learning with a Guard Against Model Inconsistency
 
+[![Web site](https://img.shields.io/website?url=https%3A%2F%2Fsecagg.khaledsaeed.tech&label=web%20site&up_message=online&down_message=offline&style=flat-square&labelColor=041E13&up_color=2F7550)](https://secagg.khaledsaeed.tech/)
+[![Tests: 2,680](https://img.shields.io/badge/tests-2%2C680-2F7550?style=flat-square&labelColor=041E13)](#run-the-tests)
+[![Python 3.15](https://img.shields.io/badge/python-3.15-2F7550?style=flat-square&labelColor=041E13&logo=python&logoColor=9FDDB8)](#install)
+[![Paper: arXiv 2111.07380](https://img.shields.io/badge/paper-arXiv%3A2111.07380-2F7550?style=flat-square&labelColor=041E13)](https://arxiv.org/abs/2111.07380)
+
 A pairwise-masking secure aggregation protocol built from standard cryptographic primitives, a published attack against it, and two defences.
-
-**Author:** Khaled Saeed ([@KhaledSaeed18](https://github.com/KhaledSaeed18))
-
-> **Status:** the protocol, the attack and both defences work and are tested, in one process and as six real processes over local sockets. Two optional extensions are included: evidence against the server, and dropout recovery. A [web site](https://secagg.khaledsaeed.tech/) explains the project and shows every scenario step by step.
 
 ## What it is
 
