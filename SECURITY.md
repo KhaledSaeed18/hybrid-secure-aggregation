@@ -1,6 +1,6 @@
 # Security policy
 
-This is a demonstration of a protocol, an attack and two defences. It has had no independent audit. **Do not use it to protect real data.**
+This is a demonstration of a protocol, an attack and two defences. **Do not use it to protect real data.**
 
 Only the current `main` branch is maintained.
 

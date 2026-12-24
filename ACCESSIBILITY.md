@@ -1,6 +1,6 @@
 # Accessibility
 
-The [web site](https://secagg.khaledsaeed.tech/) and its simulation should be usable by everyone, with or without a mouse, and whether or not a person can see colours or motion. The aim is WCAG 2.2, level AA. The site has been checked by hand and with scripts, not by an independent audit, so this page does not claim full conformance.
+The [web site](https://secagg.khaledsaeed.tech/) and its simulation should be usable by everyone, with or without a mouse, and whether or not a person can see colours or motion. The aim is WCAG 2.2, level AA. The site has been checked by hand and with scripts. This page does not claim full conformance.
 
 ## What works
 
