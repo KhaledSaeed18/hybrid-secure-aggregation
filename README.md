@@ -126,8 +126,10 @@ The icons are from [Lucide](https://lucide.dev) (ISC licence) and the GitHub mar
 Defence B stops the attack, but a client that sees a different fingerprint cannot prove who caused it. With signing switched on, the server signs every round message, and a client that catches two different ones keeps a record that anyone can check with public keys alone.
 
 ```bash
-.venv/bin/python scripts/setup_keys.py --server-key
+.venv/bin/python scripts/setup_keys.py --server-key --overwrite
 ```
+
+This makes a new set-up with a key for the server. `--overwrite` is needed only if keys exist already, and it replaces all of them. For another number of clients than five, add `--clients N` here too.
 
 ```bash
 .venv/bin/python scripts/run_demo.py --scenario honest-signed attack-evidence
@@ -196,7 +198,7 @@ Five clients is the default. `setup_keys.py --clients N` makes a set-up for 3 to
 | 6 | 4 | 2 |
 | 7 | 4 | 3 |
 
-Eight clients could reach a sum of exactly 2^31, which would decode wrongly. With two, each update would follow from the sum and the other one. The scenarios with a fixed number of missing clients run only where their title is true: `recovery-two-missing` with 5 to 7 clients, `recovery-three-missing` with 4 to 6. With five clients every message is byte for byte the one of before, and a test compares them with recordings.
+Eight clients could reach a sum of exactly 2^31, which would decode wrongly. With two, each update would follow from the sum and the other one. The scenarios with a fixed number of missing clients run only where their title is true: `recovery-two-missing` with 5 to 7 clients, `recovery-three-missing` with 4 to 6. With five clients every message is byte for byte the same as before the number could be chosen; a test compares them with recorded hashes.
 
 **A limit:** two honest runs with different numbers of clients, the same model and the same samples differ by the updates of the extra clients. Runs with 5 and 4 clients give the update of client 5, and in this demonstration the model and the samples are always the same. The guarantee of the design holds for one round. The web site always shows five clients.
 

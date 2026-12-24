@@ -1,7 +1,7 @@
 """Signed fingerprints: defence B (specification, section 6, step 3).
 
 Every client signs the hash h of the round message it received and the hash T of the key
-list it received. A client uploads only after it has seen that all five clients signed the
+list it received. A client uploads only after it has seen that all clients signed the
 same h and the same T.
 """
 

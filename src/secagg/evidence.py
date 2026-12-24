@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from secagg.cohort import Cohort
 from secagg.errors import ProtocolError
 from secagg.fingerprints import (
     FINGERPRINT_BYTES,
@@ -22,7 +23,6 @@ from secagg.fingerprints import (
 )
 from secagg.identity import Roster, sign, verify
 from secagg.kex import encode_id
-from secagg.cohort import Cohort
 from secagg.params import (
     EVIDENCE_MAGIC,
     HASH_BYTES,
