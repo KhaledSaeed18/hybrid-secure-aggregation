@@ -316,6 +316,13 @@ def test_recovery_for_every_set_of_missing_clients(make_clients, n, when):
             outcome.raw_sum, add_mod([clients[i].encoded_update for i in expected])), lost
         checked += 1
     assert checked == sum(1 for lost in recovery_cases(n) if n - len(lost) >= cohort.threshold)
+    # The server's own limit is t as well: with t - 1 answers its time limit ends the round.
+    for step in (msg_type, MsgType.UNMASK_SHARES):
+        server = Server(init_weights(1), RATE, recovery=True, cohort=cohort)
+        silent = dict.fromkeys(cohort.ids[cohort.threshold - 1:], step)
+        run_round(server, make_clients(n, recovery=True), 1, dropouts=silent,
+                  connections_close=False)
+        assert server.raw_sum is None and server.abort_reason == "timeout", step
 
 
 @pytest.mark.parametrize("n", ALL_SIZES)
