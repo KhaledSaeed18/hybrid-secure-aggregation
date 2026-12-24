@@ -31,8 +31,8 @@ NOTES = {
     "ROUND_MSG": "The server sends the model and the learning rate. Every client got the same.",
     "FINGERPRINT": "Each client signs a hash of the round message that it received.",
     "FINGERPRINT_LIST": "Each client compares the five fingerprints before it uploads anything.",
-    "MASKED_UPDATE": "Each client trains on its image, adds its masks and uploads the result. "
-                     "To the server it looks like noise.",
+    "MASKED_UPDATE": "Each client does one training step on its image, adds its masks and "
+                     "uploads the result. To the server it looks like noise.",
     "SURVIVORS": "The server names the clients whose updates arrived.",
     "SURVIVOR_SIG": "Each remaining client signs that list.",
     "UNMASK_REQUEST": "The server shows the signatures and asks for the shares that remove the "

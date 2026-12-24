@@ -3,7 +3,7 @@
 # Hybrid Secure Aggregation for Federated Learning with a Guard Against Model Inconsistency
 
 [![Web site](https://img.shields.io/website?url=https%3A%2F%2Fsecagg.khaledsaeed.tech&label=web%20site&up_message=online&down_message=offline&style=flat-square&labelColor=041E13&up_color=2F7550)](https://secagg.khaledsaeed.tech/)
-[![Tests: 2,702](https://img.shields.io/badge/tests-2%2C702-2F7550?style=flat-square&labelColor=041E13)](#run-the-tests)
+[![Tests: 2,869](https://img.shields.io/badge/tests-2%2C869-2F7550?style=flat-square&labelColor=041E13)](#run-the-tests)
 [![Python 3.15](https://img.shields.io/badge/python-3.15-2F7550?style=flat-square&labelColor=041E13&logo=python&logoColor=9FDDB8)](#install)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-2F7550?style=flat-square&labelColor=041E13)](LICENSE)
 [![Paper: arXiv 2111.07380](https://img.shields.io/badge/paper-arXiv%3A2111.07380-2F7550?style=flat-square&labelColor=041E13)](https://arxiv.org/abs/2111.07380)
@@ -115,7 +115,7 @@ Add `--attack suppression --target 1` to the server for an attacked round, and `
 
 ![The page after an attack against defence A: the masks of client 3 do not cancel, and the server reads noise](docs/figures/web-page.jpg)
 
-The simulation shows any scenario step by step: the messages, what each client uploads, whether the pair masks cancel, and what the server can read from the sum. Everything on it comes from a real round, which runs in one process with keys made in memory. So it needs no key files and no password. `run_web.py` serves the site on 127.0.0.1 only, uses no library beyond those above, and loads nothing from the internet. Ctrl-C stops it, and `--port N` chooses another port than 8000.
+The simulation shows any scenario step by step, with one training step per client: the messages, what each client uploads, whether the pair masks cancel, and what the server can read from the sum. Everything on it comes from a real round, which runs in one process with keys made in memory. So it needs no key files and no password. `run_web.py` serves the site on 127.0.0.1 only, uses no library beyond those above, and loads nothing from the internet. Ctrl-C stops it, and `--port N` chooses another port than 8000.
 
 The arrow keys move one step, the space bar plays and pauses, and End jumps to the result. Pointing at a client shows its four masks, and pressing it (Enter, a click or a tap) keeps them in front. `scripts/build_site.py DIRECTORY` records all rounds and writes the site as plain files. A workflow does this for every push and publishes the result.
 
@@ -168,13 +168,21 @@ Recovery is off by default because of that limit. The server decides who counts 
 .venv/bin/python scripts/run_training.py --rounds 20
 ```
 
-It runs the server and the five clients for 20 honest rounds with both defences on, and compares the result with federated averaging that uses no protection at all. The two models agree to about seven decimal places: the only difference is the rounding of the fixed-point encoding. `--plot FILE` also draws the two loss curves.
+It runs the server and the five clients for 20 honest rounds with both defences on, and compares the result with federated averaging that uses no protection at all. In every round the two agree up to the rounding of the fixed-point encoding, at most 3 × 10^-8 per weight, and the script checks this. After 20 rounds the two models agree to about seven decimal places. `--plot FILE` also draws the two loss curves.
+
+Each client can do several training steps on its image before it uploads, up to 10:
+
+```bash
+.venv/bin/python scripts/run_training.py --rounds 20 --local-steps 5
+```
+
+The server chooses the number and sends it in the round message, and a client refuses more than 10. `run_demo.py` and `run_server.py` have the same option. The attack works with any number of steps, and so does each defence. The number is part of the fingerprint, because a server that gives clients different numbers can isolate one of them with this difference alone. More steps make the models of the two trainings drift apart a little faster over many rounds (6 × 10^-6 after 20 rounds with 10 steps). A high learning rate can push values above the limit of the encoding, 16. They are then clipped, and the script reports the round as different.
 
 ## Layout
 
 ```
 src/secagg/    the protocol code
-tests/         2,702 tests, about one file per module, plus fuzz, hostile-peer and property suites
+tests/         2,869 tests, about one file per module, plus fuzz, hostile-peer and property suites
 scripts/       key setup, the server, the client, the demonstration, training,
                the evidence check, the round view, the web site
 docs/          the protocol design, the security properties, the module interfaces,

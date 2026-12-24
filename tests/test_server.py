@@ -152,7 +152,7 @@ def test_the_honest_round_message_is_the_same_for_all_clients():
     """server.py: the honest server returns the same bytes for everyone."""
     server = make_server()
     server.start_round(ROUND)
-    expected = encode(RoundMessage(ROUND, LEARNING_RATE, *init_weights(1)))
+    expected = encode(RoundMessage(ROUND, LEARNING_RATE, *init_weights(1), local_steps=1))
     for client_id in IDS:
         assert server.round_message_for(client_id) == expected
 

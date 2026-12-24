@@ -338,7 +338,8 @@ class TwoMessageServer(Server):
 
     def round_message_for(self, client_id):
         weights = init_weights(99) if client_id in (4, 5) else self.weights
-        return encode(RoundMessage(self.round_no, self.learning_rate, *weights))
+        return encode(
+            RoundMessage(self.round_no, self.learning_rate, *weights, local_steps=1))
 
 
 def test_limit_defence_a_alone_does_not_cover_disagreement_with_missing_clients(make_clients):

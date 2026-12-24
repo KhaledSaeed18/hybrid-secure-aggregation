@@ -15,7 +15,9 @@ import numpy as np
 import pytest
 
 from secagg import demo, enrol, training
-from secagg.data import digit_image
+from secagg.data import default_sample, digit_image
+from secagg.encoding import encode_update
+from secagg.model import compute_update, init_weights
 
 IDS = (1, 2, 3, 4, 5)
 
@@ -126,6 +128,29 @@ def test_the_attack_can_pick_another_target(keys):
     assert np.abs(result.reconstructed - digit_image(3)).max() < 1e-4
 
 
+def test_a_scenario_with_several_local_steps(keys, monkeypatch):
+    """Design section 11, --local-steps: the number reaches the server and the clients."""
+    home, passwords = keys
+    commands, updates = [], []
+    run_processes, compare = demo.run_processes, demo.compare
+    monkeypatch.setattr(demo, "run_processes", lambda arguments, *rest, **options: (
+        commands.append(arguments), run_processes(arguments, *rest, **options))[1])
+    monkeypatch.setattr(demo, "compare", lambda *arguments: (
+        updates.append(arguments[-1][0]), compare(*arguments))[1])
+    result = demo.run_scenario("attack", home, passwords, target_id=3, local_steps=5, timeout=30.0)
+    assert result.sum_equals_target_update is True
+    assert np.abs(result.reconstructed - digit_image(3)).max() < 1e-4
+    assert commands[0][commands[0].index("--local-steps") + 1] == "5"
+    # The target got the honest model, so its process must have done five steps on it.
+    expected = [
+        encode_update(compute_update(
+            *init_weights(0), 0.1, *default_sample(3), local_steps=steps))
+        for steps in (5, 1)
+    ]
+    assert np.array_equal(updates[0][3], expected[0])
+    assert not np.array_equal(updates[0][3], expected[1])
+
+
 def test_the_echoed_lines_hold_no_password(keys):
     """DS-4: what the processes print is safe to show."""
     home, passwords = keys
@@ -224,6 +249,28 @@ def test_run_training_reports_the_difference_of_the_two_final_models(training_ru
     assert result.difference == training.max_difference(
         result.secure.weights, result.plain.weights)
     assert result.difference < 1e-5
+
+
+def test_run_training_checks_every_round_alone(training_run):
+    """Design section 8: rounding explains the difference of each round."""
+    check = training_run[0].check
+    assert check.ok
+    assert 0 < check.largest_error <= training.ROUNDING_BOUND + training.FLOAT_TOLERANCE
+    assert 0 < check.largest_update < 16
+
+
+def test_run_training_with_several_local_steps(keys):
+    """Interfaces, local steps: the clients and the plain run do the same number."""
+    home, passwords = keys
+    result = demo.run_training(home, passwords, 2, local_steps=5, timeout=60.0)
+    assert result.secure.completed_rounds == 2
+    assert result.check.ok
+    samples = {i: default_sample(i) for i in IDS}
+    expected = training.train_plain(init_weights(0), 0.1, samples, 2, local_steps=5)
+    one_step = training.train_plain(init_weights(0), 0.1, samples, 2)
+    assert training.max_difference(result.plain.weights, expected.weights) == 0
+    assert training.max_difference(result.secure.weights, expected.weights) < 1e-6
+    assert training.max_difference(result.secure.weights, one_step.weights) > 1e-4
 
 
 def test_run_training_trains_the_same_model_with_and_without_protection(training_run):

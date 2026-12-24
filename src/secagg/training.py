@@ -1,21 +1,27 @@
 """Training over several rounds, with and without protection (design sections 8 and 9).
 
 The protected run and plain federated averaging start from the same weights and use the
-same samples. The only difference between them is the rounding of the fixed-point encoding.
+same samples. In one round the only difference between them is the rounding of the fixed-point
+encoding, as long as no update is clipped. Over many rounds the two models drift apart,
+because each round starts from slightly different weights. check_rounds therefore compares
+every round alone.
 """
 
 from dataclasses import dataclass
+from itertools import pairwise
 
 import numpy as np
 
 from secagg.encoding import decode_sum
 from secagg.local import run_round
 from secagg.model import compute_update, flatten, forward, loss, unflatten
-from secagg.params import N_CLIENTS, SCALE
+from secagg.params import DEFAULT_LOCAL_STEPS, MAX_LOCAL_STEPS, N_CLIENTS, SCALE
 
 # Largest difference per weight after one round, if nothing was clipped (section 8): a client
 # rounds a value by at most half a step of 1 / SCALE, and an average of errors is no larger.
 ROUNDING_BOUND = 0.5 / SCALE
+# For the float64 rounding of the weights themselves: enough for weights up to a few thousand.
+FLOAT_TOLERANCE = 1e-12
 
 
 @dataclass(frozen=True)
@@ -26,6 +32,25 @@ class TrainingHistory:
     correct: tuple[int, ...]   # how many samples the model classifies correctly
     weights: tuple             # (W1, b1, W2, b2) after the last completed round
     completed_rounds: int
+
+
+@dataclass(frozen=True)
+class RoundCheck:
+    """Every protected round compared with a plain round from the same weights (section 8)."""
+
+    largest_error: float   # largest difference of one weight after one round
+    largest_update: float  # largest absolute value of an update, before clipping
+
+    @property
+    def ok(self) -> bool:
+        """Say whether rounding alone explains the differences."""
+        return self.largest_error <= ROUNDING_BOUND + FLOAT_TOLERANCE
+
+
+def check_local_steps(local_steps: int) -> None:
+    """Raise ValueError for a number that every client would refuse (section 5)."""
+    if not 1 <= local_steps <= MAX_LOCAL_STEPS:
+        raise ValueError(f"the number of local steps must be 1 to {MAX_LOCAL_STEPS}")
 
 
 def mean_loss(weights, samples) -> float:
@@ -43,19 +68,50 @@ def count_correct(weights, samples) -> int:
     return correct
 
 
-def plain_round(weights, learning_rate, samples) -> tuple:
-    """Return the weights after one round of federated averaging with no protection."""
-    updates = [compute_update(*weights, learning_rate, x, label) for x, label in samples.values()]
-    # An update is already -learning_rate * gradient (section 8), so it is added.
+def _updates(weights, learning_rate, samples, local_steps) -> list[np.ndarray]:
+    """Return the update of every sample's owner, in float64 and not clipped."""
+    return [
+        compute_update(*weights, learning_rate, x, label, local_steps=local_steps)
+        for x, label in samples.values()
+    ]
+
+
+def _add_mean(weights, updates) -> tuple:
+    # An update is already the change of the weights (section 9), so it is added.
     return unflatten(flatten(*weights) + np.mean(updates, axis=0))
 
 
-def train_plain(weights, learning_rate, samples, rounds) -> TrainingHistory:
+def plain_round(
+    weights, learning_rate, samples, *, local_steps=DEFAULT_LOCAL_STEPS
+) -> tuple:
+    """Return the weights after one round of federated averaging with no protection."""
+    return _add_mean(weights, _updates(weights, learning_rate, samples, local_steps))
+
+
+def train_plain(
+    weights, learning_rate, samples, rounds, *, local_steps=DEFAULT_LOCAL_STEPS
+) -> TrainingHistory:
     """Repeat plain_round and record the model after each round."""
     models = [weights]
     for _ in range(rounds):
-        models.append(plain_round(models[-1], learning_rate, samples))
+        models.append(plain_round(models[-1], learning_rate, samples, local_steps=local_steps))
     return _history(models, samples)
+
+
+def check_rounds(
+    models, learning_rate, samples, *, local_steps=DEFAULT_LOCAL_STEPS
+) -> RoundCheck:
+    """Compare each protected round with a plain round that starts from the same weights.
+
+    models holds the protected model before the first round and after each completed one. A
+    clipped round fails the check, and largest_update then shows the reason.
+    """
+    largest_error = largest_update = 0.0
+    for before, after in pairwise(models):
+        updates = _updates(before, learning_rate, samples, local_steps)
+        largest_update = max(largest_update, float(np.abs(updates).max()))
+        largest_error = max(largest_error, max_difference(_add_mean(before, updates), after))
+    return RoundCheck(largest_error, largest_update)
 
 
 def weights_from_sums(weights, raw_sums, counts=None) -> list[tuple]:

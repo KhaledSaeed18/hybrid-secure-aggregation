@@ -5,6 +5,7 @@ directory. Passwords go only through standard input (DS-4).
 """
 import base64
 import contextlib
+import importlib.util
 import os
 import re
 import secrets
@@ -21,9 +22,12 @@ import numpy as np
 import pytest
 
 from secagg import enrol, wire
+from secagg.demo import TrainingResult
 from secagg.encoding import add_mod
 from secagg.errors import KeyFileError
 from secagg.params import D
+from secagg.results import ScenarioResult
+from secagg.training import RoundCheck, TrainingHistory
 from secagg.wire import MsgType, pack_id, pack_round
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
@@ -576,6 +580,91 @@ def test_run_server_refuses_a_learning_rate_that_no_client_accepts(tmp_path, rat
         kill_group(process)
     assert process.returncode == 1
     assert output == "error: the learning rate must be from 0 to 1\n"
+
+
+@pytest.mark.parametrize("steps", ["0", "11"])
+def test_run_server_refuses_a_number_of_local_steps_that_no_client_accepts(tmp_path, steps):
+    """Design section 5: 1 to 10."""
+    process = launch("run_server.py", ["--port", 0, "--local-steps", steps], tmp_path)
+    try:
+        output, _ = process.communicate("", timeout=10)
+    finally:
+        kill_group(process)
+    assert process.returncode == 1
+    assert output == "error: the number of local steps must be 1 to 10\n"
+
+
+@pytest.mark.parametrize("name", ["run_demo.py", "run_training.py"])
+def test_a_bad_number_of_local_steps_is_refused_before_the_password(tmp_path, name):
+    """No password is given, so the message shows that the number is checked first."""
+    status, output = run_script(
+        name, ["--same-password", "--local-steps", 11], tmp_path, "", timeout=30)
+    assert (status, output) == (1, "error: the number of local steps must be 1 to 10\n")
+
+
+def load_script(name):
+    """Import a script as a module, without running it."""
+    spec = importlib.util.spec_from_file_location(f"script_{name}", SCRIPTS / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("steps", [1, 10])
+def test_run_server_gives_the_number_of_local_steps_to_the_server(monkeypatch, steps):
+    """Interfaces, local steps: both ends of the range are accepted and passed on."""
+    script = load_script("run_server")
+    built = []
+    monkeypatch.setattr(script, "build_server",
+                        lambda *arguments, **options: built.append(options["local_steps"]))
+    monkeypatch.setattr(script, "serve", lambda *arguments, **options: [])
+    monkeypatch.setattr(sys, "argv", ["run_server.py", "--port", "0", "--local-steps", str(steps)])
+    script.run(script.parse_arguments())
+    assert built == [steps]
+
+
+def test_run_demo_passes_the_number_of_local_steps_on(monkeypatch, capsys):
+    """Interfaces, local steps: --local-steps of run_demo.py."""
+    script = load_script("run_demo")
+    received = []
+
+    def run_scenario(name, home, passwords, **options):
+        received.append(options["local_steps"])
+        return ScenarioResult(name, completed=False, uploads=0)
+
+    monkeypatch.setattr(script, "run_scenario", run_scenario)
+    monkeypatch.setattr(script, "read_passwords", lambda **options: {})
+    for arguments in ([], ["--local-steps", "7"]):
+        monkeypatch.setattr(sys, "argv", ["run_demo.py", "--scenario", "honest", *arguments])
+        script.run(script.parse_arguments())
+    assert received == [1, 7]
+    assert capsys.readouterr().out.count("7 local training steps") == 1
+
+
+@pytest.mark.parametrize("completed, error, difference, expected", [
+    (3, 0.0, 0.0, True),      # everything is right
+    (3, 0.0, 1e-3, True),     # the final models drifted apart, but every round is right
+    (3, 1e-6, 0.0, False),    # one round is further off than rounding allows
+    (2, 0.0, 0.0, False),     # a round is missing
+])
+def test_run_training_succeeds_only_if_every_round_completed_and_agrees(
+    monkeypatch, capsys, completed, error, difference, expected
+):
+    """Interfaces, run_training.py: the exit status, and --local-steps."""
+    script = load_script("run_training")
+    received = []
+
+    def run_training(home, passwords, rounds, **options):
+        received.append(options["local_steps"])
+        history = TrainingHistory((1.0,) * (completed + 1), (0,) * (completed + 1), (), completed)
+        return TrainingResult(history, history, difference, rounds, RoundCheck(error, 0.25))
+
+    monkeypatch.setattr(script, "run_training", run_training)
+    monkeypatch.setattr(script, "read_passwords", lambda **options: {})
+    monkeypatch.setattr(sys, "argv", ["run_training.py", "--rounds", "3", "--local-steps", "4"])
+    assert script.run(script.parse_arguments()) is expected
+    assert received == [4]
+    assert "0.25 (clipped above 16)" in capsys.readouterr().out
 
 
 def test_run_training_with_a_wrong_password_gives_a_one_line_error(keys, tmp_path):

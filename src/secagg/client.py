@@ -410,10 +410,11 @@ class Client:
         """Step 4: train, encode, mask and send."""
         msg = self._round_msg
         u = compute_update(
-            msg.W1, msg.b1, msg.W2, msg.b2, msg.learning_rate, self._x, self._label
+            msg.W1, msg.b1, msg.W2, msg.b2, msg.learning_rate, self._x, self._label,
+            local_steps=msg.local_steps,
         )
-        # Raises if the update is not finite. This is a second guard: the limit on the
-        # weights and the range of the sample make it unreachable (DS-15).
+        # Raises if the update is not finite. This is a second guard: the limits on the
+        # weights, the learning rate, the steps and the sample make it unreachable (DS-15).
         q = encode_update(u)
         y = apply_masks(q, self.client_id, self._make_masks())
         if self.recovery:

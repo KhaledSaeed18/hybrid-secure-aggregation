@@ -6,12 +6,14 @@ usual, and the sum is then the target's own update. DifferencingServer compares 
 of two honest rounds instead.
 """
 
+from dataclasses import replace
+
 import numpy as np
 
 from secagg.encoding import decode_sum
 from secagg.model import unflatten
 from secagg.params import CLIENT_IDS, D, N_OUT
-from secagg.roundmsg import RoundMessage, encode
+from secagg.roundmsg import encode
 from secagg.server import Server, ServerState
 from secagg.wire import MsgType
 
@@ -44,18 +46,20 @@ class MaliciousServer(Server):
         if client_id == self.target_id:
             return super().round_message_for(client_id)
 
-        W1, b1, W2, b2 = self.weights
-        learning_rate = self.learning_rate
+        # Everything else stays as in the honest message, the number of local steps included.
+        honest = self._honest_message(self.round_no)
         if self.variant == "suppression":
             # z1 = 0·x - 1 < 0 for every input, so every ReLU is off and the
-            # gradients of W1, b1 and W2 are exactly zero.
-            W1 = np.zeros_like(W1)
-            b1 = np.full_like(b1, -1.0)
+            # gradients of W1, b1 and W2 are exactly zero. W1 and b1 then stay as they are,
+            # so this also holds in every further local step.
+            rigged = replace(
+                honest, W1=np.zeros_like(honest.W1), b1=np.full_like(honest.b1, -1.0)
+            )
         else:
             # Honest weights, but the update is -0 * gradient = 0 at every position.
             # This is why the fingerprint must cover the learning rate too (DS-7).
-            learning_rate = 0.0
-        return encode(RoundMessage(self.round_no, learning_rate, W1, b1, W2, b2))
+            rigged = replace(honest, learning_rate=0.0)
+        return encode(rigged)
 
 
 class DifferencingServer(Server):
@@ -132,7 +136,8 @@ def reconstruct_input(update: np.ndarray, learning_rate: float) -> np.ndarray:
     """Rebuild the target's input picture from its update.
 
     For one sample gW1[k, :] = gb1[k] * x (section 9), so dividing a row of gW1 by the
-    matching gb1 value gives x itself.
+    matching gb1 value gives x itself. With several local steps both are sums over the steps,
+    each with the same x, so the quotient is still x. A clipped update breaks this.
     """
     if learning_rate == 0:
         raise ValueError("a learning rate of 0 leaves no gradient in the update")

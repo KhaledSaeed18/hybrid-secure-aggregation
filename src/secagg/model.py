@@ -75,10 +75,26 @@ def unflatten(v: np.ndarray):
     )
 
 
-def compute_update(W1, b1, W2, b2, learning_rate: float, x, label: int) -> np.ndarray:
-    """Return the update u = -learning_rate * gradient as one vector (section 8)."""
-    # Weights that passed the check of the round message cannot overflow here (DS-15). This
-    # function does not check them itself. A result that is not finite is rejected
-    # afterwards by encode_update, so the warning carries no information.
+def compute_update(
+    W1, b1, W2, b2, learning_rate: float, x, label: int, *, local_steps: int = 1
+) -> np.ndarray:
+    """Return the update u, the change of the weights over all local steps (section 9).
+
+    For one step it is -learning_rate * gradient. Every further step takes the gradient at
+    the weights that the step before has left, on the same sample.
+    """
+    if local_steps < 1:
+        raise ValueError("there must be at least one local step")
+    # With weights, a learning rate and a number of steps that passed the check of the round
+    # message, nothing can overflow here (DS-15). This function does not check them. A result
+    # that is not finite is rejected afterwards by encode_update, so the warning carries no
+    # information.
     with np.errstate(over="ignore", invalid="ignore"):
-        return -learning_rate * flatten(*gradient(W1, b1, W2, b2, x, label))
+        # u is the sum of the steps and not (new weights - old weights): in float64 (w + a) - w
+        # is not always a, and one step must give exactly -learning_rate * gradient.
+        u = -learning_rate * flatten(*gradient(W1, b1, W2, b2, x, label))
+        start = flatten(W1, b1, W2, b2)
+        for _ in range(local_steps - 1):
+            # DS-15: no check here, because start + u already depends on the sample.
+            u = u - learning_rate * flatten(*gradient(*unflatten(start + u), x, label))
+        return u

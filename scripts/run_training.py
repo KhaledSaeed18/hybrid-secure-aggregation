@@ -11,12 +11,9 @@ sys.path.insert(0, str(REPOSITORY / "src"))
 from secagg.cli import exit_status
 from secagg.demo import run_training
 from secagg.enrol import default_home, read_passwords
-from secagg.params import N_CLIENTS
+from secagg.params import CLIP, DEFAULT_LOCAL_STEPS, MAX_LOCAL_STEPS, N_CLIENTS
 from secagg.processes import install_stop_handlers
-
-# Rounding is the only difference between the two runs (section 8). It grows slowly over the
-# rounds, and with the default settings it stays far below this limit.
-MAX_DIFFERENCE = 1e-5
+from secagg.training import ROUNDING_BOUND, check_local_steps
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -30,6 +27,9 @@ def parse_arguments() -> argparse.Namespace:
                         help="ask once; all five key files have the same password")
     parser.add_argument("--rounds", type=int, default=20)
     parser.add_argument("--learning-rate", type=float, default=0.1)
+    parser.add_argument("--local-steps", type=int, default=DEFAULT_LOCAL_STEPS, metavar="N",
+                        help="training steps of each client in a round, "
+                        f"1 to {MAX_LOCAL_STEPS} (default: %(default)s)")
     parser.add_argument("--seed", type=int, default=0, help="seed of the starting weights")
     parser.add_argument("--plot", type=pathlib.Path, metavar="FILE",
                         help="also write a picture of the two loss curves, outside the repository")
@@ -89,22 +89,30 @@ def write_plot(result, path: pathlib.Path) -> None:
 
 
 def run(args: argparse.Namespace) -> bool:
-    """Train and print. Return True if all rounds completed and the two models agree."""
-    # Checked first, so that a bad path does not waste a whole run.
+    """Train and print. Return True if every round completed and agrees with plain averaging."""
+    # Checked first, so that a bad number or path does not waste a whole run.
+    check_local_steps(args.local_steps)
     plot = None if args.plot is None else check_plot_path(args.plot)
     passwords = read_passwords(same_password=args.same_password, confirm=False)
     result = run_training(args.home, passwords, args.rounds,
-                          learning_rate=args.learning_rate, seed=args.seed)
+                          learning_rate=args.learning_rate, local_steps=args.local_steps,
+                          seed=args.seed)
+    if args.local_steps != DEFAULT_LOCAL_STEPS:
+        print(f"Every client does {args.local_steps} local training steps in a round.")
     print_table(result)
     print()
     print(f"Completed rounds:                              "
           f"{result.secure.completed_rounds} of {result.rounds_requested}")
     print(f"Largest difference between the final weights:  {result.difference:.1e}")
+    print(f"Largest error of a single round:               {result.check.largest_error:.1e}"
+          f" (rounding allows {ROUNDING_BOUND:.1e})")
+    print(f"Largest value of an update:                    {result.check.largest_update:.4g}"
+          f" (clipped above {CLIP:g})")
     if plot is not None:
         write_plot(result, plot)
         print(f"wrote {plot}")
     all_completed = result.secure.completed_rounds == result.rounds_requested
-    return all_completed and result.difference < MAX_DIFFERENCE
+    return all_completed and result.check.ok
 
 
 def main() -> int:

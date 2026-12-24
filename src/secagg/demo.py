@@ -21,11 +21,20 @@ from secagg.errors import DemoError, ProtocolError
 from secagg.evidence import parse_evidence, verify_evidence
 from secagg.handover import evidence_file_name, last_round, sum_file_name, update_file_name
 from secagg.model import init_weights
-from secagg.params import CLIENT_IDS, SERVER_ID
+from secagg.params import CLIENT_IDS, DEFAULT_LOCAL_STEPS, SERVER_ID
 from secagg.processes import run_processes, temporary_directory
 from secagg.results import ScenarioResult, compare
 from secagg.scenarios import LEARNING_RATE, ROUND, SCENARIOS, Scenario
-from secagg.training import TrainingHistory, history_from_sums, max_difference, train_plain
+from secagg.training import (
+    RoundCheck,
+    TrainingHistory,
+    check_local_steps,
+    check_rounds,
+    history_from_sums,
+    max_difference,
+    train_plain,
+    weights_from_sums,
+)
 
 
 @dataclass(frozen=True)
@@ -34,8 +43,9 @@ class TrainingResult:
 
     secure: TrainingHistory  # from the sums the server process produced
     plain: TrainingHistory   # federated averaging, same starting weights and samples
-    difference: float        # max_difference of the two final weights
+    difference: float        # max_difference of the two final weights, for information
     rounds_requested: int
+    check: RoundCheck        # every round compared alone; this decides
 
 
 def run_scenario(
@@ -44,6 +54,7 @@ def run_scenario(
     passwords: dict[int, str],
     *,
     target_id: int = 1,
+    local_steps: int = DEFAULT_LOCAL_STEPS,
     python: str = sys.executable,
     timeout: float = 60.0,
     echo=None,
@@ -59,6 +70,7 @@ def run_scenario(
         raise ValueError("unknown scenario")
     if target_id not in CLIENT_IDS:
         raise ValueError("target id must be 1 to 5")
+    check_local_steps(local_steps)
     _check_passwords(passwords)
     scenario = SCENARIOS[name]
     if scenario.signed and SERVER_ID not in passwords:
@@ -67,7 +79,7 @@ def run_scenario(
 
     with temporary_directory() as dump:
         server_lines = run_processes(
-            _server_arguments(scenario, target_id, home, dump),
+            _server_arguments(scenario, target_id, local_steps, home, dump),
             _client_options(scenario, dump),
             home, passwords, python, deadline, echo,
             server_password=passwords[SERVER_ID] if scenario.signed else None,
@@ -88,6 +100,7 @@ def run_training(
     rounds: int,
     *,
     learning_rate: float = LEARNING_RATE,
+    local_steps: int = DEFAULT_LOCAL_STEPS,
     seed: int = 0,
     python: str = sys.executable,
     timeout: float | None = None,
@@ -100,6 +113,7 @@ def run_training(
     """
     if rounds < 1:
         raise ValueError("rounds must be at least 1")
+    check_local_steps(local_steps)
     _check_passwords(passwords)
     if timeout is None:
         timeout = 30 + 3 * rounds  # starting the processes, then a generous time per round
@@ -110,7 +124,8 @@ def run_training(
         server_arguments = [
             "--port", "0", "--rounds", str(rounds), "--seed", str(seed),
             # With "=", because argparse takes a separate value like -1e-05 for an option.
-            f"--learning-rate={learning_rate}", "--dump", dump,
+            f"--learning-rate={learning_rate}", "--local-steps", str(local_steps),
+            "--dump", dump,
         ]
         # No options for the clients: both defences are on by default, and without --dump
         # no unmasked update is written anywhere.
@@ -120,9 +135,14 @@ def run_training(
     samples = {client_id: default_sample(client_id) for client_id in CLIENT_IDS}
     secure = history_from_sums(weights, raw_sums, samples)
     # As many rounds as really completed: only then do the two models have to agree.
-    plain = train_plain(weights, learning_rate, samples, secure.completed_rounds)
+    plain = train_plain(
+        weights, learning_rate, samples, secure.completed_rounds, local_steps=local_steps
+    )
     difference = max_difference(secure.weights, plain.weights)
-    return TrainingResult(secure, plain, difference, rounds)
+    # Computed from the sums and the built-in samples: no client reports its update.
+    models = [weights, *weights_from_sums(weights, raw_sums)]
+    check = check_rounds(models, learning_rate, samples, local_steps=local_steps)
+    return TrainingResult(secure, plain, difference, rounds, check)
 
 
 def _check_passwords(passwords: dict[int, str]) -> None:
@@ -157,9 +177,14 @@ def _load_numbers(dump: pathlib.Path, rounds: int):
 # --- the command lines
 
 
-def _server_arguments(scenario: Scenario, target_id: int, home, dump: str) -> list[str]:
+def _server_arguments(
+    scenario: Scenario, target_id: int, local_steps: int, home, dump: str
+) -> list[str]:
     """Return the command line of the server. Port 0: the system picks a free one."""
-    arguments = ["--port", "0", "--learning-rate", str(LEARNING_RATE), "--dump", dump]
+    arguments = [
+        "--port", "0", "--learning-rate", str(LEARNING_RATE),
+        "--local-steps", str(local_steps), "--dump", dump,
+    ]
     if scenario.attack is not None:
         arguments += ["--attack", scenario.attack, "--target", str(target_id)]
     if not scenario.defence_b:

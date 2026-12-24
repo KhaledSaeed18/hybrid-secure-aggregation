@@ -12,10 +12,11 @@ from secagg.cli import exit_status
 from secagg.data import IMAGE_SIDE, default_sample, render_image
 from secagg.demo import run_scenario
 from secagg.enrol import default_home, read_passwords
-from secagg.params import CLIENT_IDS, N_CLIENTS
+from secagg.params import CLIENT_IDS, DEFAULT_LOCAL_STEPS, MAX_LOCAL_STEPS, N_CLIENTS
 from secagg.processes import install_stop_handlers
 from secagg.results import as_expected
 from secagg.scenarios import SCENARIOS
+from secagg.training import check_local_steps
 
 DEFAULT_SCENARIOS = ["honest", "attack", "attack-defence-a", "attack-defence-b", "lr-attack"]
 
@@ -33,6 +34,9 @@ def parse_arguments() -> argparse.Namespace:
                         metavar="NAME", help="one or more of: " + ", ".join(SCENARIOS))
     parser.add_argument("--target", type=int, choices=CLIENT_IDS, default=1,
                         help="the client that the attacks aim at")
+    parser.add_argument("--local-steps", type=int, default=DEFAULT_LOCAL_STEPS, metavar="N",
+                        help="training steps of each client in a round, "
+                        f"1 to {MAX_LOCAL_STEPS} (default: %(default)s)")
     args = parser.parse_args()
     if not args.scenario:
         args.scenario = list(DEFAULT_SCENARIOS)
@@ -126,15 +130,20 @@ def print_table(results, target: int) -> None:
 
 def run(args: argparse.Namespace) -> bool:
     """Run the chosen scenarios. Return True if all of them gave the expected result."""
+    check_local_steps(args.local_steps)  # before anybody types a password
     # Only a signed scenario needs the server's password (section 12a).
     with_server = any(SCENARIOS[name].signed for name in args.scenario)
     passwords = read_passwords(
         same_password=args.same_password, confirm=False, with_server=with_server
     )
+    if args.local_steps != DEFAULT_LOCAL_STEPS:
+        print(f"Every client does {args.local_steps} local training steps in a round.")
     results = []
     for number, name in enumerate(args.scenario, start=1):
         print(f"[{number}/{len(args.scenario)}] {name}: {SCENARIOS[name].title}", flush=True)
-        result = run_scenario(name, args.home, passwords, target_id=args.target)
+        result = run_scenario(
+            name, args.home, passwords, target_id=args.target, local_steps=args.local_steps
+        )
         print_result(result, args.target)
         results.append(result)
     print_table(results, args.target)

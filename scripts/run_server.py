@@ -19,7 +19,8 @@ from secagg.handover import (
 )
 from secagg.model import init_weights
 from secagg.net import open_listener, serve
-from secagg.params import CLIENT_IDS
+from secagg.params import CLIENT_IDS, DEFAULT_LOCAL_STEPS, MAX_LOCAL_STEPS
+from secagg.training import check_local_steps
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -46,6 +47,9 @@ def parse_arguments() -> argparse.Namespace:
                         "(default: %(default)s)")
     parser.add_argument("--seed", type=int, default=0, help="seed of the starting weights")
     parser.add_argument("--learning-rate", type=float, default=0.1)
+    parser.add_argument("--local-steps", type=int, default=DEFAULT_LOCAL_STEPS, metavar="N",
+                        help="training steps of each client in a round, "
+                        f"1 to {MAX_LOCAL_STEPS} (default: %(default)s)")
     parser.add_argument("--dump", type=pathlib.Path, metavar="DIR",
                         help="demonstration instrumentation: write the raw sum of each "
                         "completed round to DIR")
@@ -64,6 +68,7 @@ def run(args: argparse.Namespace) -> None:
     # The clients check this too, but their reason stays with them (section 4). NaN fails as well.
     if not 0.0 <= args.learning_rate <= 1.0:
         raise ValueError("the learning rate must be from 0 to 1")
+    check_local_steps(args.local_steps)
     signing_key = None
     if args.signed:
         signing_key = load_server_key(args.home, read_password("Password for the server: "))
@@ -76,6 +81,7 @@ def run(args: argparse.Namespace) -> None:
         expect_fingerprints=not args.no_fingerprints,
         expect_defence_a=not args.no_defence_a,
         signing_key=signing_key,
+        local_steps=args.local_steps,
     )
     if args.dump is not None:
         args.dump.mkdir(parents=True, exist_ok=True)

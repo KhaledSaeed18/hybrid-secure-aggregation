@@ -94,7 +94,7 @@ Attributes, for reading only:
 | any state but `IDLE` | `ABORT` | abort the round, no reply | `[]` | `IDLE` |
 | any state but `IDLE` | any other message, or any failed check | abort the round | `[(ABORT, r ‖ id)]` | `IDLE` |
 
-- The `MASKED_UPDATE` body is `r (8) ‖ id (1) ‖ vector_to_bytes(y)`. To build it the client computes `u = compute_update(weights and learning rate of the round message, its own sample)`, `q = encode_update(u)`, and for every other client `j`: `shared_secret`, `derive_mask_key(secret, r, i, j, h if defence_a else None)`, `mask_vector`; then `y = apply_masks(q, i, masks)`. It sets `uploaded = True` and `encoded_update = q`. If `encode_update` raises, the round aborts and nothing is uploaded.
+- The `MASKED_UPDATE` body is `r (8) ‖ id (1) ‖ vector_to_bytes(y)`. To build it the client computes `u = compute_update(weights and learning rate of the round message, its own sample, local_steps=the number in the round message)`, `q = encode_update(u)`, and for every other client `j`: `shared_secret`, `derive_mask_key(secret, r, i, j, h if defence_a else None)`, `mask_vector`; then `y = apply_masks(q, i, masks)`. It sets `uploaded = True` and `encoded_update = q`. If `encode_update` raises, the round aborts and nothing is uploaded.
 - Aborting a round: erase the DH private key, the received public values, every secret and mask key, `h`, `T` and the round message; set `abort_reason`; go to `IDLE`. `last_round` keeps its value, so the same round number is refused afterwards.
 - A client signs at most one fingerprint and uploads at most once per round. The state table enforces this.
 - `on_timeout()` in any state but `IDLE` aborts the round and returns `[(ABORT, r ‖ id)]`. In `IDLE` it returns `[]`.
@@ -106,7 +106,7 @@ class ServerState(enum.Enum):
     IDLE, WAIT_ADVERTS, WAIT_FINGERPRINTS, WAIT_UPDATES
 
 class Server:
-    def __init__(self, weights, learning_rate, *, expect_fingerprints=True)
+    def __init__(self, weights, learning_rate, *, expect_fingerprints=True, local_steps=DEFAULT_LOCAL_STEPS)
     def start_round(self, round_no: int) -> PerClient
     def round_message_for(self, client_id: int) -> bytes
     def handle(self, client_id: int, msg_type: MsgType, body: bytes) -> PerClient
@@ -118,7 +118,7 @@ class Server:
 - `weights` is the tuple `(W1, b1, W2, b2)`; the server keeps its own copies. `expect_fingerprints` says whether the clients of this run have defence B on. The server never tells clients their switches.
 - Attributes for reading: `state`, `round_no`, `weights`, `learning_rate`, `raw_sum` (`None`, or the uint32 sum of the last completed round), `aborted` (whether the most recent round was aborted), `abort_reason`, `received_updates` (a dict id -> uint32 vector of the masked updates received in the current or most recent round).
 - `start_round(r)`: `ValueError` unless the state is `IDLE` and `r` is a valid round number. Clears `raw_sum`, `aborted`, `received_updates`. Returns `ROUND_START` for all five clients. State `WAIT_ADVERTS`.
-- `round_message_for(client_id)`: the round message bytes for that client. The honest server returns the same bytes for everyone: `encode(RoundMessage(round_no, learning_rate, *weights))`.
+- `round_message_for(client_id)`: the round message bytes for that client. The honest server returns the same bytes for everyone: `encode(RoundMessage(...))` with its weights, learning rate and number of local steps.
 - `handle` never raises for any client id 1..5, `MsgType` and bytes. A message from another client id is ignored. While `IDLE` every message is ignored (returns `{}`).
 
 | State | Message from client `c` | Checks | When all five have arrived |
@@ -152,7 +152,7 @@ build_server(weights, learning_rate, *, attack=None, target_id=1, recovery=False
   - `"suppression"`: the same message with `W1` all zero and `b1` all -1;
   - `"learning_rate"`: the same message with the learning rate 0.
 - `recover_target_update(raw_sum)` returns `decode_sum(raw_sum)` (float64, shape (D,)). Under the suppression attack it equals the target's update at `ATTACKED_POSITIONS`; under the learning-rate variant at every position.
-- `reconstruct_input(update, learning_rate)` rebuilds the target's input from a recovered update: the gradient is `-update / learning_rate`; with `k` the hidden unit whose `gb1[k]` has the largest absolute value, the input is `gW1[k, :] / gb1[k]`. Returns float64 of shape (784,). `ValueError` if the learning rate is 0 or every `gb1` is 0.
+- `reconstruct_input(update, learning_rate)` rebuilds the target's input from a recovered update: `-update / learning_rate` is the gradient, or with several local steps the sum of the gradients; with `k` the hidden unit whose `gb1[k]` has the largest absolute value, the input is `gW1[k, :] / gb1[k]`. Returns float64 of shape (784,). `ValueError` if the learning rate is 0 or every `gb1` is 0.
 - `build_server` returns the server for an attack: `None` gives the honest `Server`, one of `VARIANTS` a `MaliciousServer`, and `DIFFERENCE` a `DifferencingServer` (see the part on dropout recovery). The script `run_server.py` and `trace.py` both use it.
 
 ## local.py (a whole round in one process, DS-11)
@@ -268,7 +268,7 @@ found_by_attack(attack, sums) -> numpy.ndarray | None   # the numbers an attacki
 as_expected(result, target_id=1) -> bool        # whether the result is the one the design gives
 
 # demo.py
-run_scenario(name, home, passwords, *, target_id=1, python=sys.executable, timeout=60.0, echo=None) -> ScenarioResult
+run_scenario(name, home, passwords, *, target_id=1, local_steps=1, python=sys.executable, timeout=60.0, echo=None) -> ScenarioResult
 
 # processes.py
 run_processes(server_arguments, client_options, home, passwords, python, deadline, echo, *, server_password=None) -> list[str]
@@ -292,15 +292,15 @@ exit_status(action) -> int
 - The scenario names are `honest`, `attack`, `attack-defence-a`, `attack-defence-b`, `attack-both`, `lr-attack`, `lr-attack-defence-a`, `lr-attack-defence-b`.
 - `run_scenario` starts SIX REAL PROCESSES: one server (`scripts/run_server.py`) and five clients (`scripts/run_client.py`), on a free local port. Each client gets its password through standard input, never through arguments or the environment (DS-4). The server process writes its sum, and each client process its encoded update, to files in a fresh temporary directory, which is the demonstration's stand-in for the test-only hook of design section 8; `run_scenario` reads them, makes the exact integer comparisons, and deletes the directory. `echo`, if given, receives each line the processes print.
 - `scripts/setup_keys.py [--home DIR] [--same-password] [--overwrite]`: asks for the five passwords with `getpass` (twice each, they must match), or once with `--same-password`; if standard input is not a terminal it reads them from it, one per line. Calls `create_keys`. Prints where the files were written, never a password or key.
-- `scripts/run_server.py --port N [--home DIR] [--rounds 1] [--attack suppression|learning_rate] [--target N] [--no-fingerprints] [--seed 0] [--learning-rate 0.1] [--dump DIR]`: runs `net.serve`. A learning rate outside 0 to 1 gives status 1 at once, because every client would refuse it. With `--dump` it writes the raw sum of each completed round to `DIR/sum-round<R>.npy` (file mode 0600).
+- `scripts/run_server.py --port N [--home DIR] [--rounds 1] [--attack suppression|learning_rate] [--target N] [--no-fingerprints] [--seed 0] [--learning-rate 0.1] [--local-steps 1] [--dump DIR]`: runs `net.serve`. A learning rate outside 0 to 1, or a number of local steps outside 1 to 10, gives status 1 at once, because every client would refuse it. With `--dump` it writes the raw sum of each completed round to `DIR/sum-round<R>.npy` (file mode 0600).
 - `scripts/run_client.py --id N --port N [--host 127.0.0.1] [--home DIR] [--no-defence-a] [--no-defence-b] [--dump DIR]`: reads the password (getpass on a terminal, else one line from standard input), calls `load_identity`, builds the client with `data.default_sample(N)`, runs `net.run_client`. With `--dump` it writes the encoded update of each upload to `DIR/update-client<N>-round<R>.npy` (file mode 0600, because the file holds an unmasked update). The script exits with status 1 if the connection broke in the middle of a round. The dump options are demonstration instrumentation and say so in their help text.
-- `scripts/run_demo.py [--home DIR] [--same-password] [--scenario NAME ...] [--target N]`: asks for the passwords once, runs the chosen scenarios (default: `honest`, `attack`, `attack-defence-a`, `attack-defence-b`, `lr-attack`), and prints for each one a short plain summary: what the server sent, how many clients uploaded, whether the sum equals the true sum, whether it equals the target's update, and for a successful attack the rebuilt image next to the target's real image using `render_image`. It ends with a table of all scenarios and exits with status 0 only if every scenario gave the result the design expects (section 11).
+- `scripts/run_demo.py [--home DIR] [--same-password] [--scenario NAME ...] [--target N] [--local-steps 1]`: asks for the passwords once, runs the chosen scenarios (default: `honest`, `attack`, `attack-defence-a`, `attack-defence-b`, `lr-attack`), and prints for each one a short plain summary: what the server sent, how many clients uploaded, whether the sum equals the true sum, whether it equals the target's update, and for a successful attack the rebuilt image next to the target's real image using `render_image`. It ends with a table of all scenarios and exits with status 0 only if every scenario gave the result the design expects (section 11).
 - Exit status of every script: 0 on success, 1 on a handled error with a one-line message (wrong password, missing key file, connection refused). No traceback for these.
 - `run_demo.py` treats the signals SIGTERM and SIGHUP like Ctrl-C: the child processes are stopped and the temporary directory is removed before it exits. (SIGKILL cannot be handled.)
 
 # Module Interfaces: Training over Several Rounds
 
-One round shows that the sum is protected. Several rounds show that the protected protocol still trains the model, and that it trains the **same** model as federated averaging with no protection. The only difference is the rounding of the fixed-point encoding (design section 8).
+One round shows that the sum is protected. Several rounds show that the protected protocol still trains the model, and that it trains the **same** model as federated averaging with no protection. In a single round the only difference is the rounding of the fixed-point encoding, as long as no value is clipped (design section 8).
 
 ## training.py
 
@@ -316,8 +316,9 @@ class TrainingHistory:
 
 mean_loss(weights, samples) -> float
 count_correct(weights, samples) -> int
-plain_round(weights, learning_rate, samples) -> tuple
-train_plain(weights, learning_rate, samples, rounds) -> TrainingHistory
+plain_round(weights, learning_rate, samples, *, local_steps=1) -> tuple
+train_plain(weights, learning_rate, samples, rounds, *, local_steps=1) -> TrainingHistory
+check_rounds(models, learning_rate, samples, *, local_steps=1) -> RoundCheck
 weights_from_sums(weights, raw_sums) -> list[tuple]
 history_from_sums(weights, raw_sums, samples) -> TrainingHistory
 train_secure(server, clients, samples, rounds, *, first_round=0) -> TrainingHistory
@@ -332,7 +333,7 @@ max_difference(weights_a, weights_b) -> float
 - `train_secure` runs `rounds` rounds with `local.run_round`, numbered from `first_round`, and calls `server.apply_result()` after each completed round. It stops at the first round that does not complete. `ValueError` if `rounds < 1`.
 - `max_difference` is the largest absolute difference over all weights.
 
-**Property (tested).** If both start a round from the same weights and no element of an update is clipped, the weights after a protected round and after `plain_round` differ by at most `ROUNDING_BOUND` per weight (plus float rounding, far below it): each client rounds each element by at most `0.5 / SCALE`, and the average of five such errors is no larger. Over many rounds the two runs drift apart slowly, because each starts the next round from slightly different weights; with the default settings the difference stays below `1e-5` after 40 rounds.
+**Property (tested).** If both start a round from the same weights and no element of an update is clipped, the weights after a protected round and after `plain_round` differ by at most `ROUNDING_BOUND` per weight (plus float rounding, far below it): each client rounds each element by at most `0.5 / SCALE`, and the average of five such errors is no larger. Over many rounds the two runs drift apart slowly, because each starts the next round from slightly different weights; with the default settings the difference stays below `1e-5` after 40 rounds. With more local steps it can be larger, so the check is made for each round alone (`check_rounds`, see "Local steps").
 
 ## Training as real processes
 
@@ -341,16 +342,49 @@ max_difference(weights_a, weights_b) -> float
 class TrainingResult:
     secure: TrainingHistory           # from the sums the server process produced
     plain: TrainingHistory            # federated averaging with no protection, same start and samples
-    difference: float                 # max_difference of the two final weights
+    difference: float                 # max_difference of the two final weights; for information
     rounds_requested: int
+    check: RoundCheck                 # every round compared alone, see "Local steps"
 
-demo.run_training(home, passwords, rounds, *, learning_rate=0.1, seed=0,
+demo.run_training(home, passwords, rounds, *, learning_rate=0.1, local_steps=1, seed=0,
                   python=sys.executable, timeout=None, echo=None) -> TrainingResult
 ```
 
 - It starts one `run_server.py` (`--rounds`, `--seed`, `--learning-rate`, `--dump`) and five `run_client.py` processes, exactly as `run_scenario` does, with both defences on and no attack. Only the server dumps (the sums); **the clients are started without `--dump`, so no unmasked update is written anywhere**. It loads `sum-round<R>.npy` for `R = 0 .. rounds-1`, rebuilds the weights with `history_from_sums` starting from `model.init_weights(seed)`, and computes the plain run with `train_plain` on `data.default_sample(1..5)`.
 - `timeout=None` means `30 + 3 * rounds` seconds. Failures and cleanup are as for `run_scenario` (`DemoError`; child processes stopped; temporary directory removed).
-- `scripts/run_training.py [--home DIR] [--same-password] [--rounds 20] [--learning-rate 0.1] [--seed 0] [--plot FILE]`: asks for the passwords like `run_demo.py`, calls `run_training`, and prints a table with one line per round (round, loss of the protected run, loss of the plain run, samples classified correctly), then the largest difference between the two final models. With `--plot FILE` it also writes a picture of the two loss curves with matplotlib (imported only then); the file must not lie inside the repository, and its ending must name a picture format that matplotlib can write. The file name is checked before the run. Exit status 0 if all rounds completed and the difference is below `1e-5`, else 1.
+- `scripts/run_training.py [--home DIR] [--same-password] [--rounds 20] [--learning-rate 0.1] [--local-steps 1] [--seed 0] [--plot FILE]`: asks for the passwords like `run_demo.py`, calls `run_training`, and prints a table with one line per round (round, loss of the protected run, loss of the plain run, samples classified correctly), then the largest difference between the two final models, the largest error of a single round next to its bound, and the largest value of an update next to `CLIP`. With `--plot FILE` it also writes a picture of the two loss curves with matplotlib (imported only then); the file must not lie inside the repository, and its ending must name a picture format that matplotlib can write. The file name is checked before the run. Exit status 0 if all rounds completed and `check.ok`, else 1.
+
+# Module Interfaces: Local Steps
+
+Design sections 2, 5, 8 and 9. The default is one step everywhere, with the same bytes as without this part.
+
+```python
+# params.py
+DEFAULT_LOCAL_STEPS = 1            # what an honest server asks for unless told otherwise
+MAX_LOCAL_STEPS = 10               # DS-1: the limit that every client has built in
+largest_training_value(steps) -> int   # bound on every value in the training (design section 9)
+
+# roundmsg.py
+RoundMessage.local_steps: int      # last field, without a default, so that nobody can forget it
+
+# model.py
+compute_update(W1, b1, W2, b2, learning_rate, x, label, *, local_steps=1) -> numpy.ndarray
+
+# training.py
+@dataclass(frozen=True)
+class RoundCheck:
+    largest_error: float           # largest difference of a weight between a protected and a plain round
+    largest_update: float          # largest absolute value of an update before clipping
+    ok: bool                       # a property: largest_error <= ROUNDING_BOUND + FLOAT_TOLERANCE
+check_local_steps(local_steps) -> None   # ValueError outside 1 to MAX_LOCAL_STEPS; for the scripts and demo.py
+FLOAT_TOLERANCE = 1e-12            # float64 rounding of weights, far below ROUNDING_BOUND (3e-8)
+```
+
+- **Who checks what.** `parse` refuses a number outside 1 to `MAX_LOCAL_STEPS` with a `ProtocolError` and returns the number in the message. `encode` and `Server` accept every unsigned 32-bit integer, because a malicious server may send anything and the tests need that; other values are a `ValueError`. The three scripts refuse a number outside the limits first, before a password is asked for. `compute_update` raises `ValueError` below 1.
+- `compute_update` repeats the step as in design section 9. The first step is computed exactly as without the extension.
+- `MaliciousServer` changes only the fields that belong to its attack in the honest message, so every client gets the same number of steps.
+- `check_rounds(models, ...)` takes the protected model before the first round and after each completed one, and compares each with `plain_round` of the one before. With fewer than two models the errors are 0 and `ok` is `True`; the caller reports missing rounds itself.
+- `run_scenario` and `run_training` raise `ValueError` for a number outside the limits, before any process starts, and give it to the server process with `--local-steps`; clients learn it only from the round message. `run_training` uses the same number for the plain run. `run_demo.py` and `run_training.py` print it when it is not 1. `run_client.py`, `show_round.py`, `run_web.py` and `build_site.py` have no such option: the views show rounds with one step.
 
 # Module Interfaces: Signed Round Messages and Evidence
 

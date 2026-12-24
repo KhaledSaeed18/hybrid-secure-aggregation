@@ -150,7 +150,7 @@ def test_check_share_is_robust():
 
 def test_roundmsg_parse_is_robust():
     rng = random.Random(12)
-    good = roundmsg.encode(roundmsg.RoundMessage(7, RATE, *init_weights(4)))
+    good = roundmsg.encode(roundmsg.RoundMessage(7, RATE, *init_weights(4), local_steps=1))
     for _ in range(1500):
         assert_only_allowed(lambda d: roundmsg.parse(d, 7), mutate(rng, good), "roundmsg.parse")
         assert_only_allowed(lambda d: roundmsg.parse(d, 7), random_bytes(rng), "roundmsg.parse")

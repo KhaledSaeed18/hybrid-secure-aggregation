@@ -11,8 +11,8 @@ from secagg.params import (
     ACTIVATION_RELU,
     BATCH_SIZE,
     CLIENT_IDS,
-    LOCAL_STEPS,
     LOSS_SOFTMAX_CROSS_ENTROPY,
+    MAX_LOCAL_STEPS,
     N_CLIENTS,
     N_HIDDEN,
     N_IN,
@@ -46,16 +46,19 @@ class RoundMessage:
     b1: np.ndarray
     W2: np.ndarray
     b2: np.ndarray
+    local_steps: int  # no default, so that nobody can forget to pass it on
 
 
 def encode(msg: RoundMessage) -> bytes:
     """Build the fixed byte layout of section 5 from a RoundMessage.
 
-    Only the server side builds messages. It does not check the learning rate or
-    the weights: the receiver must check them anyway.
+    Only the server side builds messages. It does not check the learning rate, the
+    weights or the limit on the local steps: the receiver must check them anyway.
     """
     if not 0 <= msg.round_no < 2**64:
         raise ValueError("round number out of range")
+    if not isinstance(msg.local_steps, int) or not 0 <= msg.local_steps < 2**32:
+        raise ValueError("the number of local steps must be an unsigned 32-bit integer")
     weights = (msg.W1, msg.b1, msg.W2, msg.b2)
     for array, shape in zip(weights, SHAPES):
         if array.dtype != np.float64 or array.shape != shape:
@@ -71,7 +74,7 @@ def encode(msg: RoundMessage) -> bytes:
         ACTIVATION_RELU,
         LOSS_SOFTMAX_CROSS_ENTROPY,
         msg.learning_rate,
-        LOCAL_STEPS,
+        msg.local_steps,
         BATCH_SIZE,
     )
     # tobytes() writes row by row, which is the order the layout requires.
@@ -101,8 +104,11 @@ def parse(data: bytes, expected_round: int) -> RoundMessage:
     # A NaN fails every comparison, so this one test also rejects NaN and infinity.
     if not 0.0 <= learning_rate <= 1.0:
         raise ProtocolError("learning rate out of range")
-    if local_steps != LOCAL_STEPS or batch_size != BATCH_SIZE:
-        raise ProtocolError("wrong local steps or batch size")
+    # DS-1: the server chooses the number, but only up to the limit built in here.
+    if not 1 <= local_steps <= MAX_LOCAL_STEPS:
+        raise ProtocolError("number of local steps out of range")
+    if batch_size != BATCH_SIZE:
+        raise ProtocolError("wrong batch size")
 
     weights = []
     offset = ROUNDMSG_HEADER_BYTES
@@ -119,7 +125,7 @@ def parse(data: bytes, expected_round: int) -> RoundMessage:
             raise ProtocolError("a weight is above the limit")
         weights.append(array)
         offset += 8 * size
-    return RoundMessage(round_no, learning_rate, *weights)
+    return RoundMessage(round_no, learning_rate, *weights, local_steps=local_steps)
 
 
 def fingerprint(data: bytes) -> bytes:

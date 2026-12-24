@@ -4,6 +4,8 @@ DS-1: nothing in this file may be set or changed by a message from the server.
 Every client has these values built in.
 """
 
+import sys
+
 # --- parties
 N_CLIENTS = 5
 CLIENT_IDS = (1, 2, 3, 4, 5)
@@ -57,8 +59,9 @@ N_OUT = 10
 D = N_HIDDEN * N_IN + N_HIDDEN + N_OUT * N_HIDDEN + N_OUT  # 25,450 parameters
 ACTIVATION_RELU = 1
 LOSS_SOFTMAX_CROSS_ENTROPY = 1
-LOCAL_STEPS = 1
 BATCH_SIZE = 1
+DEFAULT_LOCAL_STEPS = 1        # what an honest server asks for unless told otherwise
+MAX_LOCAL_STEPS = 10           # the server chooses the number, so the client needs a limit
 
 # --- round message (section 5)
 ROUNDMSG_MAGIC = b"SECAGG-RM-v1"
@@ -67,6 +70,23 @@ ROUNDMSG_BYTES = ROUNDMSG_HEADER_BYTES + 8 * D  # 203,656
 # DS-15: with weights this small and a sample in [0, 1] the update is always finite. So
 # whether a client aborts never depends on its private sample.
 WEIGHT_LIMIT = 1.0e6
+
+
+def largest_training_value(steps: int) -> int:
+    """Return a bound on every value that occurs in `steps` local steps (section 9).
+
+    It holds for all weights up to WEIGHT_LIMIT, learning rates up to 1 and samples in [0, 1].
+    Whole numbers, because the result may be larger than any float64.
+    """
+    # One step makes the largest weight at most (N_IN + 2) times larger.
+    weight = int(WEIGHT_LIMIT) * (N_IN + 2) ** (steps - 1)
+    hidden = (N_IN + 1) * weight                      # a1 = max(W1 x + b1, 0)
+    output = N_HIDDEN * weight * hidden + weight      # z2 = W2 a1 + b2
+    return 2 * output                                 # z2 - max(z2) in the softmax
+
+
+# DS-15 for several steps: a larger limit must not be possible without noticing.
+assert largest_training_value(MAX_LOCAL_STEPS) < int(sys.float_info.max)
 
 # --- evidence record (section 12a)
 EVIDENCE_MAGIC = b"SECAGG-EV-v1"

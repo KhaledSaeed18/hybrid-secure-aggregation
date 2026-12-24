@@ -16,7 +16,7 @@ This is the technical reference for the code. Every module and test is checked a
 
 ## 2. Protocol constants
 
-All of these are fixed in the client code (`params.py`). **DS-1: no constant in this table, and no defence switch, may be set or changed by a message from the server.**
+All of these are fixed in the client code (`params.py`). **DS-1: no constant in this table, and no defence switch, may be set or changed by a message from the server.** The server does choose the learning rate and the number of local steps, through the round message, but only inside the limits that the client has built in (section 5).
 
 | Name | Value | Why |
 |---|---|---|
@@ -33,7 +33,7 @@ All of these are fixed in the client code (`params.py`). **DS-1: no constant in 
 | Scale `F` | 2^24 | Fixed-point precision about 6e-8 |
 | Clip `C` | 16.0 | Bound on every element of an update (section 8) |
 | Model | 784 inputs, 32 hidden units (ReLU), 10 outputs (softmax). `D = 25,450` parameters | The smallest network that shows the attack |
-| Training | 1 step, 1 sample, loss = cross-entropy | |
+| Training | 1 to `MAX_LOCAL_STEPS` = 10 local steps per round, 1 sample, loss = cross-entropy. The server's default is 1 step | One step is the smallest case that shows the attack. The limit is explained in section 9 |
 | Timeout | A client waits 10 s for each expected message, as one deadline for the whole frame. The server waits 10 s for each step, as one deadline for all clients together, which a message does not restart. Sending has the same limit. A client waits without limit for a round to begin, but once the first byte of a frame arrives the rest must follow within 10 s | If a message restarted the server's deadline, a client could hold up a round without end, and the clients that answered first would have given up already. Dropouts are not handled: a missing message stops the round, unless the extension of section 12b is on (it also has its own time limits) |
 
 The asymmetric parameters give about 128 bits of strength, which sets the strength of the protocol. AES-256 adds margin but does not raise it.
@@ -111,12 +111,13 @@ The round message is one byte string with a fixed layout:
 | inputs, hidden, outputs | 4 + 4 + 4 | must be 784, 32, 10 |
 | activation, loss | 1 + 1 | must be 1 (ReLU), 1 (softmax cross-entropy) |
 | learning rate | 8 (float64) | finite and `0 <= lr <= 1`. Zero is accepted on purpose (section 10) |
-| local steps, batch size | 4 + 4 | must be 1, 1 |
+| local steps | 4 | 1 to 10 (`MAX_LOCAL_STEPS`). Zero is refused, because a round without training has no use. The defences do not depend on this: a learning rate of zero has the same effect and is accepted |
+| batch size | 4 | must be 1 |
 | `W1`, `b1`, `W2`, `b2` | 8 × 25,450 (float64, row order) | every value finite and at most 10^6 in absolute value |
 
 - Total length is fixed (56 header bytes + 203,600 = 203,656 bytes). The parser rejects any other length, so there are no trailing or missing bytes.
 - **DS-6: the fingerprint is `h = SHA-256(the exact bytes received)`.** The client keeps that one byte string unchanged, hashes it, and parses the same bytes. It never re-encodes, and it never accepts a second round message in the same round (section 6).
-- **DS-15: whether a client aborts never depends on its private sample.** Every check a client makes uses only public data: the bytes it received and its constants. The limit of 10^6 on the weights exists for this rule. With weights that small and a sample in `[0, 1]`, every value in the training step is far below the largest float64, so the update is always finite and the non-finite check of section 8 can never fire because of the sample. Without the limit a server could choose weights that overflow for some samples and not for others, and learn one bit from which clients abort.
+- **DS-15: whether a client aborts never depends on its private sample.** Every check a client makes uses only public data: the bytes it received and its constants. The limits on the weights (10^6), the learning rate (1) and the local steps (10) exist for this rule. With them and a sample in `[0, 1]`, every value in all local steps is far below the largest float64 (the calculation is in section 9), so the update is always finite and the non-finite check of section 8 can never fire because of the sample. For the same reason a client does **not** check its weights between two local steps: they depend on its sample there, so an abort at that point would be the leak that this rule forbids. Without the limits a server could choose weights that overflow for some samples and not for others, and learn one bit from which clients abort.
 - **DS-7: everything that influences what a client computes is either inside the round message or a constant of section 2.** There is no other channel for settings. Binding only the weights could be bypassed by sending every client the same weights and a learning rate of zero to the non-targets.
 
 ## 6. One round, step by step
@@ -138,7 +139,7 @@ The server answers with `FINGERPRINT_LIST`. For each position `j` = 1..5 the cli
 
 *Why the position rule matters:* without it the server could send a client five copies of that client's own fingerprint. Every signature and value would match and the attack would pass with B on.
 
-**4. Training and masking.** The client computes its update, encodes it (section 8) and masks it (section 7). With defence A switched on, the mask keys depend on `h`. It sends `MASKED_UPDATE`.
+**4. Training and masking.** The client computes its update over all local steps (section 9), encodes it once (section 8) and masks it (section 7). With defence A switched on, the mask keys depend on `h`. It sends `MASKED_UPDATE`.
 
 **5. Aggregation.** The server adds the five masked updates modulo 2^32 and sends the raw sum in `RESULT`. If any update is missing the round stops, unless the extension of section 12b is on.
 
@@ -175,13 +176,17 @@ For client `i` and every other client `j`, with `lo = min(i,j)`, `hi = max(i,j)`
 
 ## 8. Number encoding and the overflow bound
 
-The update is `u = -learning_rate × gradient`, flattened in the order `W1, b1, W2, b2` (`D` float64 values).
+The update `u` is the change of the weights over all local steps (section 9), flattened in the order `W1, b1, W2, b2` (`D` float64 values). For one step it is `-learning_rate × gradient`.
 
 - Encode: if any value of `u` is not finite, abort. Otherwise `q = round_half_even(clip(u, -C, C) × F)` with `|q| <= C × F = 2^28`.
 - **DS-14: the only conversion path is float64, `rint`, `int64`, reduce modulo 2^32, `uint32`.** A direct cast from float to `uint32` turns negative values into 0.
 - Decode a sum `S` in `[0, 2^32)`: if `S >= 2^31` subtract 2^32; divide by `F`.
 
-**Bound.** Each client clips its own values, so the bound does not depend on what the server sends. For five clients `|sum of q| <= 5 × 2^28 = 1,342,177,280`, which is less than `2^31 = 2,147,483,648`. So the true sum always lies in the signed 32-bit range and decoding is exact. With these constants the limit is 7 clients; more clients need new constants.
+The update is clipped and rounded **once per round**, after the last local step. More steps therefore add no rounding error of their own, but they can make the update larger. If a value passes `C`, the client sends `C` instead and the protected training differs from the unprotected one at that position. That is a loss of accuracy, not of secrecy, and the sum is still exact.
+
+**Comparison with unprotected training.** Plain federated averaging uses the same number of local steps and does not clip. `run_training.py` checks every round alone: from the protected model before the round, one plain round must give the protected model after it, up to `0.5 / F` per weight (the largest rounding error of an average) and a tolerance of `10^-12` for the float64 rounding of the weights themselves, which is enough for weights up to a few thousand. This holds in every round without clipping, for any number of steps. The difference between the two final models is printed but is not the test, because two runs that start each round from slightly different weights drift apart, and faster with more steps. The script also prints the largest absolute value of an update next to `C`, so that clipping is visible; a round in which clipping changes the average by more than the bound fails the check. Both numbers are computed afterwards by the program that started the processes, from the sums and the built-in samples. No client writes or reports its update for this.
+
+**Bound.** Each client clips its own values, so the bound depends neither on what the server sends nor on the number of local steps. For five clients `|sum of q| <= 5 × 2^28 = 1,342,177,280`, which is less than `2^31 = 2,147,483,648`. So the true sum always lies in the signed 32-bit range and decoding is exact. With these constants the limit is 7 clients; more clients need new constants.
 
 Scaling by a power of two and rounding are exact in float64. The gradient itself comes from floating-point matrix products, so it is only guaranteed identical when the same code computes it. The numeric check therefore compares the sum with the encoded vectors `q_i` **that the clients actually used**, read through a test-only hook. That comparison is an **exact integer equality**.
 
@@ -191,7 +196,20 @@ Scaling by a power of two and rounding are exact in float64. The gradient itself
 
 Gradient: `d2 = p - onehot(label)`; `gW2 = d2·a1ᵀ`; `gb2 = d2`; `d1 = (W2ᵀ·d2)` where `z1 > 0` and 0 elsewhere; `gW1 = d1·xᵀ`; `gb1 = d1`. The ReLU derivative at exactly 0 is defined as 0.
 
-Written by hand in NumPy with float64. A test compares the gradient with finite differences. Each client holds one sample: a 28×28 image of a digit with values in `[0, 1]`, and its label. The built-in samples are drawn from a small bitmap font (`data.py`), so the project needs no download.
+**Local steps.** The round message gives the number of local steps `S`. The client repeats the gradient step on its own sample, and every step starts from the weights that the step before has left:
+
+```
+u = -lr × gradient(w)                         first step
+u = u + (-lr × gradient(w + u))               each further step, S - 1 times
+```
+
+`w` is the vector of the weights in the round message, and `u` at the end is the change of the weights over all steps. The server adds the average of the five updates to its model, as with one step (federated averaging). All clients of a round do the same number of steps.
+
+- **One step gives exactly the bytes of the plain formula `-lr × gradient(w)`.** `u` is added up directly and not computed as `new weights - old weights`, because `(w + a) - w` is not always exactly `a` in float64. With `S = 1` the second line never runs. The round message does not change either: the field was there already, with the value 1.
+- **Why there is a limit, and why 10.** The server chooses `S`. Without a limit it could ask for 2^32 - 1 steps and keep a client busy for hours, far beyond the time limits of section 2, and DS-15 could not be shown. Ten is enough to see the effect of several steps, and it leaves a very wide margin in the following calculation.
+- **Every value stays finite (DS-15).** Let `M` be the largest absolute value of a weight before a step, with `M >= 10^6`. The sample is in `[0, 1]`, `lr <= 1`, and the absolute values of `d2 = p - onehot(label)` add up to at most 2. So `a1 <= 784M + M = 785M`, and no element of the gradient is above `785M`. One step therefore gives weights of at most `786M`. Before the tenth step this is `786^9 × 10^6`, about `10^32`. The largest value inside a step is in `z2`, at most `32 × M × 785M + M`, or twice that in the difference `z2 - max(z2)` of the softmax, which is then about `10^69`. The largest float64 is about `10^308`. By this calculation up to 51 steps would be safe. `params.py` holds the calculation as a function, `largest_training_value`, and checks the limit with it when it is loaded, next to the overflow bound of section 8, so nobody can raise a limit without noticing. A test with large weights alone would not show this, because real updates stay far below the worst case.
+
+The gradient is written by hand in NumPy with float64, and a test compares it with finite differences. Each client holds one sample: a 28×28 image of a digit with values in `[0, 1]`, and its label, so the batch size is 1 and every local step uses the same sample. The built-in samples are drawn from a small bitmap font (`data.py`), so the project needs no download.
 
 ## 10. The attack (gradient suppression)
 
@@ -203,11 +221,20 @@ Written by hand in NumPy with float64. A test compares the gradient with finite 
 
 With the recovered update the server can rebuild the target's image: for a hidden unit `k` with non-zero `gb1[k]`, the input is `gW1[k, :] / gb1[k]`, because `gW1 = d1·xᵀ` and `gb1 = d1` (section 9). `reconstruct_input` does this.
 
-Second variant, used to test DS-7: the same weights to everyone, with the learning rate set to 0 for the non-targets. Their whole update is then zero, so the sum equals the target's update at **all** `D` positions.
+**With several local steps** both facts still hold, for these reasons:
+
+- *The other clients stay silent in every step.* Their first step leaves `W1 = 0` and `b1 = -1` unchanged, because those gradients are exactly zero. Only `b2` moves, and `b2` has no influence on `z1`. So the hidden layer is off in the next step as well, and so on.
+- *The image can still be rebuilt.* The client has one sample, so step `s` adds `-lr × d1_s · xᵀ` to `W1` and `-lr × d1_s` to `b1`, with the same `x` each time. The quotient of the two sums is `x` again, for every hidden unit whose sum in `b1` is not zero. The server does not even need to know the number of steps. Two things limit this: the rounding of section 8, and clipping, which changes divisor and dividend by different factors. Neither shows in the built-in digits: their pixels are only 0 and 1, where the quotient is exact in both cases. The effect is therefore measured with a grey image as well.
+
+This depends on the batch size of 1. With several samples per client the quotient would in general be a mixture of images. That would make this simple calculation harder; it is not a defence.
+
+Second variant, used to test DS-7: the same weights to everyone, with the learning rate set to 0 for the non-targets. Their whole update is then zero, so the sum equals the target's update at **all** `D` positions. This is also true for several local steps.
+
+**The number of local steps can be the only difference between the clients, and that is enough for an attack.** The server sends everyone the same weights, `W1 = 0`, `b1 = 1`, `W2 = 0` and `b2 = 0`, and the same learning rate, but asks the target for two or more steps and the others for one. In the first step `W2 = 0` gives `d1 = 0`, so nobody's `W1` and `b1` move; only `W2` and `b2` do. From the second step on `W2` is no longer zero, so the target's `W1` and `b1` change, and nobody else gets that far. The sum at the positions of `W1` and `b1` is then the target's update, exactly, and with the usual learning rate of 0.1 the image can be rebuilt as above. (With a rate of 1 the first step already fits the sample, and what follows rounds to zero.) This is a second example of what DS-7 is for: weights and learning rate can be identical, and the clients have still not trained on the same terms. Both defences react as they do to different weights, because the number is one of the bytes behind `h` (DS-6, DS-7): with A the masks between clients with different numbers do not cancel, with B every client aborts.
 
 ## 11. Defences and expected outcomes
 
-The table is the acceptance test of the project. In every row all five clients use the same switches.
+The table is the acceptance test of the project. In every row all five clients use the same switches, and dropout recovery is off (section 12b says what changes with it).
 
 | Server | A | B | Expected result |
 |---|---|---|---|
@@ -218,6 +245,11 @@ The table is the acceptance test of the project. In every row all five clients u
 | Suppression attack | on | on | Same as the row above, because B acts first |
 | Learning-rate variant | off | off | Sum equals the target's update at all positions |
 | Learning-rate variant | on / off | off / on | As the two single-defence rows above |
+| Step-number attack (section 10): one step for the others, two or more for the target | off | off | Sum equals the target's update at the positions of `W1` and `b1`, exactly. The attack works |
+| Step-number attack | **on** | off | All clients upload. The sum is not the true sum and does not equal the target's update. No client notices |
+| Step-number attack | off | **on** | Every client aborts before uploading |
+
+Every row holds for each allowed number of local steps; in the step-number attack this means 2 to 10 for the target. In the suppression attack and the learning-rate variant all clients receive the same number of steps, so that the attack differs from an honest round in one thing only. The scenarios of the demonstration use one step unless `--local-steps` gives another number; the web site shows rounds with one step. The step-number attack has no scenario: it shows the same thing as the learning-rate variant, a changed setting. The tests run it with a small server class of their own.
 
 The single-defence rows are tested separately, since with both on B hides any fault in A.
 
@@ -455,6 +487,7 @@ tests/          one test file per module, plus test_rounds.py for section 11,
                 test_fuzz.py, seeded random and mutated bytes against every parser
                 and both state machines (the never-raise contract);
                 test_net_hostile.py, a hostile byte stream against the socket framing;
+                test_local_steps.py for several local steps, in all parts together;
                 test_properties.py, randomized correctness of the crypto core
 ```
 
@@ -473,6 +506,8 @@ Invalid and adversarial inputs, each expected to end in a clean abort or error. 
 | Key file | wrong password; one changed byte in each field; file loaded as another client; low iteration count; key that does not match the roster |
 | Key agreement | forged signature; signature by a key not in the roster; advert from another round; public value 0, 1, `p-1`, `p`, each validly signed; duplicated entry; entries in the wrong order; own entry changed |
 | Round message | wrong length; wrong magic; wrong round; changed participant list; non-finite weight; a weight above the limit; learning rate out of range; weights at the limit give a finite update for every sample; changing any single field changes `h` |
+| Local steps | a one-step round message has the bytes and the fingerprint recorded before the extension, and a one-step update the bytes of `-lr × gradient(w)`; several steps equal a reference loop written in the test, exactly after encoding, and **differ from one step**; the encoded update that a client uploads in a real round equals that loop, so a client that ignores the number fails; the same for the plain round; in each of the four places that check the limit (`parse`, `run_server.py`, `run_scenario`, `run_training`) 1 and 10 are accepted and 0 and 11 refused, and `parse` refuses 2^32 - 1; `largest_training_value` is below the largest float64 for 51 steps and above it for 52; suppressed clients stay at exactly zero over all steps; all five messages of both attacks carry the chosen number; every row of section 11 with several steps, and all scenarios of the demonstration with 10, which includes signed messages and recovery; the step-number attack rebuilds the image at learning rate 0.1 with both defences off, is stopped by each defence alone, and leaves evidence with signed messages; an exact sum when values are clipped; the image of a grey sample with and without clipping; the option reaches the clients: the update that a client process writes after `run_server.py --local-steps` equals the reference loop, and the command line that `run_scenario` and `run_training` give the server, and the value that the two scripts pass on, are checked |
+| Comparison of trainings | `check_rounds` passes an honest run with 1 and with 10 steps, and a list with fewer than two models; it fails if one client does one step less, if it is given another number of steps than the clients used, if only a middle round is wrong, and if a round is clipped (the largest update is then above `C`); `run_training.py` returns 1 if the check fails, and if a round is missing although the check passes, and 0 for a large difference of the final models if every round passes |
 | Defence B | missing fingerprint; different `h` and different `T`, each validly signed; five copies of the client's own entry; one entry replaced by a copy of another; fingerprint replayed from an earlier round; forged signature |
 | State machine | second `ROUND_MSG` after the fingerprint step; duplicate and early messages; `ROUND_START` in the middle of a round; repeated round number; timeout |
 | Masks | pair masks cancel; a different round, pair or fingerprint gives a different key; mixed defence switches do not cancel |

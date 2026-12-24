@@ -38,7 +38,7 @@ REGIONS = [MAGIC_AT, ROUND_AT, COUNT_AT, IDS_AT, INPUTS_AT, HIDDEN_AT, OUTPUTS_A
            B2_AT, TOTAL]
 
 
-def make_message(round_no=ROUND, learning_rate=RATE):
+def make_message(round_no=ROUND, learning_rate=RATE, local_steps=1):
     """A valid message with random weights from a fixed seed."""
     rng = np.random.default_rng(5)
     return RoundMessage(
@@ -48,6 +48,7 @@ def make_message(round_no=ROUND, learning_rate=RATE):
         b1=rng.standard_normal(32),
         W2=rng.standard_normal((10, 32)),
         b2=rng.standard_normal(10),
+        local_steps=local_steps,
     )
 
 
@@ -59,7 +60,7 @@ def bytes_by_hand(msg):
     out += struct.pack(">III", 784, 32, 10)
     out += struct.pack(">BB", 1, 1)
     out += struct.pack(">d", msg.learning_rate)
-    out += struct.pack(">II", 1, 1)
+    out += struct.pack(">II", msg.local_steps, 1)
     for array in (msg.W1, msg.b1, msg.W2, msg.b2):
         out += array.astype(">f8").tobytes(order="C")
     return out
@@ -152,7 +153,7 @@ def test_encode_rejects_a_round_number_out_of_range(round_no):
 def test_encode_rejects_a_wrong_shape_or_dtype(name, bad):
     """Section 5: the four arrays have fixed shapes and are float64."""
     msg = make_message()
-    names = ("round_no", "learning_rate", "W1", "b1", "W2", "b2")
+    names = ("round_no", "learning_rate", "W1", "b1", "W2", "b2", "local_steps")
     fields = {key: getattr(msg, key) for key in names}
     fields[name] = bad
     with pytest.raises(ValueError):
@@ -240,11 +241,58 @@ def test_a_learning_rate_at_either_end_of_the_range_is_accepted(rate):
     assert parse(patched(RATE_AT, struct.pack(">d", rate)), ROUND).learning_rate == rate
 
 
-@pytest.mark.parametrize("offset", [STEPS_AT, BATCH_AT])
 @pytest.mark.parametrize("value", [0, 2, 2**32 - 1])
-def test_wrong_local_steps_or_batch_size_are_rejected(offset, value):
-    """Section 5: one local step and a batch of one."""
-    assert_rejected(patched(offset, struct.pack(">I", value)))
+def test_a_wrong_batch_size_is_rejected(value):
+    """Section 5: a batch of one."""
+    assert_rejected(patched(BATCH_AT, struct.pack(">I", value)))
+
+
+@pytest.mark.parametrize("value", [0, 11, 2**32 - 1])
+def test_a_number_of_local_steps_outside_the_limits_is_rejected(value):
+    """DS-1 and section 5: the server chooses the number, but only from 1 to 10."""
+    assert_rejected(patched(STEPS_AT, struct.pack(">I", value)))
+
+
+@pytest.mark.parametrize("value", [1, 2, 10])
+def test_a_number_of_local_steps_inside_the_limits_is_returned(value):
+    """Section 5: 1 to 10. Both ends are accepted."""
+    assert parse(patched(STEPS_AT, struct.pack(">I", value)), ROUND).local_steps == value
+
+
+@pytest.mark.parametrize("value", [0, 1, 11, 2**32 - 1])
+def test_encode_writes_any_unsigned_number_of_local_steps(value):
+    """Interfaces, local steps: a malicious server may send anything."""
+    msg = make_message(local_steps=value)
+    assert encode(msg) == bytes_by_hand(msg)
+
+
+@pytest.mark.parametrize("value", [-1, 2**32, 2.0, None])
+def test_encode_refuses_a_number_of_local_steps_that_does_not_fit(value):
+    """Interfaces, local steps: a ValueError, not an error of the struct module."""
+    with pytest.raises(ValueError):
+        encode(make_message(local_steps=value))
+
+
+def test_a_message_without_the_number_of_local_steps_cannot_be_built():
+    """Interfaces, local steps: the field has no default, so it cannot be forgotten."""
+    fields = {f.name: getattr(make_message(), f.name) for f in dataclasses.fields(RoundMessage)}
+    del fields["local_steps"]
+    with pytest.raises(TypeError):
+        RoundMessage(**fields)
+
+
+def test_a_message_with_one_local_step_has_the_recorded_fingerprint():
+    """Section 9: these bytes were recorded before a client could do several steps."""
+    arrays, start = [], 0
+    for shape in [(32, 784), (32,), (10, 32), (10,)]:
+        size = int(np.prod(shape))
+        values = (np.arange(start, start + size) % 1000 - 500) / 256.0  # exact in float64
+        arrays.append(values.reshape(shape))
+        start += size
+    message = encode(RoundMessage(7, 0.1, *arrays, local_steps=1))
+    assert fingerprint(message).hex() == (
+        "b8d4850e882e2801aecf6e684387cd9afc478578a078b7c9919a7c9bf4109097"
+    )
 
 
 @pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])

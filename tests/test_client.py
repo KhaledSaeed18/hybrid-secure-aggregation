@@ -60,9 +60,10 @@ def sample_of(client_id):
     return np.random.default_rng(100 + client_id).random(784), client_id
 
 
-def message_bytes(round_no=ROUND, rate=RATE, weights=None):
+def message_bytes(round_no=ROUND, rate=RATE, weights=None, local_steps=1):
     """An encoded round message."""
-    return encode(RoundMessage(round_no, rate, *(weights or init_weights(1))))
+    return encode(RoundMessage(
+        round_no, rate, *(weights or init_weights(1)), local_steps=local_steps))
 
 
 def sha256(data):
@@ -95,7 +96,8 @@ def hash_of_keys(round_no, pubs):
 def expected_q(message, round_no, sample):
     """The encoded update of section 8 for a round message and a sample."""
     m = parse(message, round_no)
-    return encode_update(compute_update(m.W1, m.b1, m.W2, m.b2, m.learning_rate, *sample))
+    return encode_update(compute_update(
+        m.W1, m.b1, m.W2, m.b2, m.learning_rate, *sample, local_steps=m.local_steps))
 
 
 def expected_mask(secret, round_no, i, j, h):

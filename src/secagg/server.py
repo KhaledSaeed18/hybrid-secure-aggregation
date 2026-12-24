@@ -18,7 +18,7 @@ from secagg.evidence import SIGNED_FINGERPRINT_BYTES, sign_model
 from secagg.fingerprints import FINGERPRINT_BYTES
 from secagg.kex import ADVERT_BYTES, advert_public_value, key_list_hash
 from secagg.model import unflatten
-from secagg.params import CLIENT_IDS, D, SERVER_ID, THRESHOLD
+from secagg.params import CLIENT_IDS, D, DEFAULT_LOCAL_STEPS, SERVER_ID, THRESHOLD
 from secagg.recovery import (
     ADVERT2_BYTES,
     FLAGS_BYTES,
@@ -93,6 +93,7 @@ class Server:
         signing_key=None,
         recovery=False,
         expect_defence_a=True,
+        local_steps=DEFAULT_LOCAL_STEPS,
     ):
         """Take the starting model (W1, b1, W2, b2) and the learning rate.
 
@@ -103,12 +104,16 @@ class Server:
         With recovery, a round can finish without up to two clients (section 12b). Only then
         does the server derive mask keys itself, so only then does it need to know whether the
         clients bind them to the round message: expect_defence_a.
+
+        local_steps is how often each client repeats the training step in a round (section 9).
+        Clients refuse a number above their own limit.
         """
         self.weights = tuple(array.copy() for array in weights)
         self.learning_rate = learning_rate
+        self.local_steps = local_steps
         # Encode once now: weights of a wrong shape or type must fail here with a
         # ValueError and not later inside handle, which never raises.
-        encode(RoundMessage(0, learning_rate, *self.weights))
+        encode(self._honest_message(0))
         # Checked now for the same reason.
         if signing_key is not None and not isinstance(signing_key, rsa.RSAPrivateKey):
             raise ValueError("the signing key must be an RSA private key")
@@ -143,7 +148,12 @@ class Server:
 
     def round_message_for(self, client_id: int) -> bytes:
         """Return the round message for one client. An honest server ignores the id."""
-        return encode(RoundMessage(self.round_no, self.learning_rate, *self.weights))
+        return encode(self._honest_message(self.round_no))
+
+    def _honest_message(self, round_no: int) -> RoundMessage:
+        return RoundMessage(
+            round_no, self.learning_rate, *self.weights, local_steps=self.local_steps
+        )
 
     def handle(self, client_id: int, msg_type: MsgType, body: bytes) -> PerClient:
         """Process one message from a client and return the messages to send.
@@ -220,7 +230,7 @@ class Server:
     def apply_result(self) -> None:
         """Add the average of the updates in the sum to the weights."""
         step = unflatten(self.decoded_sum() / len(self.survivors))
-        # An update is already -learning_rate * gradient (section 8), so it is added.
+        # An update is already the change of the weights (section 9), so it is added.
         self.weights = tuple(old + change for old, change in zip(self.weights, step))
 
     def _expected_message(self) -> tuple[MsgType, int]:

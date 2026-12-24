@@ -133,8 +133,10 @@ client received.
   its position over bytes the client rebuilds itself. A mismatch means nobody uploads.
 
 The fingerprint covers the whole round message, so the learning-rate-0 variant of the attack
-(same weights, different training settings) is caught too. **Tests.** `test_fingerprints.py`,
-`test_rounds.py` (the acceptance table), `test_masks.py`.
+(same weights, different training settings) is caught too. So is a server whose messages
+differ only in the number of local steps: with a suitable model that alone would isolate one
+client (design section 10). **Tests.** `test_fingerprints.py`, `test_rounds.py` (the
+acceptance table), `test_masks.py`, `test_local_steps.py`.
 
 ### I3. Agreement on the key list
 
@@ -200,6 +202,8 @@ The protocol does **not** provide these, by design:
 - **Everything else that touches a secret runs in the library or on whole arrays:** the
   Diffie-Hellman exchange, HKDF and AES in the `cryptography` library, the training step and
   the masking in NumPy. Their timing was not measured either; this rests on assumption 5.
+  The server chooses how many local steps a client does, so it can make the training up to
+  ten times longer, but not more: the limit is built into the client (design section 9).
 - **Memory.** Python cannot reliably erase a password or a secret from memory; the code drops
   its references on abort and at the end of a round, but a copy may linger. A production
   build would use a language with explicit zeroing.
@@ -221,7 +225,7 @@ The protocol does **not** provide these, by design:
 7. **Timing side channels were not measured,** and the secret sharing is not constant-time
    (section 6).
 8. **A review by reading only** covered the round, server and network code; the basic modules
-   had a review with deliberate code changes. All of it is under automated tests (2,702).
+   had a review with deliberate code changes. All of it is under automated tests (2,869).
 
 ## 8. Primitive strengths
 
