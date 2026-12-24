@@ -143,7 +143,7 @@
     <section>
       <h2>What it does not protect against</h2>
       <ul>
-        <li>The defences stop two forms of one attack. Their authors call them heuristic, and this project claims no more.</li>
+        <li>The defences stop three forms of one attack: a rigged model, a changed learning rate, or a changed number of training steps. Their authors call them heuristic, and this project claims no more.</li>
         <li>A server that sends the same malicious model to every client is not noticed. Nor is one that announces a false sum.</li>
         <li>The sum itself says something about the values in it, and five clients are a small crowd.</li>
         <li>With recovery from lost clients switched on, a server can <a href="simulation.html#scenario=recovery-difference&amp;target=3">learn one update from two rounds</a>. That is why it is off unless asked for.</li>
