@@ -7,7 +7,11 @@ are in [design-spec.md](design-spec.md) and the exact interfaces in
 
 The system is a pairwise-masking secure aggregation protocol: one server and 3 to 7
 clients (five by default), one process each, over TCP. The server learns the sum of the
-clients' model updates and, from one round and with defence A or B on, no single update. A malicious server is the adversary.
+clients' model updates and, from one round and with defence A or B on, no single update, unless the
+server rigs the model. A server that sends everyone the same rigged model still receives only the
+correct sum, but it can make that sum reveal the image, the label and so the whole update of every
+client that is alone in a bin of the model (design section 12d; section 5 and item 9 of
+section 7). A malicious server is the adversary.
 
 ## 1. Threat model
 
@@ -63,13 +67,18 @@ random (assumption 4).
 **How large the crowd is.** The clients set their number, never the server. Without
 recovery every sum covers all of them; with recovery the server may shrink it to the
 threshold `t` (3 for four or five clients, 4 for six or seven). So at least three updates are
-in every sum of **one round**, and this hides an update only with defence A or B on: with
+in every sum of **one round**, and this hides an update only with defence A or B on and only if
+the model is not rigged (design section 12d): with
 both off, the attack of section 10 of the design isolates one update for every number. With three clients an update hides among two others only.
 
 **What breaks it.** If every other client gave the server its pairwise mask with the target,
 the target would be exposed; with fewer, the server learns the sum of the honest clients'
 updates. This is the honest-client assumption (assumption 1). The sum itself still reveals
 information about the inputs. That is inherent to aggregation, not a break (section 7, item 3).
+A server that sends every client the same rigged model uses exactly this: it still receives no
+more than the sum, but it chooses the model so that the sum holds single images. From an image
+the server also obtains the label and can recompute that client's whole update, bit for bit. The
+defences cannot see it (design section 12d, scenario `same-model`).
 
 **Tests.** `test_properties.py` (the masks cancel for any updates and keys; one differing
 fingerprint breaks the sum); `test_rounds.py`, `test_net.py` (whole rounds, exact sums);
@@ -199,8 +208,11 @@ The protocol does **not** provide these, by design:
   reveal single updates (C2).
 
 - **No defence against the same malicious model sent to everyone.** Both defences compare
-  messages; with one model there is nothing to compare. (Example: Fowl et al., *Robbing the
-  Fed*, ICLR 2022.)
+  messages; with one model there is nothing to compare. The scenario `same-model` shows it
+  (design section 12d, after Fowl et al., *Robbing the Fed*, ICLR 2022): with both defences on,
+  every client uploads, the sum is correct, and the server rebuilds the image of every client
+  that is alone in a bin of the rigged model (three of five with the published
+  seed). No client notices and no evidence is written.
 - **No availability guarantee.** The server can stop a round or return a false sum. Dropout
   recovery tolerates a few lost clients after the fingerprint step (one of four, two of five
   or six, three of seven); it does not make the server cooperate.
@@ -251,7 +263,10 @@ The protocol does **not** provide these, by design:
 7. **Timing side channels were not measured,** and the secret sharing is not constant-time
    (section 6).
 8. **A review by reading only** covered the round, server and network code; the basic modules
-   had a review with deliberate code changes. All of it is under automated tests (3,645).
+   had a review with deliberate code changes. All of it is under automated tests (3,750).
+9. **The same rigged model for everyone** passes both defences and makes the correct sum reveal
+   the image, the label and the whole update of each client alone in a bin of the model: three
+   of five with the published seed (design section 12d). Nothing in this design detects it.
 
 ## 8. Primitive strengths
 

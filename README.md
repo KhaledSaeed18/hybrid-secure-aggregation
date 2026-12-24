@@ -3,7 +3,7 @@
 # Hybrid Secure Aggregation for Federated Learning with a Guard Against Model Inconsistency
 
 [![Web site](https://img.shields.io/website?url=https%3A%2F%2Fsecagg.khaledsaeed.tech&label=web%20site&up_message=online&down_message=offline&style=flat-square&labelColor=041E13&up_color=2F7550)](https://secagg.khaledsaeed.tech/)
-[![Tests: 3,645](https://img.shields.io/badge/tests-3%2C645-2F7550?style=flat-square&labelColor=041E13)](#run-the-tests)
+[![Tests: 3,750](https://img.shields.io/badge/tests-3%2C750-2F7550?style=flat-square&labelColor=041E13)](#run-the-tests)
 [![Python 3.15](https://img.shields.io/badge/python-3.15-2F7550?style=flat-square&labelColor=041E13&logo=python&logoColor=9FDDB8)](#install)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-2F7550?style=flat-square&labelColor=041E13)](LICENSE)
 [![Paper: arXiv 2111.07380](https://img.shields.io/badge/paper-arXiv%3A2111.07380-2F7550?style=flat-square&labelColor=041E13)](https://arxiv.org/abs/2111.07380)
@@ -48,7 +48,7 @@ An attacked round with defence B: the server sends different round messages, the
 
 ## What it does not protect against
 
-The defences mitigate model inconsistency only. The authors of the paper call them heuristic and say they do not stop all attacks; this project claims the same. The system does not protect against a server that sends the same malicious model to every client, returns a false sum, or stops the protocol, or against what the sum itself reveals. A round stops if any client is missing, unless dropout recovery is switched on.
+The defences mitigate model inconsistency only. The authors of the paper call them heuristic and say they do not stop all attacks; this project claims the same. The system does not protect against a server that sends the same malicious model to every client (the scenario `same-model` shows this), returns a false sum, or stops the protocol, or against what the sum itself reveals. A round stops if any client is missing, unless dropout recovery is switched on.
 
 ## Install
 
@@ -107,7 +107,7 @@ Add `--attack suppression --target 1` to the server for an attacked round, and `
 
 ## The web site and its simulation
 
-**[secagg.khaledsaeed.tech](https://secagg.khaledsaeed.tech/)** explains the project and has a simulation of all 18 scenarios. It shows recordings of real rounds, made with the code of this repository. This starts the same site on your own computer, where every round is new:
+**[secagg.khaledsaeed.tech](https://secagg.khaledsaeed.tech/)** explains the project and has a simulation of all 19 scenarios. It shows recordings of real rounds, made with the code of this repository. This starts the same site on your own computer, where every round is new:
 
 ```bash
 .venv/bin/python scripts/run_web.py --open
@@ -180,6 +180,16 @@ Each client can do several training steps on its image before it uploads, up to 
 
 The server chooses the number and sends it in the round message, and a client refuses more than 10. `run_demo.py` and `run_server.py` have the same option. The attack works with any number of steps, and so does each defence. The number is part of the fingerprint, because a server that gives clients different numbers can isolate one of them with this difference alone. More steps make the models of the two trainings drift apart a little faster over many rounds (6 × 10^-6 after 20 rounds with 10 steps). A high learning rate can push values above the limit of the encoding, 16. They are then clipped, and the script reports the round as different.
 
+## A limit of both defences: the same model for everyone
+
+Both defences compare what the clients received. A server that sends every client the same rigged model leaves nothing to compare, and the scenario `same-model` shows what it can still do:
+
+```bash
+.venv/bin/python scripts/run_demo.py --scenario same-model --target 2
+```
+
+The rigged model sorts the clients into bins by one number computed from their image, a random projection. In the correct sum, the difference of two neighbouring rows of the first layer then holds only the clients of one bin, and a client that is alone in its bin gives away its image exactly, and with it its label and its whole update. With five clients and the published seed, clients 3 and 5 share a bin, so the server rebuilds the images of clients 1, 2 and 4; with seven clients five of them. Every client uploads, the sum is the true sum, and no evidence is written. The script prints `limit shown`. The idea is the "imprint" layer of Fowl et al., *Robbing the Fed* (ICLR 2022), applied to a sum over clients. Details: [design section 12d](docs/design-spec.md).
+
 ## Three to seven clients
 
 Five clients is the default. `setup_keys.py --clients N` makes a set-up for 3 to 7 clients, and every other script takes the number from the list of public keys that it writes, `roster.json`. Nothing that the server sends can change it: a client compares every list and the round message with its own roster, and aborts if the number differs.
@@ -206,7 +216,7 @@ Eight clients could reach a sum of exactly 2^31, which would decode wrongly. Wit
 
 ```
 src/secagg/    the protocol code
-tests/         3,645 tests, about one file per module, plus fuzz, hostile-peer and property suites
+tests/         3,750 tests, about one file per module, plus fuzz, hostile-peer and property suites
 scripts/       key setup, the server, the client, the demonstration, training,
                the evidence check, the round view, the web site
 docs/          the protocol design, the security properties, the module interfaces,

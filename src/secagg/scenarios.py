@@ -1,8 +1,8 @@
-"""The scenarios of the demonstration as data (design specification, sections 11 to 12b)."""
+"""The scenarios of the demonstration as data (design specification, sections 11 to 12d)."""
 
 from dataclasses import dataclass
 
-from secagg.attack import DIFFERENCE
+from secagg.attack import DIFFERENCE, SAME_MODEL
 from secagg.cohort import Cohort
 from secagg.params import MAX_CLIENTS, MIN_CLIENTS
 
@@ -17,7 +17,7 @@ class Scenario:
     """The settings of one row of the table in section 11."""
 
     title: str
-    attack: str | None  # None, "suppression", "learning_rate" or "difference"
+    attack: str | None  # None, "suppression", "learning_rate", "difference" or "same_model"
     defence_a: bool
     defence_b: bool
     signed: bool = False  # signed round messages and evidence (section 12a)
@@ -98,5 +98,8 @@ SCENARIOS = {
     "recovery-difference": Scenario(
         "A limit of recovery: the difference of two sums", DIFFERENCE, True, True,
         recovery=True, sizes=RECOVERY_SIZES,
+    ),
+    "same-model": Scenario(
+        "Same rigged model for everyone, both defences", SAME_MODEL, True, True
     ),
 }

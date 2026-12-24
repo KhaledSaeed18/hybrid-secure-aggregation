@@ -87,6 +87,8 @@ function facts() {
     ["Uploads received", result.uploads, String],
     ["Sum is the true sum", result.sum_equals_true_sum, yesNo],
     [`Update of client ${round.target} found`, result.sum_equals_target_update, yesNo],
+    ["Images rebuilt", result.images_rebuilt,
+      (value) => `${value.length} of ${round.clients.length}`],
     ["Largest pixel error", result.reconstruction_error, (value) => value.toFixed(3)],
     ["Evidence records", result.evidence_records, String],
     ["As the design predicts", result.as_expected, yesNo],

@@ -526,6 +526,6 @@ def test_every_scenario_ends_as_expected_with_ten_steps(monkeypatch, name):
     outcome = playback.outcome
     survivors = outcome.survivors if SCENARIOS[name].recovery else None
     result = compare(name, 2, len(outcome.uploads), survivors, playback.sums, playback.updates,
-                     FIVE)
+                     FIVE, local_steps=10)
     result.evidence_records = playback.evidence
     assert as_expected(result, 2)

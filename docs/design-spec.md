@@ -11,7 +11,7 @@ This is the technical reference for the code. Every module and test is checked a
   - Confidentiality of each client's update against the server.
   - Authentication of clients to each other.
   - Agreement on the round message, in this exact form: **with defence B on, if any client uploads, then all `n` clients of its roster signed the same fingerprint `h` and the same key-list hash `T` for that round.** Defence A alone gives no agreement; it only keeps the sum hidden when clients disagree.
-- **Not goals:** no protection against a server that sends the same malicious model to everyone, returns a false sum, or stops the protocol. No protection against what the sum itself reveals, or against comparing the sums of several rounds or runs. No dropout handling (a missing client ends the round, unless the extension of section 12b is on). No non-repudiation.
+- **Not goals:** no protection against a server that sends the same malicious model to everyone (section 12d shows this limit), returns a false sum, or stops the protocol. No protection against what the sum itself reveals, or against comparing the sums of several rounds or runs. No dropout handling (a missing client ends the round, unless the extension of section 12b is on). No non-repudiation.
 - **Limit of the demonstration:** processes of one user on one laptop only simulate separate machines. A real server could not read a client's disk; here the separation is by convention.
 
 ## 2. Protocol constants
@@ -307,8 +307,9 @@ The table is the acceptance test of the project. In every row all clients use th
 | Step-number attack (section 10): one step for the others, two or more for the target | off | off | Sum equals the target's update at the positions of `W1` and `b1`, exactly. The attack works |
 | Step-number attack | **on** | off | All clients upload. The sum is not the true sum and does not equal the target's update. No client notices |
 | Step-number attack | off | **on** | Every client aborts before uploading |
+| Same rigged model for everyone (section 12d) | **on** | **on** | Every client uploads, the sum equals the true sum, and the server rebuilds the images of the clients that are alone in a bin. **Neither defence notices: a stated limit** (images: with one local step) |
 
-Every row holds for each allowed number of local steps; in the step-number attack this means 2 to 10 for the target. In the suppression attack and the learning-rate variant all clients receive the same number of steps, so that the attack differs from an honest round in one thing only. The scenarios of the demonstration use one step unless `--local-steps` gives another number; the web site shows rounds with one step. The step-number attack has no scenario: it shows the same thing as the learning-rate variant, a changed setting. The tests run it with a small server class of their own.
+Every row holds for each allowed number of local steps, except the images of the last row (section 12d); in the step-number attack this means 2 to 10 for the target. In the suppression attack and the learning-rate variant all clients receive the same number of steps, so that the attack differs from an honest round in one thing only. The scenarios of the demonstration use one step unless `--local-steps` gives another number; the web site shows rounds with one step. The step-number attack has no scenario: it shows the same thing as the learning-rate variant, a changed setting. The tests run it with a small server class of their own.
 
 The single-defence rows are tested separately, since with both on B hides any fault in A.
 
@@ -507,7 +508,7 @@ The site has two pages. The first one explains the project. The second one is th
 
 **DS-27: the public site is a recording.** It consists of plain files, and no program of this project runs behind it. So there is nothing on it to attack that could reach a key, and nothing that a visitor sends is processed.
 
-- `build_site.py` runs every scenario once for every possible target (62 rounds), with keys made in memory and forgotten at the end, and writes each answer to a file. The pages ask for the same names in both places, so the pages and their scripts are identical.
+- `build_site.py` runs every scenario once for every possible target (67 rounds), with keys made in memory and forgotten at the end, and writes each answer to a file. The pages ask for the same names in both places, so the pages and their scripts are identical.
 - It writes no site if one of the rounds does not end as the design predicts.
 - The simulation says that the rounds are recordings, and from which day. A visitor who wants new rounds runs the program.
 - The site is built from the public repository after every change of its main branch, so it always shows the present code.
@@ -516,6 +517,48 @@ The site has two pages. The first one explains the project. The second one is th
 **How the simulation is built.** Small script files without a framework: `dom.js` (helpers), `rounds.js` (asks for rounds), `round.js` (one round and how far the reader has come), `stage.js` (the picture) and `simulation.js` (controls and words). The first page has its own `home.js` and uses the same picture. The picture is always computed from the round and the position alone, so every step can be reached from every other one, forwards and backwards. Movements only decorate a step: stopping one, or switching movement off in the system settings, never changes what is shown in the end. While the controls name another scenario than the picture, the picture is dimmed and locked. The icons are copies from the open-source set Lucide, stored in `icons.svg` with their licence beside them. The typeface is a file of the site as well. The logo, the colours and their meaning are described in [docs/brand/README.md](brand/README.md).
 
 It uses no TLS and no login: whoever can use this computer's loopback address can see the demonstration, which holds no secret.
+
+## 12d. Extension: the same rigged model for everyone, a limit of both defences
+
+Both defences compare what the clients received. A server that sends every client **the same** malicious model leaves nothing to compare: every fingerprint agrees, every pair of masks cancels, and the round completes with both defences on. This section builds such an attack, so that the limit stated in section 1 and in `security.md` is shown and measured, not only claimed. It changes nothing in the protocol, the clients or the honest server. No new rule of the protocol is added; the result is a stated limit.
+
+It follows the "imprint" layer of Fowl, Geiping, Czaja, Goldblum and Goldstein, "Robbing the Fed: Directly Obtaining Private Data in Federated Learning with Modified Models", ICLR 2022 (arXiv 2110.13057). That paper reads single training samples out of an update that sums over many samples. Here the sum is over clients, each with one sample, so the same idea reads single clients out of the sum that secure aggregation produces.
+
+**The idea.** For one sample `x`, one training step gives `gW1[k, :] = d1[k] · x` and `gb1[k] = d1[k]` (section 9). The server makes every hidden unit compute **the same number** `m = w · x`, a random projection of the image, and gives the units thresholds `c_0 < c_1 < ... < c_31`: unit `k` is active exactly when `m > c_k`. A client whose `m` lies in `(c_j, c_{j+1}]` activates the units `0` to `j` and no other; a tie `m = c_k` leaves unit `k` off, because the ReLU is 0 there (section 9). The second layer is chosen so that every active unit of one client gets the same `d1`, whatever its position. Then, in the sum over all clients, the difference of the rows `j` and `j + 1` contains only the clients whose `m` lies in that interval, the *bin* `j`:
+
+```
+gW1[j] - gW1[j+1] = sum over clients i in bin j of g_i · x_i
+gb1[j] - gb1[j+1] = sum over clients i in bin j of g_i
+```
+
+and the top unit alone is the bin above `c_31`. If exactly one client is in a bin, the quotient of the two lines is its image `x_i`, exactly up to the rounding of section 8. The server reads the update as the sum divided by `-lr`, as in section 10.
+
+**The rigged model.** All four arrays are the same for every client; the server sends it in the honest round message, with the honest learning rate of 0.1 and the honest number of steps.
+
+- `W1`: every row is the same vector `w = r / sqrt(0.25 × 784)`, where `r = numpy.random.default_rng(SAME_MODEL_SEED).standard_normal(784)` and `SAME_MODEL_SEED = 0`. (The older `numpy.random.RandomState(0)` gives other numbers and other bins.) For an image with about a quarter of its pixels inked, `w · x` is then roughly standard normal. This is the server's assumption about the data in general, not knowledge of any sample: the digits of the clients 1 to 7 have between 20 and 35 % ink.
+- `b1[k] = -c_k`, where `c_k = statistics.NormalDist().inv_cdf((k + 1) / 33)` is the `(k + 1) / 33` quantile of the standard normal distribution, `k = 0 .. 31`. The 32 units thus cut the expected range of `m` into 33 bins of equal probability. A client in the bin below `c_0` activates no unit, so nothing of its image reaches the sum (its `b2` part does, as in section 10).
+- `W2`: every column is the same vector `v = (-1, -7/9, ..., 7/9, 1)`, ten numbers evenly spaced; `b2 = 0`. Then `d1[k] = v · (p - onehot(label))` for every active unit `k`, the same number for all of them (section 9). The training does nothing useful; this model is not for learning.
+
+The seed is fixed and published, so the model does not depend on any client and a run can be repeated. A real attacker would choose it freely; the tests therefore also measure the attack over 200 seeds.
+
+**Why a random projection and not the mean brightness.** The paper's simplest measure is the mean brightness. Among the built-in digits, 2, 3 and 4 have exactly the same number of inked pixels (224), so with that measure they always fall into one bin. A random direction separates two different images with probability 1; whether they fall into different *bins* depends on the bins.
+
+**What the server learns.**
+
+- The image, and with it the update, of every client that is alone in a bin above `c_0`. From the image `x` and the bin's `g` the server obtains the label (`v[label] = v · p(x) - g`, with `p` from the rigged model) and so can compute the client's whole update; measured during the design, the encoded updates of the clients 1, 2 and 4 of five were recomputed bit for bit. Images: at most 32 images (the bins 0 to 30 and the top bin), and never more than `n`. It does not learn which client holds which image: the sum carries no names. In the demonstration the rebuilt images are compared with the real ones to measure the attack.
+- Two or more clients in one bin give a weighted mixture of their images, which the server cannot separate. The weights can have opposite signs. A client below `c_0` leaves nothing. So does, in principle, a client whose `g = v · (p - onehot(label))` rounds to zero in the encoding (`|0.1 × g| × 2^24 <= 0.5`): for the labels 5, 6 and 7, `g` changes sign inside the range of `m`. It did not happen in any measured case: the smallest encoded value of `0.1 × g` over the 1,333 cases of a client above `c_0` (200 seeds, seven clients) was 18,167.
+- With more clients, collisions become more likely. Measured during the design, with one local step, seeds 0 to 199 and the clients 1 to `n`: all clients were alone in a bin above `c_0` for 157 of 200 seeds with three clients, 99 with five and 56 with seven; on average 2.6 of 3, 3.9 of 5 and 5.0 of 7 images were rebuilt exactly. With the fixed seed 0, clients 3 and 5 share a bin, so three of five images are rebuilt, and five of seven. Every exactly rebuilt image had a largest pixel error of 0.0 after a real round with masks, encoding and both defences.
+- No upload comes near the clip of section 8: the largest value of a single update over these 200 seeds and seven clients was 0.55 with one step; with seed 0 it is 0.29 with one step and 0.86 with ten.
+
+**With several local steps** the rows of `W1` of the active units move together and the inactive ones stay, so the bins change during the training of a client. The design makes no claim for more than one step. The tests measure it (with seed 0 the same images were rebuilt with 10 steps as with one) and the result is reported as measured.
+
+**Why the defences do not see it.** Every client receives the same bytes, so `h` is the same for all (defence A derives the same keys, the masks cancel) and the signed fingerprints agree (defence B lets every client upload). Signed round messages leave no evidence, because the server signs only one message. Dropout recovery changes nothing either. The sum that the server receives is the true sum of the clients' updates, exactly as in an honest round.
+
+**What would stop it, and is not built.** A client could inspect the model before it trains, for example refuse identical rows in `W1` or identical columns in `W2`. Such checks are easy to evade (small random changes keep the bins working) and are heuristics of their own. Noise added by the clients (differential privacy), or many samples per client, reduce what one bin reveals. The paper discusses these. This project builds none of them: section 1 restricts the defences to model inconsistency, and this extension shows what that restriction means.
+
+**Bins without a client.** Every client adds the same rounded value of `d1` to all of its active units, so in a bin that no client reached the two rows differ by exactly zero. The server leaves those bins out; it needs no tolerance. This relies on identical rows giving bit for bit identical results in the products `W1 @ x` and `W2.T @ d2`, which IEEE arithmetic does not promise for every matrix library; a test checks it on the machine that runs the tests. The measures `m` of the digits spread a little more than assumed (variance between 0.82 and 1.39), so the bins are not exactly equally likely; no claim depends on that.
+
+**How it is used.** The attack is the server `SameModelServer` with the attack name `same_model`; only `round_message_for` differs from the honest server, and it returns the same message for every client. The scenario `same-model` runs it with both defences on, for every number of clients from 3 to 7. Its target does not change the attack: it names the client whose rebuilt image the demonstration and the web site show. The scenario's expected result is: the round completes with `n` uploads, the sum equals the true sum, and the server rebuilds exactly the images of the clients that are alone in a bin above `c_0`, each with a largest pixel error of at most 0.01, and no image of any other client (a client whose encoded `0.1 × g` is zero counts as not alone, and is left out when deciding who is alone). Which clients are alone is computed from the clients' own measures `w · x_i`, which the demonstration knows and the server does not. With more than one local step only the first three parts are expected; the rebuilt images are reported as measured. On the web site, which shows five clients, the server's picture is the image of the target's bin: with seed 0 the targets 3 and 5 see a mixture of both images, and the text says how many of the five images were rebuilt.
 
 ## 12. Code layout
 
@@ -537,7 +580,8 @@ src/secagg/
   data.py       digit_image, default_sample                       (section 9)
   client.py     the client state machine                          (section 6)
   server.py     the honest server                                 (section 6)
-  attack.py     the malicious servers, recover_target_update, reconstruct_input   (sections 10 and 12b)
+  attack.py     the malicious servers, recover_target_update, reconstruct_input,
+                same_model_weights, rebuild_images   (sections 10, 12b and 12d)
   shamir.py     split, combine: secret sharing modulo q           (section 12b)
   recovery.py   dropout recovery: advert, shares, survivor list, unmasking   (section 12b)
   local.py      run_round: a whole round in one process           (DS-11)
@@ -567,6 +611,7 @@ tests/          one test file per module, plus test_rounds.py for section 11,
                 test_net_hostile.py, a hostile byte stream against the socket framing;
                 test_local_steps.py for several local steps, in all parts together;
                 test_cohort.py for 3 to 7 clients, in all parts together;
+                test_same_model.py for section 12d;
                 test_properties.py, randomized correctness of the crypto core
 ```
 
@@ -595,6 +640,7 @@ Invalid and adversarial inputs, each expected to end in a clean abort or error. 
 | Masks | pair masks cancel; a different round, pair or fingerprint gives a different key; mixed defence switches do not cancel |
 | Encoding | small negative values; values at `±C`, beyond `±C`, NaN and infinity; three to seven clients all at `+C` and all at `-C` decode exactly |
 | Rounds | every row of the table in section 11; a missing client stops the round |
+| Same model for everyone (section 12d) | the rigged arrays have the values of section 12d and pass every check of the round message; identical rows of `W1` give bit-identical products; `client_bin` against a direct computation, with a tie `w·x = c_k`; for every number of clients and every target with both defences on, also signed and, for four or more clients, with recovery: all upload, the sum is the true sum, no evidence record, `images_rebuilt == images_expected`; with seed 0 the clients 1, 2 and 4 of five, and 1, 2, 4, 6 and 7 of seven; an empty bin gives exactly zero and the top bin its image; the update of a lone client is recomputed bit for bit from its image; with 10 steps the round completes and the sum is true, also with real processes and 5 steps; the output of `run_demo.py`; the 18 recorded scenarios keep their bytes. The counts over 200 seeds are measured by a script and reported, not asserted |
 | Secret sharing | for every `n`: every set of `t` to `n` shares rebuilds the secret, `t - 1` shares do not determine it (every secret is still possible); one changed share among more than `t`; a share not below `q`; `2^q mod p = 1` |
 | Recovery, messages | each public value out of range, validly signed; a share entry with one changed bit, or moved to another pair, round or run; `t - 1` signatures only; a forged signature, a moved one, and a genuine one for other flags, another round or another run |
 | Recovery, rounds | for five clients: every choice of one or two missing clients, with a closed connection and with a silent one; loss after the upload; three missing (the other numbers are in the row "Number of clients"); different survivor lists for different clients; a second list or request; a late upload with all pairwise masks stripped; a damaged share; a secret and a seed with leading zero bytes; a silent client while the others wait |

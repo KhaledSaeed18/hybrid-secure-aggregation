@@ -77,7 +77,8 @@ def test_an_answer_holds_only_the_documented_fields(run_of, name):
         assert set(pair) == {"clients", "state"}
     assert set(run["result"]) == {
         "scenario", "completed", "uploads", "sum_equals_true_sum", "sum_equals_target_update",
-        "reconstruction_error", "evidence_records", "survivors", "as_expected",
+        "reconstruction_error", "evidence_records", "survivors", "images_rebuilt",
+        "images_expected", "as_expected",
     }
 
 
@@ -190,7 +191,8 @@ def test_the_same_client_twice_is_not_one_step(monkeypatch):
     single = Step("client1", "server", "ABORT", 9, 1, None)
     other = Step("client2", "server", "ABORT", 9, 1, None)
     playback = type("Playback", (), {"steps": [single, other, single]})
-    assert [s["clients"] for s in replay_module._steps(playback)] == [[1, 2], [1]]
+    settings = SCENARIOS["honest"]
+    assert [s["clients"] for s in replay_module._steps(settings, playback)] == [[1, 2], [1]]
 
 
 @pytest.mark.parametrize("arguments", [("no-such-scenario", 1), ("honest", 0), ("honest", 6)])

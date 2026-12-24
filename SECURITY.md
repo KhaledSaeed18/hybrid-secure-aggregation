@@ -22,7 +22,7 @@ A useful report names the commit, the scenario or the command, what an attacker 
 
 These are stated limits, not new findings. The reasons are in [docs/security.md](docs/security.md).
 
-- The defences address model inconsistency only. A server that sends the same malicious model to everyone, returns a false sum or stops the round is not prevented.
+- The defences address model inconsistency only. A server that sends the same malicious model to everyone, returns a false sum or stops the round is not prevented. The scenario `same-model` shows the first case: with both defences on, the server rebuilds the images, labels and updates of some clients from a correct sum.
 - The sum itself can reveal something about the updates.
 - With dropout recovery on, a server can learn one update from two rounds with the same model.
 - Two honest runs with different numbers of clients, the same model and the same samples, differ by the updates of the extra clients. The guarantee covers one round.

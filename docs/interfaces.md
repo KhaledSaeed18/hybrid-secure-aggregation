@@ -197,7 +197,7 @@ build_server(weights, learning_rate, *, attack=None, target_id=1, recovery=False
   - `"learning_rate"`: the same message with the learning rate 0.
 - `recover_target_update(raw_sum)` returns `decode_sum(raw_sum)` (float64, shape (D,)). Under the suppression attack it equals the target's update at `ATTACKED_POSITIONS`; under the learning-rate variant at every position.
 - `reconstruct_input(update, learning_rate)` rebuilds the target's input from a recovered update: `-update / learning_rate` is the gradient, or with several local steps the sum of the gradients; with `k` the hidden unit whose `gb1[k]` has the largest absolute value, the input is `gW1[k, :] / gb1[k]`. Returns float64 of shape (784,). `ValueError` if the learning rate is 0 or every `gb1` is 0.
-- `build_server` returns the server for an attack: `None` gives the honest `Server`, one of `VARIANTS` a `MaliciousServer`, and `DIFFERENCE` a `DifferencingServer` (see the part on dropout recovery). The script `run_server.py` and `trace.py` both use it.
+- `build_server` returns the server for an attack: `None` gives the honest `Server`, one of `VARIANTS` a `MaliciousServer`, `DIFFERENCE` a `DifferencingServer` (see the part on dropout recovery) and `SAME_MODEL` a `SameModelServer` (see the part on the same model for everyone). The script `run_server.py` and `trace.py` both use it.
 
 ## local.py (a whole round in one process, DS-11)
 
@@ -321,7 +321,7 @@ class ScenarioResult:
     reconstructed: numpy.ndarray | None     # the rebuilt 784 values, when available
     cohort: Cohort = field(kw_only=True)   # required, keyword only; needed to judge the numbers. replay removes it from the data of the web page
 
-compare(name, target_id, uploads, survivors, sums, updates, cohort) -> ScenarioResult
+compare(name, target_id, uploads, survivors, sums, updates, cohort, *, local_steps) -> ScenarioResult   # local_steps: see the same-model part
 found_by_attack(attack, sums) -> numpy.ndarray | None   # the numbers an attacking server looks at
 as_expected(result, target_id=1) -> bool        # whether the result is the one the design gives
 
@@ -350,7 +350,7 @@ exit_status(action) -> int
 - The scenario names are `honest`, `attack`, `attack-defence-a`, `attack-defence-b`, `attack-both`, `lr-attack`, `lr-attack-defence-a`, `lr-attack-defence-b`.
 - `run_scenario` reads the cohort from the roster in `home` and starts REAL PROCESSES: one server (`scripts/run_server.py --clients n`) and `n` clients (`scripts/run_client.py`), on a free local port. `ValueError` before any process starts if `passwords` does not hold exactly the ids of the cohort (and 0 for the server, which a signed scenario needs and the others ignore), the target is not one of them, or the scenario is not defined for `n`. `KeyFileError` for a missing or malformed roster. It reads the roster once and uses that one for the passwords, the number and the evidence; each child process reads its own. Changing the key directory during a run is not supported: the run then fails with `DemoError`, or its rounds abort, as for any disagreement. Each client gets its password through standard input, never through arguments or the environment (DS-4). The server process writes its sum, and each client process its encoded update, to files in a fresh temporary directory, which is the demonstration's stand-in for the test-only hook of design section 8; `run_scenario` reads them, makes the exact integer comparisons, and deletes the directory. `echo`, if given, receives each line the processes print.
 - `scripts/setup_keys.py [--home DIR] [--clients 5] [--same-password] [--overwrite]`: a number outside 3 to 7 is a usage error (status 2). Calls `check_new_setup` and, with `--overwrite`, prints the `leftover_key_files` that it will delete. Then it asks for the password of each client with `getpass` (twice each, they must match), or once with `--same-password`; if standard input is not a terminal it reads them from it, one per line. Calls `create_keys`. Prints where the files were written and which key files of a larger set-up were deleted, never a password or key.
-- `scripts/run_server.py --port N [--clients 5] [--home DIR] [--rounds 1] [--attack suppression|learning_rate] [--target N] [--no-fingerprints] [--seed 0] [--learning-rate 0.1] [--local-steps 1] [--dump DIR]`: runs `net.serve`. A learning rate outside 0 to 1, or a number of local steps outside 1 to 10, gives status 1 at once, because every client would refuse it. A number of clients outside 3 to 7, a target outside 1 to that number (also without `--attack`), and `--recovery` with three clients are usage errors (status 2). With `--dump` it writes the raw sum of each completed round to `DIR/sum-round<R>.npy` (file mode 0600).
+- `scripts/run_server.py --port N [--clients 5] [--home DIR] [--rounds 1] [--attack suppression|learning_rate|same_model] [--target N] [--no-fingerprints] [--seed 0] [--learning-rate 0.1] [--local-steps 1] [--dump DIR]`: runs `net.serve`. A learning rate outside 0 to 1, or a number of local steps outside 1 to 10, gives status 1 at once, because every client would refuse it. A number of clients outside 3 to 7, a target outside 1 to that number (also without `--attack`), and `--recovery` with three clients are usage errors (status 2). With `--dump` it writes the raw sum of each completed round to `DIR/sum-round<R>.npy` (file mode 0600).
 - Every script that reads the roster prints one line with the number of clients in it: `roster: N clients`. `run_server.py` prints `waiting for N clients`, and for a client it turns away `connection refused: client <id> is not one of the N clients`. All three are the processes' own output.
 - The order in every script: options (argparse; status 2), then the roster (status 1), then the passwords.
 - `scripts/run_client.py --id N --port N [--host 127.0.0.1] [--home DIR] [--no-defence-a] [--no-defence-b] [--dump DIR]`: an id outside 1 to 7 is a usage error (status 2). It loads the roster and checks that `N` is in it and, with `--recovery`, that the cohort allows it (status 1 otherwise), then reads the password (getpass on a terminal, else one line from standard input), calls `load_identity`, builds the client with `data.default_sample(N)`, runs `net.run_client`. With `--dump` it writes the encoded update of each upload to `DIR/update-client<N>-round<R>.npy` (file mode 0600, because the file holds an unmasked update). The script exits with status 1 if the connection broke in the middle of a round, or ended before the first round began (`client.last_round < 0`). The dump options are demonstration instrumentation and say so in their help text.
@@ -595,7 +595,7 @@ Both return only what `json.dumps` accepts. `replay` raises `ValueError` for an 
 |---|---|
 | `scenario`, `target` | the entry of `catalogue()` and the attacked client |
 | `steps` | the messages: `message`, `from_server`, `clients` (ids), `size` in bytes, `same` (`true`, `false` or `null`, as in `trace.Step`) and `note`, one or two sentences for the reader. Neighbouring single messages of one kind are one step |
-| `clients` | for each client: `id`, `image` (784 values from 0 to 1), `upload` (the first 784 numbers of its masked update as grey values from 0 to 255, or `null` if the server got none), `state` (`uploaded`, `left out` if it did upload but the server had gone on without it, `stopped` or `lost`), `rigged` (it got another round message than the target) |
+| `clients` | for each client: `id`, `image` (784 values from 0 to 1), `upload` (the first 784 numbers of its masked update as grey values from 0 to 255, or `null` if the server got none), `state` (`uploaded`, `left out` if it did upload but the server had gone on without it, `stopped` or `lost`), `rigged` (it got another round message than the target; false for every client in `same-model`) |
 | `pairs` | the ten pairs of clients: `clients` and `state`: `cancel`, `remain` (defence A bound the two masks to different messages) or `removed` (one of the two is not in the sum and recovery took the masks off) or `none` (there is no sum) |
 | `result` | the fields of `ScenarioResult` without the picture, and `as_expected` |
 | `rebuilt` | what the attack's reconstruction gives, 784 values cut to 0 to 1, or `null` without an attack or a sum |
@@ -607,7 +607,7 @@ Both return only what `json.dumps` accepts. `replay` raises `ValueError` for an 
 PAGE_DIRECTORY                          # src/secagg/page/
 FILES: dict[str, str]                   # name of a file of the site -> its content type
 LICENCES: tuple[str, ...]               # licences of the icons and the typeface, copied with the site
-ROUNDS: dict[str, tuple[str, int]]      # "rounds/attack-3.json" -> ("attack", 3); 62 names
+ROUNDS: dict[str, tuple[str, int]]      # "rounds/attack-3.json" -> ("attack", 3); 67 names
 INDEX = "rounds/index.json"
 index(recorded: str | None = None) -> dict          # {"recorded": day or None, "scenarios": catalogue()}
 record_site(directory: Path, recorded: str) -> None # runs all rounds, writes the site as plain files
@@ -638,6 +638,64 @@ Status 403 with `{"error": ...}` for a foreign `Host` or another site, 404 for a
 ## scripts/build_site.py
 
 `scripts/build_site.py DIRECTORY`: `record_site` with today's date, about one minute. Status 1 with a one-line message if the directory exists or a round is wrong. `.github/workflows/site.yml` runs it for every push to the main branch and publishes the result with GitHub Pages.
+
+# Module Interfaces: the Same Model for Everyone
+
+Design section 12d. It adds an attacking server, a scenario and the code that judges and shows it. The protocol, the clients and the honest server do not change.
+
+## attack.py (additions)
+
+```python
+SAME_MODEL = "same_model"           # the attack name; build_server and run_server.py --attack accept it
+SAME_MODEL_SEED = 0                  # the seed of the projection w; published, not secret
+
+same_model_weights(seed=SAME_MODEL_SEED) -> (W1, b1, W2, b2)    # the rigged model of section 12d, float64
+bin_thresholds() -> numpy.ndarray                               # c_0 < ... < c_31, shape (N_HIDDEN,)
+client_bin(x, seed=SAME_MODEL_SEED) -> int                      # -1 if w·x <= c_0, else the largest k with w·x > c_k
+
+class SameModelServer(Server):
+    def __init__(self, weights, learning_rate, target_id, *, seed=SAME_MODEL_SEED, **options)
+    def round_message_for(self, client_id: int) -> bytes      # the same bytes for every client
+
+rebuild_images(update, learning_rate) -> dict[int, numpy.ndarray]   # bin -> image, shape (784,)
+```
+
+- `same_model_weights` returns the arrays exactly as section 12d gives them: every row of `W1` is `w = r / sqrt(196)` with `r = numpy.random.default_rng(seed).standard_normal(784)`; `b1 = -bin_thresholds()`; every column of `W2` is `numpy.linspace(-1, 1, 10)`; `b2` is zero. `bin_thresholds()[k]` is `statistics.NormalDist().inv_cdf((k + 1) / 33)`. The arrays pass every check of the round message (DS-15). `client_bin` computes `w·x` as `(W1 @ x)[0]` of these arrays, the same product as the client.
+- `SameModelServer` keeps the honest learning rate and number of local steps and replaces only the four weight arrays in the honest message. It ignores the weights it was given and never changes its rigged model, so every round of a run sends the same one. The target is checked against the cohort like that of `MaliciousServer`; it changes no message. With a signing key it signs its one message as the honest server does.
+- `rebuild_images(update, learning_rate)` takes `update = decode_sum(raw_sum)`. It splits `-update / learning_rate` into `gW1` and `gb1` and, for `j = 0 .. 30`, takes the difference of the rows `j` and `j + 1`; for `j = 31` the row itself. A bin whose difference in `b1` is exactly zero is left out. The image of bin `j` is the difference in `W1` divided by the difference in `b1`. `ValueError` if the learning rate is 0.
+- `build_server(..., attack=SAME_MODEL)` returns `SameModelServer(weights, learning_rate, target_id, recovery=recovery, **options)`, before the branch for `VARIANTS`. `run_server.py --attack` accepts `same_model` besides the old choices; it works with every other option, recovery and signing included. `--seed` keeps its meaning (the honest starting weights) and does not change `SAME_MODEL_SEED`.
+
+## scenarios.py (additions)
+
+```python
+SCENARIOS["same-model"] = Scenario(
+    "Same rigged model for everyone, both defences", SAME_MODEL, True, True)   # the last entry
+```
+
+It is defined for 3 to 7 clients. The catalogue of the web page puts it in a fourth group, `"A limit of both defences"`, after the other groups.
+
+## results.py (additions)
+
+```python
+ScenarioResult.images_rebuilt: tuple[int, ...] | None = None    # clients whose image is among the rebuilt ones
+ScenarioResult.images_expected: tuple[int, ...] | None = None   # see below; None for more than one step
+compare(name, target_id, uploads, survivors, sums, updates, cohort, *, local_steps)   # local_steps required
+```
+
+- Both new fields stay `None` for every other scenario. `local_steps` becomes a required keyword so that no caller can check a run of several steps as one of one step; `demo.py`, `replay.py` and the tests pass it.
+- For `SAME_MODEL`, `compare` does not call `_compare_with_target`, so `sum_equals_target_update` stays `None` (no sum here equals one update). It computes `rebuild_images(decode_sum(raw_sum), LEARNING_RATE)`. A client counts in `images_rebuilt` if one of these images has a largest pixel error of at most `MAX_RECONSTRUCTION_ERROR` against its sample.
+- `images_expected`, with one local step only: only the clients with an update count; first drop every client whose own encoded update is zero at the position of `b1[0]` (this covers `client_bin < 0` and the case `g = 0` of section 12d); the expected clients are those of the rest that no other client of the rest shares a bin with. It is computed from the clients' own samples and updates, which the demonstration knows and the server does not.
+- `reconstructed` is the image of the target's bin, `rebuild_images(...).get(client_bin(x_target))`, and `reconstruction_error` its largest pixel error against the target's sample. Both are `None` if the target is below `c_0` or its bin was left out. When the target shares its bin, the mixture is shown and its error is large. (The comment of the field becomes: "largest pixel error of the image shown; None if there is none".)
+- `as_expected` checks `SAME_MODEL` **before** the branch for an attack with defence B: true when the round completed, `uploads == n`, the sum is the true sum, no evidence record was written if the scenario is signed, and, when `images_expected is not None`, `images_rebuilt == images_expected`. With more steps the images are reported, not checked.
+
+## demo.py, run_demo.py, replay.py and the web page (additions)
+
+- `run_demo.py`: `what_the_server_sent` says `the same rigged model to all n clients`; `verdict` gives `limit shown` for `SAME_MODEL` as for `DIFFERENCE`; `print_result` adds the line `Images rebuilt:               clients 1, 2, 4 (expected 1, 2, 4)` (with more steps: `(not checked with several steps)`), and prints the target's bin image beside its real image when there is one, under the label `client T's bin`, followed by `, a mixture` when its error is above `MAX_RECONSTRUCTION_ERROR`. The scenario runs only when it is named with `--scenario`.
+- `replay`: for `same-model` only, `rebuilt` is `result.reconstructed` cut to 0 to 1 and rounded to 3 decimals like the other pictures, or `null`; every other scenario keeps its present `rebuilt`. `rigged` stays as defined (another message than the target), so it is false for every client here and the stage marks no message as different, which is true. The page gives the badge `rigged model` with the warning icon to every client of `same-model` after `ROUND_MSG`, from the scenario's attack name. The `ROUND_MSG` step has the note "Every client receives the same model, so the fingerprints agree. The model is rigged: its hidden units sort the clients by one number computed from their image." `result` gains the keys `images_rebuilt` and `images_expected` (lists or `null`) for every scenario. The new branch of `_conclusion` comes before the branch `settings.attack is not None`. The conclusion is: "Both defences passed, because every client received the same model. The sum is correct, and the server has still rebuilt the images of k of the n clients from it." followed by "Client T's image is among them." or "Client T shares its bin, so its picture is a mixture." or "Client T left no image."
+- The page: `round.isFound` is also true when `result.images_rebuilt` contains the target; then the outcome is `the image of client T` with the eye icon, as a warning. When `images_rebuilt` is not empty but does not contain the target, the outcome is `other clients' images`, with the eye icon, as a warning. When no image was rebuilt, the outcome is `no single image` with the shield icon. `facts()` gets the row `Images rebuilt`, written as `3 of 5`, shown only when the value is not `null`.
+- `site.ROUNDS` gets the five rounds `rounds/same-model-1.json` to `-5.json`, so it has 67 names.
+- `tests/test_five_clients_unchanged.py` keeps the recording of the 18 old scenarios unchanged. It compares every recorded scenario, and its check of completeness becomes: the recorded names are exactly the scenarios except `same-model`, and its `--record` path records only those.
+- Tests that change with this: `test_replay.py` (the exact set of `result` keys gains two), `test_demo.py` (a stand-in for `compare` must accept the keyword `local_steps`), `test_site.py` (67 rounds), the scenario sets in `test_demo.py`, and every test that calls `compare`.
 
 # Module Interfaces: Dropout Recovery
 

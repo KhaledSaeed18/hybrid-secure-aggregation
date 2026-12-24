@@ -73,7 +73,7 @@ def test_every_scenario_ends_as_expected_for_every_number_and_target(n, name, ta
     settings = SCENARIOS[name]
     survivors = outcome.survivors if settings.recovery else None
     result = compare(name, target, len(outcome.uploads), survivors, playback.sums,
-                     playback.updates, cohort)
+                     playback.updates, cohort, local_steps=1)
     result.evidence_records = playback.evidence
     assert as_expected(result, target), result
     messages = {parse_count(body) for body in playback.round_messages.values()}

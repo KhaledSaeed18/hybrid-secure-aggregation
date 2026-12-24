@@ -40,7 +40,7 @@ def all_scripts():
 def test_there_is_a_name_for_every_scenario_and_target():
     expected = {(name, i) for name in SCENARIOS for i in CLIENT_IDS
                 if SCENARIOS[name].attack or i == 1}
-    assert set(ROUNDS.values()) == expected and len(ROUNDS) == len(expected) == 62
+    assert set(ROUNDS.values()) == expected and len(ROUNDS) == len(expected) == 67
     assert ROUNDS["rounds/attack-3.json"] == ("attack", 3) and INDEX not in ROUNDS
 
 
@@ -210,7 +210,7 @@ def test_every_link_to_a_round_leads_to_one():
         name = f"rounds/{wanted['scenario'][0]}-{wanted['target'][0]}.json"
         assert name in ROUNDS
     shown = re.findall(r'data-round="([\w-]+)"', page_file("index.html"))
-    assert len(links) == 6 and shown == ["attack", "attack-defence-a", "attack-defence-b"]
+    assert len(links) == 7 and shown == ["attack", "attack-defence-a", "attack-defence-b"]
 
 
 def test_the_numbers_on_the_first_page():

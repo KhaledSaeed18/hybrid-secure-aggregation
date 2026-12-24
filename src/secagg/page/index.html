@@ -134,7 +134,7 @@
       <ul>
         <li>In an honest round, the server's result equals the true sum exactly, on all 25,450 numbers.</li>
         <li>Without a defence, the attack rebuilds the image of the chosen client without a single wrong pixel.</li>
-        <li>All 18 scenarios end as the design predicts, each with separate programs for the server and every client that talk over a network connection, and so they do with every number of clients from three to seven for which a scenario is defined. The pictures and the simulation here always show five.</li>
+        <li>All 19 scenarios end as the design predicts, each with separate programs for the server and every client that talk over a network connection, and so they do with every number of clients from three to seven for which a scenario is defined. The pictures and the simulation here always show five.</li>
         <li>After 20 rounds of training (one step per client in each), the protected model agrees with an unprotected one to about seven decimal places.</li>
         <li>More than 3,500 automated tests check this, also with forged, damaged and random messages.</li>
       </ul>
@@ -144,7 +144,7 @@
       <h2>What it does not protect against</h2>
       <ul>
         <li>The defences stop three forms of one attack: a rigged model, a changed learning rate, or a changed number of training steps. Their authors call them heuristic, and this project claims no more.</li>
-        <li>A server that sends the same malicious model to every client is not noticed. Nor is one that announces a false sum.</li>
+        <li>A server that sends the same rigged model to every client is not noticed, and it can still <a href="simulation.html#scenario=same-model&amp;target=2">read some images out of the correct sum</a>. Nor is one that announces a false sum.</li>
         <li>The sum itself says something about the values in it, and seven clients at most are a small crowd. Two runs with different numbers of clients reveal the updates of the extra ones.</li>
         <li>With recovery from lost clients switched on, a server can <a href="simulation.html#scenario=recovery-difference&amp;target=3">learn one update from two rounds</a>. That is why it is off unless asked for.</li>
       </ul>

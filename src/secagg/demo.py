@@ -95,7 +95,9 @@ def run_scenario(
         if uploads is None:
             raise DemoError("the server ended without a result")
         sums, updates = _load_numbers(pathlib.Path(dump), scenario.rounds, cohort)
-        result = compare(name, target_id, uploads, survivors, sums, updates, cohort)
+        result = compare(
+            name, target_id, uploads, survivors, sums, updates, cohort, local_steps=local_steps
+        )
         if scenario.signed:
             result.evidence_records = _count_evidence(pathlib.Path(dump), home, roster)
         return result

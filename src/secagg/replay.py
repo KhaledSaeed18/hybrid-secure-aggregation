@@ -10,9 +10,10 @@ from itertools import combinations
 
 import numpy as np
 
-from secagg.attack import DIFFERENCE, reconstruct_input, recover_target_update
+from secagg.attack import DIFFERENCE, SAME_MODEL, reconstruct_input, recover_target_update
 from secagg.data import IMAGE_SIDE, default_sample
 from secagg.local import SERVER, client_name
+from secagg.params import DEFAULT_LOCAL_STEPS
 from secagg.results import ScenarioResult, as_expected, compare, found_by_attack
 from secagg.scenarios import LEARNING_RATE, SCENARIOS, Scenario
 from secagg.trace import CLIENTS, VIEW_COHORT, Playback, play_scenario
@@ -43,6 +44,10 @@ NOTES = {
     "ABORT": "The round is over for this side, and nothing more is sent.",
 }
 RIGGED_NOTE = "The server sends a model and a learning rate, but not the same to every client."
+SAME_MODEL_NOTE = (
+    "Every client receives the same model, so the fingerprints agree. The model is rigged: its "
+    "hidden units sort the clients by one number computed from their image."
+)
 
 
 def catalogue() -> list[dict]:
@@ -58,26 +63,29 @@ def replay(scenario: str, target_id: int = 1) -> dict:
     survivors = outcome.survivors if settings.recovery else None
     result = compare(
         scenario, target_id, len(outcome.uploads), survivors, playback.sums, playback.updates,
-        VIEW_COHORT,
+        VIEW_COHORT, local_steps=DEFAULT_LOCAL_STEPS,
     )
     result.evidence_records = playback.evidence
     return {
         "scenario": _describe(scenario, settings),
         "target": target_id,
-        "steps": _steps(playback),
+        "steps": _steps(settings, playback),
         "clients": [_client(client_id, target_id, playback) for client_id in VIEW_COHORT.ids],
         "pairs": _pairs(settings, playback),
         "result": _result(result, target_id),
-        "rebuilt": _rebuilt(settings, playback),
+        "rebuilt": _rebuilt(settings, playback, result),
         "conclusion": _conclusion(settings, result, target_id),
     }
 
 
 def _describe(name: str, scenario: Scenario) -> dict:
     """Return the settings that the page shows."""
-    group = "Dropout recovery" if scenario.recovery else (
-        "Signed evidence" if scenario.signed else "Attack and defences"
-    )
+    if scenario.attack == SAME_MODEL:
+        group = "A limit of both defences"
+    elif scenario.recovery:
+        group = "Dropout recovery"
+    else:
+        group = "Signed evidence" if scenario.signed else "Attack and defences"
     return {
         "name": name,
         "title": scenario.title,
@@ -89,7 +97,7 @@ def _describe(name: str, scenario: Scenario) -> dict:
     }
 
 
-def _steps(playback: Playback) -> list[dict]:
+def _steps(settings: Scenario, playback: Playback) -> list[dict]:
     """Return the messages in order. Neighbouring single messages of one kind become one step."""
     id_of = {client_name(client_id): client_id for client_id in VIEW_COHORT.ids}
     steps = []
@@ -98,6 +106,8 @@ def _steps(playback: Playback) -> list[dict]:
         client = step.receiver if from_server else step.sender
         ids = list(VIEW_COHORT.ids) if client == CLIENTS else [id_of[client]]
         note = RIGGED_NOTE if _is_rigged(step) else NOTES[step.message]
+        if step.message == "ROUND_MSG" and settings.attack == SAME_MODEL:
+            note = SAME_MODEL_NOTE
         new = {"message": step.message, "from_server": from_server, "size": step.size,
                "same": step.same_bytes, "note": note}
         last = steps[-1] if steps else {}
@@ -164,8 +174,15 @@ def _result(result: ScenarioResult, target_id: int) -> dict:
     return fields | {"as_expected": as_expected(result, target_id)}
 
 
-def _rebuilt(settings: Scenario, playback: Playback) -> list[float] | None:
+def _rebuilt(
+    settings: Scenario, playback: Playback, result: ScenarioResult
+) -> list[float] | None:
     """Return what the attack makes of the sum, also if a defence has made it useless."""
+    if settings.attack == SAME_MODEL:
+        # The image of the target's bin (section 12d); a mixture if it shares the bin.
+        if result.reconstructed is None:
+            return None
+        return np.clip(result.reconstructed, 0.0, 1.0).round(3).tolist()
     found = found_by_attack(settings.attack, playback.sums)
     if found is None:
         return None
@@ -194,6 +211,8 @@ def _conclusion(settings: Scenario, result: ScenarioResult, target_id: int) -> s
                 "signed two different round messages."
             )
         return text
+    if settings.attack == SAME_MODEL:
+        return _same_model_conclusion(result, target_id)
     if result.sum_equals_target_update and settings.attack == DIFFERENCE:
         return (
             f"A stated limit of recovery: the server left client {target_id} out of the second "
@@ -218,3 +237,19 @@ def _conclusion(settings: Scenario, result: ScenarioResult, target_id: int) -> s
         f"The masks are gone, and the server has the exact sum of {len(counted)} updates. "
         "It has not seen any single one of them."
     )
+
+
+def _same_model_conclusion(result: ScenarioResult, target_id: int) -> str:
+    """Say what the same-model attack has shown (section 12d)."""
+    rebuilt = result.images_rebuilt or ()
+    text = (
+        "Both defences passed, because every client received the same model. The sum is "
+        f"correct, and the server has still rebuilt the images of {len(rebuilt)} of the "
+        f"{result.cohort.n} clients from it."
+    )
+    if target_id in rebuilt:
+        return text + f" Client {target_id}'s image is among them."
+    if result.reconstructed is not None:
+        return text + f" Client {target_id} shares its bin, so its picture is a mixture."
+    return text + f" Client {target_id} left no image."
+

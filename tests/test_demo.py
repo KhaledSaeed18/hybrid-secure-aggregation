@@ -73,12 +73,12 @@ def child_processes(pattern):
 
 
 def test_there_are_exactly_the_documented_scenarios():
-    """Design section 11 and interfaces: eight rows, two signed ones, eight with recovery."""
+    """Design section 11 and interfaces: eight rows, two signed, eight with recovery, one 12d."""
     assert set(demo.SCENARIOS) == set(EXPECTED) | {"honest-signed", "attack-evidence"} | {
         "recovery", "recovery-one-missing", "recovery-two-missing", "recovery-three-missing",
         "recovery-lost-after-upload", "recovery-attack-defence-a", "recovery-attack-defence-b",
         "recovery-difference",
-    }
+    } | {"same-model"}
 
 
 def test_the_honest_scenario_has_no_attack():
@@ -135,8 +135,8 @@ def test_a_scenario_with_several_local_steps(keys, monkeypatch):
     run_processes, compare = demo.run_processes, demo.compare
     monkeypatch.setattr(demo, "run_processes", lambda arguments, *rest, **options: (
         commands.append(arguments), run_processes(arguments, *rest, **options))[1])
-    monkeypatch.setattr(demo, "compare", lambda *arguments: (
-        updates.append(arguments[5][0]), compare(*arguments))[1])
+    monkeypatch.setattr(demo, "compare", lambda *arguments, **options: (
+        updates.append(arguments[5][0]), compare(*arguments, **options))[1])
     result = demo.run_scenario("attack", home, passwords, target_id=3, local_steps=5, timeout=30.0)
     assert result.sum_equals_target_update is True
     assert np.abs(result.reconstructed - digit_image(3)).max() < 1e-4

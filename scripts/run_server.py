@@ -1,4 +1,4 @@
-"""Run the server process: honest, or malicious with --attack (design sections 6 and 10)."""
+"""Run the server process: honest, or malicious with --attack (design sections 6, 10, 12d)."""
 
 import argparse
 import pathlib
@@ -7,7 +7,7 @@ import sys
 # Lets the script run from any directory without installing the package.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
-from secagg.attack import DIFFERENCE, VARIANTS, build_server
+from secagg.attack import DIFFERENCE, SAME_MODEL, VARIANTS, build_server
 from secagg.cli import exit_status
 from secagg.enrol import default_home, load_server_key, read_password
 from secagg.handover import (
@@ -38,9 +38,10 @@ def parse_arguments() -> argparse.Namespace:
                         help=f"how many clients to wait for, {MIN_CLIENTS} to {MAX_CLIENTS}; each "
                         "client takes the number from its own roster (default: %(default)s)")
     parser.add_argument("--rounds", type=int, default=1)
-    parser.add_argument("--attack", choices=(*VARIANTS, DIFFERENCE),
+    parser.add_argument("--attack", choices=(*VARIANTS, DIFFERENCE, SAME_MODEL),
                         help="play the malicious server; difference compares the sums of two "
-                        "rounds and needs --recovery")
+                        "rounds and needs --recovery; same_model sends everyone the same "
+                        "rigged model")
     parser.add_argument("--target", type=int, default=1, metavar="N",
                         help="the client to attack, 1 to the number of clients (used only with "
                         "--attack)")
