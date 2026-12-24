@@ -72,8 +72,11 @@ the model is not rigged (design section 12d): with
 both off, the attack of section 10 of the design isolates one update for every number. With three clients an update hides among two others only.
 
 **What breaks it.** If every other client gave the server its pairwise mask with the target,
-the target would be exposed; with fewer, the server learns the sum of the honest clients'
-updates. This is the honest-client assumption (assumption 1). The sum itself still reveals
+the target would be exposed; with fewer, and with recovery off, the server learns the sum of
+the honest clients' updates. With recovery on, `2t - n` clients that work with the server are
+enough: one of five or seven, two of four or six. Such a client can sign two different survivor
+lists, and the server can then collect both secrets of the target (design section 12b).
+This is the honest-client assumption (assumption 1). The sum itself still reveals
 information about the inputs. That is inherent to aggregation, not a break (section 7, item 3).
 A server that sends every client the same rigged model uses exactly this: it still receives no
 more than the sum, but it chooses the model so that the sum holds single images. From an image
@@ -218,7 +221,8 @@ The protocol does **not** provide these, by design:
   or six, three of seven); it does not make the server cooperate.
 - **No verifiable result.** A client cannot check that the returned sum is correct. The goal
   is confidentiality of the inputs, not correctness of the output.
-- **No protection against colluding clients**, which the threat model excludes.
+- **No protection against colluding clients**, which the threat model excludes. With recovery
+  on, a single one is enough with five or seven clients (C1).
 
 ## 6. Side channels and implementation notes
 
