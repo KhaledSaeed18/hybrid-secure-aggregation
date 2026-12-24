@@ -54,9 +54,9 @@ def test_the_default_sample_of_a_client_is_the_digit_of_its_id(client_id):
     assert label == client_id
 
 
-@pytest.mark.parametrize("client_id", [-1, 0, 6, 9])
-def test_there_is_no_default_sample_outside_the_five_clients(client_id):
-    """data.py: ValueError for an id that is not 1..5."""
+@pytest.mark.parametrize("client_id", [-1, 0, 8, 9])
+def test_there_is_no_default_sample_outside_the_seven_possible_clients(client_id):
+    """data.py: ValueError for an id that is not 1..7."""
     with pytest.raises(ValueError):
         default_sample(client_id)
 

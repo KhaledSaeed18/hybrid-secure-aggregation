@@ -26,6 +26,9 @@ from secagg.params import D
 from secagg.roundmsg import RoundMessage, encode, parse
 from secagg.server import Server
 from secagg.wire import MsgType
+from secagg.cohort import Cohort
+
+FIVE = Cohort(5)  # the default number of clients
 
 IDS = (1, 2, 3, 4, 5)
 OWN = 3  # the client under test: it has two smaller and two larger ids around it
@@ -63,7 +66,7 @@ def sample_of(client_id):
 def message_bytes(round_no=ROUND, rate=RATE, weights=None, local_steps=1):
     """An encoded round message."""
     return encode(RoundMessage(
-        round_no, rate, *(weights or init_weights(1)), local_steps=local_steps))
+        round_no, rate, *(weights or init_weights(1)), local_steps=local_steps), FIVE)
 
 
 def sha256(data):
@@ -95,7 +98,7 @@ def hash_of_keys(round_no, pubs):
 
 def expected_q(message, round_no, sample):
     """The encoded update of section 8 for a round message and a sample."""
-    m = parse(message, round_no)
+    m = parse(message, round_no, FIVE)
     return encode_update(compute_update(
         m.W1, m.b1, m.W2, m.b2, m.learning_rate, *sample, local_steps=m.local_steps))
 

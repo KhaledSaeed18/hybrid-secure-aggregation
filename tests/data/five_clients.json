@@ -1,0 +1,92 @@
+{
+ "attack": {
+  "completed": true,
+  "messages": 30,
+  "sha256": "ecb1c94e20ab916fa1b52d8e3ed9b137f802f086a97592d5f8208d5f925360b4"
+ },
+ "attack-both": {
+  "completed": false,
+  "messages": 40,
+  "sha256": "25c87cefd3ff2b4be36249197e0d82eb8b15b1c4b25248b392c4984025ed27c1"
+ },
+ "attack-defence-a": {
+  "completed": true,
+  "messages": 30,
+  "sha256": "80f7995311facbb97899cf720a86e0ce449b7a37341bf9c0563a99702e6760a3"
+ },
+ "attack-defence-b": {
+  "completed": false,
+  "messages": 40,
+  "sha256": "25c87cefd3ff2b4be36249197e0d82eb8b15b1c4b25248b392c4984025ed27c1"
+ },
+ "attack-evidence": {
+  "completed": false,
+  "messages": 40,
+  "sha256": "2fdc55ccbe58b612d23abc630ce747239ce26d837888fc76d7b9512c7ff50b0b"
+ },
+ "honest": {
+  "completed": true,
+  "messages": 40,
+  "sha256": "d49059a4f78dedbe0b011759357bfef798fcbc286b3e109da09a3d164408810e"
+ },
+ "honest-signed": {
+  "completed": true,
+  "messages": 40,
+  "sha256": "20dc4287e4da55fb3ade31282d3ffb0fec29bfb2e276da06cdc24e5ea0b40b58"
+ },
+ "lr-attack": {
+  "completed": true,
+  "messages": 30,
+  "sha256": "3c81145db9dc1f0f58116cf6b56831daa84c04641b8d112c62e39c2d42fd8248"
+ },
+ "lr-attack-defence-a": {
+  "completed": true,
+  "messages": 30,
+  "sha256": "e6ee2573d99495884a7a5d1139e9e396a12835b4523911fbea1648e0721881a9"
+ },
+ "lr-attack-defence-b": {
+  "completed": false,
+  "messages": 40,
+  "sha256": "6d317fa7bbb76bad268c6981d472e624c024f2f50fd725880294eec569c14965"
+ },
+ "recovery": {
+  "completed": true,
+  "messages": 70,
+  "sha256": "ea8d02fffde8c5068f367510c55c01bfba237e686fc840ecd62a61bc218551a6"
+ },
+ "recovery-attack-defence-a": {
+  "completed": true,
+  "messages": 60,
+  "sha256": "4d6d8563c63620eb2f8e98960978bf650a5f411f38e935de743bcbf5e0a78628"
+ },
+ "recovery-attack-defence-b": {
+  "completed": false,
+  "messages": 50,
+  "sha256": "a5502817842af38b23cb51fe7a7902d59c944bdcb6ed013f1653ce2b3262c03e"
+ },
+ "recovery-difference": {
+  "completed": true,
+  "messages": 135,
+  "sha256": "aad30a081664245b767b2d64f568def1cbd87174b2834fe32b769fc15de35a21"
+ },
+ "recovery-lost-after-upload": {
+  "completed": true,
+  "messages": 66,
+  "sha256": "47c14e13f82dd267b5153c25dc03c157d47144311725c1d40365e43f203b3244"
+ },
+ "recovery-one-missing": {
+  "completed": true,
+  "messages": 64,
+  "sha256": "6545d1453b3efaf575e180ac850f70a2f2a0ac469dd26893ccf1dc15589236c0"
+ },
+ "recovery-three-missing": {
+  "completed": false,
+  "messages": 44,
+  "sha256": "049de876043ecfc80696e5720cc3d272c9f16e327e3ec70b7efcb8ceb248b5ed"
+ },
+ "recovery-two-missing": {
+  "completed": true,
+  "messages": 58,
+  "sha256": "d390d6e6fbde41a620188a6aacc085e456d72ba78a3e3f66b75d648e8324c675"
+ }
+}

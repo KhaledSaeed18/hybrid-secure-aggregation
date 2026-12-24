@@ -96,10 +96,11 @@ def test_create_keys_returns_the_roster_that_it_saved(created):
     assert roster == Roster.load(enrol.roster_path(home))
 
 
-@pytest.mark.parametrize("ids", [(1, 2, 3, 4), (1, 2, 3, 4, 5, 6), (0, 1, 2, 3, 4), ()],
-                         ids=["four", "six", "zero_based", "none"])
-def test_create_keys_needs_passwords_for_exactly_the_ids_1_to_5(tmp_path, ids):
-    """Design section 3: passwords hold exactly ids 1..5."""
+@pytest.mark.parametrize("ids", [
+    (1, 2), tuple(range(1, 9)), (1, 2, 3, 5), (2, 3, 4), (-1, 1, 2, 3), (1, 2, 3, 4.0), (),
+], ids=["two", "eight", "gap", "not_from_one", "negative", "float", "none"])
+def test_create_keys_needs_passwords_for_exactly_the_ids_1_to_n(tmp_path, ids):
+    """Design section 3, DS-28: passwords hold exactly ids 1..n, n from 3 to 7."""
     passwords = {i: secrets.token_urlsafe(16) for i in ids}
     with pytest.raises(ValueError):
         enrol.create_keys(tmp_path / "home", passwords)
@@ -303,10 +304,10 @@ def test_create_keys_without_a_server_password_writes_no_server_file(created):
     assert not enrol.server_public_path(created[0]).exists()
 
 
-@pytest.mark.parametrize("ids", [(0, 1, 2, 3, 4), (0, 1, 2, 3, 4, 5, 6), (0,)],
-                         ids=["zero_to_four", "zero_to_six", "server_only"])
+@pytest.mark.parametrize("ids", [(0, 1, 2), (0, *range(1, 9)), (0, 1, 2, 4), (0,)],
+                         ids=["zero_to_two", "zero_to_eight", "gap", "server_only"])
 def test_create_keys_refuses_other_sets_of_ids_that_hold_the_server(tmp_path, ids):
-    """Interfaces, keys on disk: passwords hold exactly ids 1..5 or exactly 0..5."""
+    """Interfaces, keys on disk: passwords hold exactly ids 1..n or exactly 0..n."""
     passwords = {i: secrets.token_urlsafe(16) for i in ids}
     with pytest.raises(ValueError):
         enrol.create_keys(tmp_path / "home", passwords)

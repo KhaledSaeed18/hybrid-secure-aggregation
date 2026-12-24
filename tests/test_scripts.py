@@ -17,11 +17,13 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from secagg import enrol, wire
+from secagg.cohort import Cohort
 from secagg.demo import TrainingResult
 from secagg.encoding import add_mod
 from secagg.errors import KeyFileError
@@ -95,8 +97,19 @@ def contents(home):
     return {path.name: path.read_bytes() for path in home.iterdir()}
 
 
+ROSTER_LINE = re.compile(r"roster: [3-7] clients")
+
+
 def message_lines(output):
-    return [line for line in output.splitlines() if line.strip()]
+    """The lines of the output, without empty lines and without the line that names the number
+    of clients in the roster, which every script that reads the roster prints (DS-28)."""
+    return [line for line in output.splitlines()
+            if line.strip() and not ROSTER_LINE.fullmatch(line)]
+
+
+def five_client_roster(home):
+    """What load_roster returns, as far as the scripts use it: the number of clients."""
+    return SimpleNamespace(cohort=Cohort(5))
 
 
 def free_port():
@@ -630,10 +643,11 @@ def test_run_demo_passes_the_number_of_local_steps_on(monkeypatch, capsys):
 
     def run_scenario(name, home, passwords, **options):
         received.append(options["local_steps"])
-        return ScenarioResult(name, completed=False, uploads=0)
+        return ScenarioResult(name, completed=False, uploads=0, cohort=Cohort(5))
 
     monkeypatch.setattr(script, "run_scenario", run_scenario)
-    monkeypatch.setattr(script, "read_passwords", lambda **options: {})
+    monkeypatch.setattr(script, "load_roster", five_client_roster)
+    monkeypatch.setattr(script, "read_passwords", lambda cohort, **options: {})
     for arguments in ([], ["--local-steps", "7"]):
         monkeypatch.setattr(sys, "argv", ["run_demo.py", "--scenario", "honest", *arguments])
         script.run(script.parse_arguments())
@@ -660,7 +674,8 @@ def test_run_training_succeeds_only_if_every_round_completed_and_agrees(
         return TrainingResult(history, history, difference, rounds, RoundCheck(error, 0.25))
 
     monkeypatch.setattr(script, "run_training", run_training)
-    monkeypatch.setattr(script, "read_passwords", lambda **options: {})
+    monkeypatch.setattr(script, "load_roster", five_client_roster)
+    monkeypatch.setattr(script, "read_passwords", lambda cohort, **options: {})
     monkeypatch.setattr(sys, "argv", ["run_training.py", "--rounds", "3", "--local-steps", "4"])
     assert script.run(script.parse_arguments()) is expected
     assert received == [4]
@@ -898,6 +913,7 @@ def test_verify_evidence_accepts_a_record_and_names_the_round_and_clients(
     assert named(0, "round"), output
     assert named(3, "client"), output
     assert named(1, "client"), output
+    assert "roster: 5 clients" in lines, output  # every script that reads the roster
 
 
 def test_verify_evidence_prints_the_start_of_both_fingerprints(

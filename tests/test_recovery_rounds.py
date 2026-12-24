@@ -38,6 +38,9 @@ from secagg.server import Server, ServerState
 from secagg.shamir import combine
 from secagg.training import max_difference, plain_round, train_secure, weights_from_sums
 from secagg.wire import MsgType
+from secagg.cohort import Cohort
+
+FIVE = Cohort(5)  # the default number of clients
 
 IDS = (1, 2, 3, 4, 5)
 ROUND = 7
@@ -339,7 +342,7 @@ class TwoMessageServer(Server):
     def round_message_for(self, client_id):
         weights = init_weights(99) if client_id in (4, 5) else self.weights
         return encode(
-            RoundMessage(self.round_no, self.learning_rate, *weights, local_steps=1))
+            RoundMessage(self.round_no, self.learning_rate, *weights, local_steps=1), FIVE)
 
 
 def test_limit_defence_a_alone_does_not_cover_disagreement_with_missing_clients(make_clients):
@@ -538,7 +541,7 @@ def test_a_late_upload_cannot_be_opened_by_declaring_its_sender_missing(make_cli
     slot = {i: body[9 + 2 * 384:9 + 3 * 384] for i, body in released.items()}
     adverts = server._adverts
     pubs = {i: adverts[i][9:393] for i in IDS}
-    x = rebuild_exponent(slot, pubs[3])  # so the server knows the mask key of client 3
+    x = rebuild_exponent(slot, pubs[3], FIVE)  # so the server knows the mask key of client 3
     h = fingerprint(server.round_message_for(3))
     stripped = server.received_updates[3].copy()
     for i in (1, 2, 4, 5):
@@ -772,7 +775,7 @@ def test_the_shares_a_client_holds_belong_to_the_secrets_of_the_senders(make_cli
     clients = make_clients()
     play_until(honest(), clients, MsgType.SURVIVORS)
     held = {i: clients[i]._held for i in (1, 2, 5)}
-    assert combine({i: held[i][4][384:] for i in held}) == int.from_bytes(
+    assert combine({i: held[i][4][384:] for i in held}, FIVE) == int.from_bytes(
         clients[4]._seed, "big")
-    assert combine({i: held[i][4][:384] for i in held}) == (
+    assert combine({i: held[i][4][:384] for i in held}, FIVE) == (
         clients[4]._dh_key.private_numbers().x)

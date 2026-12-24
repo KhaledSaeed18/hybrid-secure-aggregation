@@ -172,7 +172,7 @@ def test_weights_from_sums_adds_a_fifth_of_each_sum_to_the_previous_weights():
     """Interfaces, training.py: weights_from_sums does what the server does."""
     start = model.init_weights(0)
     sums = made_up_sums(3)
-    results = training.weights_from_sums(start, sums)
+    results = training.weights_from_sums(start, sums, [5, 5, 5])
     assert len(results) == 3
     previous = start
     for raw_sum, result in zip(sums, results):
@@ -183,14 +183,14 @@ def test_weights_from_sums_adds_a_fifth_of_each_sum_to_the_previous_weights():
 
 def test_weights_from_sums_of_no_sums_is_an_empty_list():
     """Interfaces, training.py: the list is as long as raw_sums."""
-    assert training.weights_from_sums(model.init_weights(0), []) == []
+    assert training.weights_from_sums(model.init_weights(0), [], []) == []
 
 
 def test_weights_from_sums_does_not_change_its_arguments():
     """Interfaces, training.py: no function changes its arguments."""
     start = model.init_weights(0)
     sums = made_up_sums(2)
-    training.weights_from_sums(start, sums)
+    training.weights_from_sums(start, sums, [5, 5])
     assert same_weights(start, model.init_weights(0))
     assert same_weights(sums, made_up_sums(2))
 
@@ -201,7 +201,7 @@ def test_history_from_sums_agrees_with_weights_from_sums(count):
     start = model.init_weights(0)
     sums = made_up_sums(count)
     history = training.history_from_sums(start, sums, make_samples())
-    steps = [start, *training.weights_from_sums(start, sums)]
+    steps = [start, *training.weights_from_sums(start, sums, [5] * count)]
     assert history.completed_rounds == count
     assert len(history.losses) == len(history.correct) == count + 1
     assert list(history.losses) == pytest.approx(

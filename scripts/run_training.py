@@ -1,4 +1,4 @@
-"""Train with six real processes and compare with unprotected averaging (design sections 8, 9)."""
+"""Train with real processes and compare with unprotected averaging (design sections 8, 9)."""
 
 import argparse
 import pathlib
@@ -10,8 +10,8 @@ sys.path.insert(0, str(REPOSITORY / "src"))
 
 from secagg.cli import exit_status
 from secagg.demo import run_training
-from secagg.enrol import default_home, read_passwords
-from secagg.params import CLIP, DEFAULT_LOCAL_STEPS, MAX_LOCAL_STEPS, N_CLIENTS
+from secagg.enrol import default_home, load_roster, read_passwords
+from secagg.params import CLIP, DEFAULT_LOCAL_STEPS, MAX_LOCAL_STEPS
 from secagg.processes import install_stop_handlers
 from secagg.training import ROUNDING_BOUND, check_local_steps
 
@@ -24,7 +24,7 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--home", type=pathlib.Path, default=default_home(),
                         help="directory of the key files and the roster (default: %(default)s)")
     parser.add_argument("--same-password", action="store_true",
-                        help="ask once; all five key files have the same password")
+                        help="ask once; every key file has the same password")
     parser.add_argument("--rounds", type=int, default=20)
     parser.add_argument("--learning-rate", type=float, default=0.1)
     parser.add_argument("--local-steps", type=int, default=DEFAULT_LOCAL_STEPS, metavar="N",
@@ -53,7 +53,7 @@ def check_plot_path(path: pathlib.Path) -> pathlib.Path:
     return path
 
 
-def print_table(result) -> None:
+def print_table(result, n: int) -> None:
     """Print the starting model and then one line for each completed round."""
     row = "{:>5}  {:>14}  {:>10}  {:>7}"
     header = row.format("round", "protected loss", "plain loss", "correct")
@@ -65,7 +65,7 @@ def print_table(result) -> None:
             "start" if number == 0 else number,
             f"{secure_loss:.6f}",
             f"{plain_loss:.6f}",
-            f"{correct}/{N_CLIENTS}",
+            f"{correct}/{n}",
         ))
 
 
@@ -93,13 +93,15 @@ def run(args: argparse.Namespace) -> bool:
     # Checked first, so that a bad number or path does not waste a whole run.
     check_local_steps(args.local_steps)
     plot = None if args.plot is None else check_plot_path(args.plot)
-    passwords = read_passwords(same_password=args.same_password, confirm=False)
+    cohort = load_roster(args.home).cohort  # the number of clients (DS-28)
+    print(f"roster: {cohort.n} clients")
+    passwords = read_passwords(cohort, same_password=args.same_password, confirm=False)
     result = run_training(args.home, passwords, args.rounds,
                           learning_rate=args.learning_rate, local_steps=args.local_steps,
                           seed=args.seed)
     if args.local_steps != DEFAULT_LOCAL_STEPS:
         print(f"Every client does {args.local_steps} local training steps in a round.")
-    print_table(result)
+    print_table(result, cohort.n)
     print()
     print(f"Completed rounds:                              "
           f"{result.secure.completed_rounds} of {result.rounds_requested}")

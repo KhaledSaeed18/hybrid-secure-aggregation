@@ -22,7 +22,7 @@ import numpy as np
 
 from secagg.client import ClientState
 from secagg.errors import ProtocolError
-from secagg.params import CLIENT_IDS, N_CLIENTS, RECOVERY_WAIT_SECONDS, TIMEOUT_SECONDS
+from secagg.params import MAX_CLIENTS, RECOVERY_WAIT_SECONDS, TIMEOUT_SECONDS
 from secagg.server import ServerState
 from secagg.wire import MsgType, pack_id, recv_frame, send_frame
 
@@ -95,12 +95,13 @@ def serve(
     timeout: float = TIMEOUT_SECONDS,
     on_event=None,
 ) -> list[RoundReport]:
-    """Wait for the five clients, run the rounds, and return one RoundReport per round."""
+    """Wait for every client of the server's cohort, run the rounds, return their reports."""
     say = on_event or _no_event
     connections = {}  # client id -> socket; a client whose connection failed is removed
     outcomes = []
     try:
-        _Lobby(listener, connections, timeout, say).wait_for_everybody()
+        say(f"waiting for {server.cohort.n} clients")
+        _Lobby(listener, connections, timeout, say, server.cohort).wait_for_everybody()
         for round_no in range(first_round, first_round + rounds):
             _run_round(server, connections, round_no, timeout, say)
             completed = server.raw_sum is not None
@@ -128,7 +129,7 @@ def serve(
 
 
 class _Lobby:
-    """The wait for the five clients before the first round.
+    """The wait for the clients of the cohort before the first round.
 
     A connection that sends nothing only sits in the selector, and is closed when it has not
     said HELLO within `timeout` seconds. At most MAX_SILENT of them are kept: when that many
@@ -140,8 +141,9 @@ class _Lobby:
     notice and its id is free again.
     """
 
-    def __init__(self, listener, connections, timeout, say):
+    def __init__(self, listener, connections, timeout, say, cohort):
         self.listener = listener
+        self.cohort = cohort  # the server's own number of clients (DS-28)
         self.connections = connections  # client id -> socket, filled here
         self.timeout = timeout
         self.say = say
@@ -149,11 +151,11 @@ class _Lobby:
         self.selector = selectors.DefaultSelector()
 
     def wait_for_everybody(self) -> None:
-        """Return when all five clients have sent a valid HELLO."""
+        """Return when every client of the cohort has sent a valid HELLO."""
         self.listener.setblocking(False)  # a connection may be gone before accept is called
         try:
             self.selector.register(self.listener, selectors.EVENT_READ)
-            while len(self.connections) < N_CLIENTS:
+            while len(self.connections) < self.cohort.n:
                 # Wake up at least once a second to close connections whose time is up.
                 for key, _ in self.selector.select(timeout=1.0):
                     if key.fileobj is self.listener:
@@ -186,6 +188,12 @@ class _Lobby:
         del self.silent[sock]
         if client_id is None or client_id in self.connections:
             self._turn_away(sock, "connection refused: no valid HELLO, or the id is already taken")
+            return
+        if not self.cohort.has(client_id):
+            # The server's own output. The client gets only the closed connection (DS-28).
+            n = self.cohort.n
+            self._turn_away(
+                sock, f"connection refused: client {client_id} is not one of the {n} clients")
             return
         self.connections[client_id] = sock
         self.selector.modify(sock, selectors.EVENT_READ, client_id)
@@ -240,7 +248,7 @@ def _read_hello(sock, timeout) -> int | None:
         msg_type, body = recv_frame(sock, timeout)
     except ProtocolError:
         return None
-    if msg_type != MsgType.HELLO or len(body) != 1 or body[0] not in CLIENT_IDS:
+    if msg_type != MsgType.HELLO or len(body) != 1 or not 1 <= body[0] <= MAX_CLIENTS:
         return None
     return body[0]
 

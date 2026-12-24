@@ -9,6 +9,9 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from secagg.masks import apply_masks, derive_mask_key, mask_vector
+from secagg.cohort import Cohort
+
+FIVE = Cohort(5)  # the default number of clients
 
 D = 25_450
 IDS = (1, 2, 3, 4, 5)
@@ -162,12 +165,12 @@ def test_masks_of_higher_ids_are_added_and_of_lower_ids_subtracted(own_id, mask_
     """Section 7, step 4: y = q + masks of j > i - masks of j < i, modulo 2^32."""
     q = np.array([0, 7, 2**32 - 1], dtype=np.uint32)
     expected = [(value + mask_sum) % 2**32 for value in (0, 7, 2**32 - 1)]
-    assert apply_masks(q, own_id, small_masks(own_id)).tolist() == expected
+    assert apply_masks(q, own_id, small_masks(own_id), FIVE).tolist() == expected
 
 
 def test_the_masked_vector_has_the_shape_of_the_input_and_type_uint32():
     """Section 7, step 4: the result is a vector modulo 2^32."""
-    y = apply_masks(np.zeros(3, dtype=np.uint32), 3, small_masks(3))
+    y = apply_masks(np.zeros(3, dtype=np.uint32), 3, small_masks(3), FIVE)
     assert y.shape == (3,)
     assert y.dtype == np.uint32
 
@@ -183,7 +186,7 @@ def test_values_wrap_modulo_two_to_the_32_without_warnings():
     }
     with warnings.catch_warnings(), np.errstate(all="raise"):
         warnings.simplefilter("error")
-        y = apply_masks(q, 3, masks)
+        y = apply_masks(q, 3, masks, FIVE)
     assert y.tolist() == [2, 2**32 - 5]
 
 
@@ -191,7 +194,7 @@ def test_apply_masks_does_not_modify_its_inputs():
     """Section 8 compares the sum with the vectors q that were used, so q must stay unchanged."""
     q = np.array([1, 2, 3], dtype=np.uint32)
     masks = small_masks(3)
-    apply_masks(q, 3, masks)
+    apply_masks(q, 3, masks, FIVE)
     assert q.tolist() == [1, 2, 3]
     assert sorted(masks) == [1, 2, 4, 5]
     for j, mask in masks.items():
@@ -202,7 +205,7 @@ def test_apply_masks_does_not_modify_its_inputs():
 def test_an_input_vector_of_another_type_is_rejected(dtype):
     """DS-14: only uint32 vectors are masked."""
     with pytest.raises(ValueError):
-        apply_masks(np.zeros(3, dtype=dtype), 3, small_masks(3))
+        apply_masks(np.zeros(3, dtype=dtype), 3, small_masks(3), FIVE)
 
 
 @pytest.mark.parametrize("dtype", [np.int32, np.int64, np.uint64, np.float64])
@@ -211,7 +214,7 @@ def test_a_mask_of_another_type_is_rejected(dtype):
     masks = small_masks(3)
     masks[4] = masks[4].astype(dtype)
     with pytest.raises(ValueError):
-        apply_masks(np.zeros(3, dtype=np.uint32), 3, masks)
+        apply_masks(np.zeros(3, dtype=np.uint32), 3, masks, FIVE)
 
 
 @pytest.mark.parametrize("shape", [(1,), (2,), (4,), (1, 3)])
@@ -220,7 +223,7 @@ def test_a_mask_of_another_shape_is_rejected(shape):
     masks = small_masks(3)
     masks[4] = np.zeros(shape, dtype=np.uint32)
     with pytest.raises(ValueError):
-        apply_masks(np.zeros(3, dtype=np.uint32), 3, masks)
+        apply_masks(np.zeros(3, dtype=np.uint32), 3, masks, FIVE)
 
 
 def test_a_mask_for_the_own_id_is_rejected():
@@ -228,7 +231,7 @@ def test_a_mask_for_the_own_id_is_rejected():
     masks = small_masks(3)
     masks[3] = np.zeros(3, dtype=np.uint32)
     with pytest.raises(ValueError):
-        apply_masks(np.zeros(3, dtype=np.uint32), 3, masks)
+        apply_masks(np.zeros(3, dtype=np.uint32), 3, masks, FIVE)
 
 
 # --- the sum over all five clients
@@ -250,7 +253,7 @@ def masked_and_true_sum(fingerprints):
             if j != i:
                 secret = pair_secrets[min(i, j), max(i, j)]
                 masks[j] = mask_vector(derive_mask_key(secret, ROUND, i, j, fingerprints[i]))
-        y = apply_masks(q, i, masks)
+        y = apply_masks(q, i, masks, FIVE)
         assert not np.array_equal(y, q)  # the vector really is masked
         masked_sum += y
         true_sum += q
@@ -294,9 +297,9 @@ def test_apply_masks_refuses_anything_but_four_masks():
     three_masks = small_masks(3)
     del three_masks[5]
     with pytest.raises(ValueError):
-        apply_masks(q, 3, three_masks)
+        apply_masks(q, 3, three_masks, FIVE)
     with pytest.raises(ValueError):
-        apply_masks(q, 3, {})
+        apply_masks(q, 3, {}, FIVE)
 
 
 @pytest.mark.parametrize("length", [16, 31])
@@ -308,13 +311,13 @@ def test_mask_vector_refuses_a_key_that_is_not_32_bytes(length):
 
 @pytest.mark.parametrize("round_no, own_id, other_id", [
     (ROUND, 0, 4),
-    (ROUND, 2, 6),
+    (ROUND, 2, 8),
     (-1, 2, 4),
     (2**64, 2, 4),
 ])
 def test_derive_mask_key_refuses_a_client_id_or_round_out_of_range(
     secret, fingerprint, round_no, own_id, other_id
 ):
-    """Section 2 and DS-12: ids are 1 to 5 and a round number is 8 unsigned bytes."""
+    """Section 2 and DS-12: ids are 1 to 7 and a round number is 8 unsigned bytes."""
     with pytest.raises(ValueError):
         derive_mask_key(secret, round_no, own_id, other_id, fingerprint)

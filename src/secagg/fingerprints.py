@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from secagg.errors import ProtocolError
 from secagg.identity import Roster, sign, verify
 from secagg.kex import encode_id
-from secagg.params import CLIENT_IDS, HASH_BYTES, LABEL_FP, N_CLIENTS, SIG_BYTES
+from secagg.params import HASH_BYTES, LABEL_FP, SIG_BYTES
 from secagg.wire import ID_BYTES, ROUND_BYTES, pack_round, split_evenly
 
 FINGERPRINT_BYTES = ROUND_BYTES + ID_BYTES + HASH_BYTES + HASH_BYTES + SIG_BYTES  # 457
@@ -44,18 +44,20 @@ def make_fingerprint(
 def check_fingerprint_list(
     body: bytes, round_no: int, own_id: int, own_entry: bytes, h: bytes, t: bytes, roster: Roster
 ) -> None:
-    """Return only if all five clients signed our own h and T for this round.
+    """Return only if every client of the roster signed our own h and T for this round.
 
     Any failure in the received list raises ProtocolError. A ValueError means that the
     caller passed a bad round, id, h or T of its own.
     """
+    cohort = roster.cohort  # the number from our own roster, never from the server (DS-28)
+    cohort.check_id(own_id)
     fingerprint_signed_bytes(round_no, own_id, h, t)  # raises ValueError on a bad argument
-    if len(body) != N_CLIENTS * FINGERPRINT_BYTES:
+    if len(body) != cohort.n * FINGERPRINT_BYTES:
         raise ProtocolError("the fingerprint list has the wrong length")
 
-    for j, entry in zip(CLIENT_IDS, split_evenly(body, FINGERPRINT_BYTES)):
+    for j, entry in zip(cohort.ids, split_evenly(body, FINGERPRINT_BYTES)):
         # Position j must hold the entry of client j. Without this rule the server could
-        # send us five copies of our own entry, and every value and signature would match.
+        # send us n copies of our own entry, and every value and signature would match.
         if entry[ROUND_END:ID_END] != encode_id(j):
             raise ProtocolError(f"fingerprint list position {j} holds another id")
         if entry[:ROUND_END] != pack_round(round_no):

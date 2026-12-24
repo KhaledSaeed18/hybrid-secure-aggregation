@@ -10,6 +10,9 @@ import pytest
 from secagg.errors import ProtocolError
 from secagg.params import WEIGHT_LIMIT
 from secagg.roundmsg import RoundMessage, encode, fingerprint, parse
+from secagg.cohort import Cohort
+
+FIVE = Cohort(5)  # the default number of clients
 
 ROUND = 0x0102030405060708
 RATE = 0.125
@@ -68,7 +71,7 @@ def bytes_by_hand(msg):
 
 def patched(offset, new_bytes):
     """A valid message with some bytes overwritten at one place."""
-    data = bytearray(encode(make_message()))
+    data = bytearray(encode(make_message(), FIVE))
     data[offset:offset + len(new_bytes)] = new_bytes
     return bytes(data)
 
@@ -76,24 +79,24 @@ def patched(offset, new_bytes):
 def assert_rejected(data):
     """The message is refused when the expected round is the honest one."""
     with pytest.raises(ProtocolError):
-        parse(data, ROUND)
+        parse(data, ROUND, FIVE)
 
 
 def test_encode_matches_the_layout_built_by_hand_byte_for_byte():
     """Section 5 and DS-12: fixed layout, big-endian, row order."""
     msg = make_message()
-    assert encode(msg) == bytes_by_hand(msg)
+    assert encode(msg, FIVE) == bytes_by_hand(msg)
 
 
 def test_encoded_message_has_the_fixed_total_length():
     """Section 5: 56 header bytes and 25,450 values of 8 bytes."""
-    assert len(encode(make_message())) == TOTAL == 56 + 8 * 25_450
+    assert len(encode(make_message(), FIVE)) == TOTAL == 56 + 8 * 25_450
 
 
 def test_header_fields_sit_at_their_documented_offsets():
     """Section 5: magic at 0, round at 12, learning rate at 40, weights from 56."""
     msg = make_message()
-    data = encode(msg)
+    data = encode(msg, FIVE)
     assert data[0:12] == b"SECAGG-RM-v1"
     assert data[12:20] == bytes([1, 2, 3, 4, 5, 6, 7, 8])
     assert data[20:26] == bytes([5, 1, 2, 3, 4, 5])
@@ -109,7 +112,7 @@ def test_header_fields_sit_at_their_documented_offsets():
 def test_parse_reads_a_message_built_by_hand():
     """Section 5: the parser follows the table, not only its own encoder."""
     msg = make_message()
-    got = parse(bytes_by_hand(msg), ROUND)
+    got = parse(bytes_by_hand(msg), ROUND, FIVE)
     assert got.round_no == ROUND
     assert got.learning_rate == RATE
     for name in ("W1", "b1", "W2", "b2"):
@@ -118,7 +121,7 @@ def test_parse_reads_a_message_built_by_hand():
 
 def test_parsed_arrays_are_native_writable_float64_copies():
     """Section 5: the parsed values are independent of the received bytes."""
-    got = parse(encode(make_message()), ROUND)
+    got = parse(encode(make_message(), FIVE), ROUND, FIVE)
     for array, shape in ((got.W1, (32, 784)), (got.b1, (32,)), (got.W2, (10, 32)), (got.b2, (10,))):
         assert array.shape == shape
         assert array.dtype == np.float64
@@ -129,16 +132,16 @@ def test_parsed_arrays_are_native_writable_float64_copies():
 @pytest.mark.parametrize("round_no", [0, 1, 2**64 - 1])
 def test_the_smallest_and_largest_round_numbers_survive_a_round_trip(round_no):
     """DS-12: the round number is an unsigned 8-byte integer."""
-    data = encode(make_message(round_no=round_no))
+    data = encode(make_message(round_no=round_no), FIVE)
     assert data[12:20] == round_no.to_bytes(8, "big")
-    assert parse(data, round_no).round_no == round_no
+    assert parse(data, round_no, FIVE).round_no == round_no
 
 
 @pytest.mark.parametrize("round_no", [-1, 2**64])
 def test_encode_rejects_a_round_number_out_of_range(round_no):
     """DS-12: the round number must fit 8 bytes."""
     with pytest.raises(ValueError):
-        encode(make_message(round_no=round_no))
+        encode(make_message(round_no=round_no), FIVE)
 
 
 @pytest.mark.parametrize("name, bad", [
@@ -157,7 +160,7 @@ def test_encode_rejects_a_wrong_shape_or_dtype(name, bad):
     fields = {key: getattr(msg, key) for key in names}
     fields[name] = bad
     with pytest.raises(ValueError):
-        encode(RoundMessage(**fields))
+        encode(RoundMessage(**fields), FIVE)
 
 
 @pytest.mark.parametrize("change", [
@@ -168,7 +171,7 @@ def test_encode_rejects_a_wrong_shape_or_dtype(name, bad):
 ])
 def test_a_message_of_the_wrong_length_is_rejected(change):
     """Section 5: no missing and no trailing bytes."""
-    assert_rejected(change(encode(make_message())))
+    assert_rejected(change(encode(make_message(), FIVE)))
 
 
 @pytest.mark.parametrize("offset", [MAGIC_AT, 11])
@@ -186,7 +189,7 @@ def test_a_message_for_another_round_is_rejected(other):
 def test_a_valid_message_is_rejected_when_another_round_is_expected():
     """Section 5: the caller's round number decides."""
     with pytest.raises(ProtocolError):
-        parse(encode(make_message()), ROUND + 1)
+        parse(encode(make_message(), FIVE), ROUND + 1, FIVE)
 
 
 @pytest.mark.parametrize("count", [0, 4, 6, 255])
@@ -238,7 +241,7 @@ def test_a_learning_rate_that_is_not_finite_or_out_of_range_is_rejected(rate):
 @pytest.mark.parametrize("rate", [0.0, 1.0])
 def test_a_learning_rate_at_either_end_of_the_range_is_accepted(rate):
     """Sections 5 and 10: zero is accepted on purpose, and so is one."""
-    assert parse(patched(RATE_AT, struct.pack(">d", rate)), ROUND).learning_rate == rate
+    assert parse(patched(RATE_AT, struct.pack(">d", rate)), ROUND, FIVE).learning_rate == rate
 
 
 @pytest.mark.parametrize("value", [0, 2, 2**32 - 1])
@@ -256,21 +259,21 @@ def test_a_number_of_local_steps_outside_the_limits_is_rejected(value):
 @pytest.mark.parametrize("value", [1, 2, 10])
 def test_a_number_of_local_steps_inside_the_limits_is_returned(value):
     """Section 5: 1 to 10. Both ends are accepted."""
-    assert parse(patched(STEPS_AT, struct.pack(">I", value)), ROUND).local_steps == value
+    assert parse(patched(STEPS_AT, struct.pack(">I", value)), ROUND, FIVE).local_steps == value
 
 
 @pytest.mark.parametrize("value", [0, 1, 11, 2**32 - 1])
 def test_encode_writes_any_unsigned_number_of_local_steps(value):
     """Interfaces, local steps: a malicious server may send anything."""
     msg = make_message(local_steps=value)
-    assert encode(msg) == bytes_by_hand(msg)
+    assert encode(msg, FIVE) == bytes_by_hand(msg)
 
 
 @pytest.mark.parametrize("value", [-1, 2**32, 2.0, None])
 def test_encode_refuses_a_number_of_local_steps_that_does_not_fit(value):
     """Interfaces, local steps: a ValueError, not an error of the struct module."""
     with pytest.raises(ValueError):
-        encode(make_message(local_steps=value))
+        encode(make_message(local_steps=value), FIVE)
 
 
 def test_a_message_without_the_number_of_local_steps_cannot_be_built():
@@ -289,7 +292,7 @@ def test_a_message_with_one_local_step_has_the_recorded_fingerprint():
         values = (np.arange(start, start + size) % 1000 - 500) / 256.0  # exact in float64
         arrays.append(values.reshape(shape))
         start += size
-    message = encode(RoundMessage(7, 0.1, *arrays, local_steps=1))
+    message = encode(RoundMessage(7, 0.1, *arrays, local_steps=1), FIVE)
     assert fingerprint(message).hex() == (
         "b8d4850e882e2801aecf6e684387cd9afc478578a078b7c9919a7c9bf4109097"
     )
@@ -333,14 +336,14 @@ def test_a_weight_just_above_the_limit_is_rejected(offset, value):
 @pytest.mark.parametrize("offset", list(WEIGHT_PLACES.values()), ids=list(WEIGHT_PLACES))
 def test_a_weight_exactly_at_the_limit_is_accepted(offset, value):
     """DS-15: the limit itself is allowed."""
-    got = parse(patched(offset, struct.pack(">d", value)), ROUND)
+    got = parse(patched(offset, struct.pack(">d", value)), ROUND, FIVE)
     values = np.concatenate([got.W1.ravel(), got.b1, got.W2.ravel(), got.b2])
     assert values[(offset - W1_AT) // 8] == value
 
 
 def test_fingerprint_is_sha256_of_the_exact_bytes():
     """DS-6: h = SHA-256(the bytes received)."""
-    data = encode(make_message())
+    data = encode(make_message(), FIVE)
     assert fingerprint(data) == hashlib.sha256(data).digest()
     assert len(fingerprint(data)) == 32
 
@@ -354,7 +357,7 @@ def test_fingerprint_does_not_parse_or_re_encode_its_input():
 @pytest.mark.parametrize("start, end", list(zip(REGIONS[:-1], REGIONS[1:])))
 def test_changing_one_byte_in_any_field_changes_the_fingerprint(start, end):
     """Section 13 and DS-7: changing any single field changes h."""
-    data = encode(make_message())
+    data = encode(make_message(), FIVE)
     for position in (start, end - 1):
         changed = bytearray(data)
         changed[position] ^= 1
@@ -363,8 +366,8 @@ def test_changing_one_byte_in_any_field_changes_the_fingerprint(start, end):
 
 def test_a_different_learning_rate_gives_a_different_fingerprint():
     """DS-7: the training settings are covered by h, not only the weights."""
-    rigged = encode(make_message(learning_rate=0.0))
-    assert fingerprint(rigged) != fingerprint(encode(make_message()))
+    rigged = encode(make_message(learning_rate=0.0), FIVE)
+    assert fingerprint(rigged) != fingerprint(encode(make_message(), FIVE))
 
 
 def test_a_round_message_is_frozen_and_can_be_compared():

@@ -91,8 +91,8 @@ def test_a_round_number_outside_8_bytes_is_a_value_error(round_no):
         fingerprint_signed_bytes(round_no, 1, H, T)
 
 
-@pytest.mark.parametrize("client_id", [0, 6])
-def test_an_id_outside_1_to_5_is_a_value_error(client_id):
+@pytest.mark.parametrize("client_id", [0, 8])
+def test_an_id_outside_1_to_7_is_a_value_error(client_id):
     """Interface: ValueError on a bad id."""
     with pytest.raises(ValueError):
         fingerprint_signed_bytes(ROUND, client_id, H, T)
@@ -110,7 +110,7 @@ def test_a_hash_that_is_not_32_bytes_is_a_value_error(bad):
 def test_make_fingerprint_refuses_bad_arguments(signing_keys):
     """Interface: the same limits hold when the whole body is built."""
     for round_no, client_id, h, t in [
-        (-1, 1, H, T), (ROUND, 6, H, T), (ROUND, 1, H[:31], T), (ROUND, 1, H, T[:31]),
+        (-1, 1, H, T), (ROUND, 8, H, T), (ROUND, 1, H[:31], T), (ROUND, 1, H, T[:31]),
     ]:
         with pytest.raises(ValueError):
             make_fingerprint(round_no, client_id, h, t, signing_keys[1])

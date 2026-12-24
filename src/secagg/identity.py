@@ -8,7 +8,14 @@ from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from secagg.params import CLIENT_IDS, PSS_SALT_BYTES, RSA_BITS, RSA_PUBLIC_EXPONENT
+from secagg.cohort import Cohort
+from secagg.params import (
+    DEFAULT_CLIENTS,
+    MAX_CLIENTS,
+    PSS_SALT_BYTES,
+    RSA_BITS,
+    RSA_PUBLIC_EXPONENT,
+)
 
 ROSTER_VERSION = 1
 
@@ -88,19 +95,22 @@ def _object_without_duplicates(pairs: list) -> dict:
 
 
 class Roster:
-    """The public keys of the five clients.
+    """The public keys of the clients 1 to n, with n from 3 to 7.
 
     DS-5: every client reads this from its own disk. It is never accepted from the
     network, because a server that could choose the keys could pose as any client.
+    DS-28: it is also where a client takes the number of clients from.
     """
 
     def __init__(self, keys: dict[int, rsa.RSAPublicKey]):
-        """Keep a copy of the five keys.
+        """Keep a copy of the keys.
 
-        Raises ValueError unless the ids are exactly 1..5 and all five keys are different.
+        Raises ValueError unless the ids are exactly 1..n with n from 3 to 7 and all keys
+        are different.
         """
-        if set(keys) != set(CLIENT_IDS):
-            raise ValueError("a roster must hold exactly the client ids 1 to 5")
+        if not all(isinstance(i, int) and not isinstance(i, bool) for i in keys):
+            raise ValueError("roster ids must be whole numbers")
+        self.cohort = Cohort.of(keys)  # ValueError for a gap, two or eight clients
         for public_key in keys.values():
             _check_public_key(public_key)
         # Two clients with one key could sign for each other. This catches a setup mistake.
@@ -109,17 +119,25 @@ class Roster:
         self._keys = dict(keys)
 
     def public_key(self, client_id: int) -> rsa.RSAPublicKey:
-        """Return the public key of one client. Raises KeyError for an unknown id."""
+        """Return the public key of one client. Raises KeyError for an id not in the roster."""
         return self._keys[client_id]
 
     def save(self, path) -> None:
-        """Write the roster as JSON. It holds public keys only, so it is not encrypted."""
+        """Write the roster as JSON. It holds public keys only, so it is not encrypted.
+
+        DS-30: a roster for another number than five states its size, so that a roster that
+        has lost an entry is not taken for a smaller one. A roster for five is written as
+        before, without the field, so its bytes stay the same.
+        """
         clients = {
             str(i): base64.b64encode(public_key_to_der(self._keys[i])).decode("ascii")
-            for i in CLIENT_IDS
+            for i in self.cohort.ids
         }
+        data = {"version": ROSTER_VERSION, "clients": clients}
+        if self.cohort.n != DEFAULT_CLIENTS:
+            data["size"] = self.cohort.n
         with open(path, "w", encoding="ascii") as file:
-            json.dump({"version": ROSTER_VERSION, "clients": clients}, file, indent=2)
+            json.dump(data, file, indent=2)
 
     @classmethod
     def load(cls, path) -> "Roster":
@@ -131,16 +149,31 @@ class Roster:
             data = json.loads(content, object_pairs_hook=_object_without_duplicates)
         except RecursionError:
             raise ValueError("the roster file is nested too deeply") from None
-        if not isinstance(data, dict) or set(data) != {"version", "clients"}:
-            raise ValueError("a roster file must hold exactly 'version' and 'clients'")
+        if not isinstance(data, dict) or set(data) not in (
+            {"version", "clients"}, {"version", "clients", "size"}
+        ):
+            raise ValueError("a roster file must hold 'version', 'clients' and maybe 'size'")
         # In Python True == 1 and 1.0 == 1, so the type is checked too.
         if type(data["version"]) is not int or data["version"] != ROSTER_VERSION:
             raise ValueError("unknown roster version")
+        # DS-30: the size is stated for every number but five, and five has only one form.
+        if "size" in data:
+            size = data["size"]
+            if type(size) is not int or size == DEFAULT_CLIENTS:
+                raise ValueError("the roster size must be a whole number other than 5")
+        else:
+            size = DEFAULT_CLIENTS
+        try:
+            cohort = Cohort(size)
+        except ValueError:
+            raise ValueError("the roster size must be 3 to 7") from None
         clients = data["clients"]
-        if not isinstance(clients, dict) or set(clients) != {str(i) for i in CLIENT_IDS}:
-            raise ValueError("a roster file must hold exactly the client ids 1 to 5")
+        if not isinstance(clients, dict) or set(clients) != {str(i) for i in cohort.ids}:
+            raise ValueError(
+                f"the roster states {size} clients, so it must hold exactly the ids 1 to {size}"
+            )
         keys = {}
-        for i in CLIENT_IDS:
+        for i in cohort.ids:
             text = clients[str(i)]
             if not isinstance(text, str):
                 raise ValueError("a roster key must be a base64 string")
@@ -148,10 +181,10 @@ class Roster:
         return cls(keys)
 
     def __eq__(self, other) -> bool:
-        """Two rosters are equal if all five keys have the same DER encoding."""
+        """Two rosters are equal if they have the same ids and every key has the same DER."""
         if not isinstance(other, Roster):
             return NotImplemented
-        return all(
+        return self.cohort == other.cohort and all(
             public_key_to_der(self._keys[i]) == public_key_to_der(other._keys[i])
-            for i in CLIENT_IDS
+            for i in self.cohort.ids
         )

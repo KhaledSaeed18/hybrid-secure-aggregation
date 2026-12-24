@@ -5,9 +5,9 @@ property does **not** cover. It is the security argument in one place; the byte-
 are in [design-spec.md](design-spec.md) and the exact interfaces in
 [interfaces.md](interfaces.md). Every property ends with the tests that hold it.
 
-The system is a pairwise-masking secure aggregation protocol: one server and five clients,
-six processes over TCP. The server learns the sum of the five clients' model updates and no
-single update. A malicious server is the adversary.
+The system is a pairwise-masking secure aggregation protocol: one server and 3 to 7
+clients (five by default), one process each, over TCP. The server learns the sum of the
+clients' model updates and, from one round and with defence A or B on, no single update. A malicious server is the adversary.
 
 ## 1. Threat model
 
@@ -16,8 +16,9 @@ single update. A malicious server is the adversary.
   chooses the model, the training settings and, with dropout recovery, who counts as
   present.
 - **The clients are honest.** Each holds its own RSA signing key, encrypted on its own disk,
-  and the list of the five public keys (the roster), fixed before the first round and never
-  taken from the network.
+  and the list of the public keys of all clients (the roster), fixed before the first round
+  and never taken from the network. The roster also fixes the number of clients and states it
+  (DS-28, DS-30).
 - An outsider on the network can do no more than the server, which already sees and controls
   every byte, so defending against the server covers the outsider.
 
@@ -26,7 +27,7 @@ single update. A malicious server is the adversary.
 The guarantees below hold only while all of these hold.
 
 1. **Honest clients.** No client shares its secrets with the server or with another client.
-2. **A trusted roster.** The five public keys reach each client out of band; the server
+2. **A trusted roster.** The public keys, and with them the number of clients, reach each client out of band; the server
    never supplies them. (A server that chose the keys could impersonate any client.)
 3. **Secure randomness.** `os.urandom` and the library's key generation are unpredictable.
 4. **Hard problems.** The Diffie-Hellman and RSA problems are hard at the 3072-bit level
@@ -34,7 +35,8 @@ The guarantees below hold only while all of these hold.
 5. **A correct library.** The `cryptography` library computes the primitives correctly and
    without exploitable timing leaks (see section 6).
 6. **Per-round freshness for confidentiality across rounds**: see property C2, whose
-   assumption the base protocol meets and dropout recovery does not.
+   assumption the base protocol meets with a fixed number of clients, and dropout recovery or a change
+   of the number of clients does not.
 
 ## 3. Confidentiality
 
@@ -50,12 +52,19 @@ modulo `2^32`. Client `i` adds the mask of each pair with a larger id and subtra
 of each pair with a smaller id, so in the sum every pair cancels. One masked update is one
 pseudorandom vector.
 
-**Why it holds.** An uploaded vector carries, besides the update, the four masks the client
-shares with the others. To strip them the server would need those four keys, which require
+**Why it holds.** An uploaded vector carries, besides the update, one mask for every
+other client. To strip them the server would need the keys of all these masks, which require
 the Diffie-Hellman secrets it cannot compute. If the server adds only some uploads, the
 masks shared with the missing clients remain, so only the total of all participants is free
-of masks. The hiding is computational: it rests on AES-256-CTR being indistinguishable from
+of masks (without recovery; with it, the server removes the masks of missing clients and
+obtains a sum over at least `t` clients, design section 12b). The hiding is computational: it rests on AES-256-CTR being indistinguishable from
 random (assumption 4).
+
+**How large the crowd is.** The clients set their number, never the server. Without
+recovery every sum covers all of them; with recovery the server may shrink it to the
+threshold `t` (3 for four or five clients, 4 for six or seven). So at least three updates are
+in every sum of **one round**, and this hides an update only with defence A or B on: with
+both off, the attack of section 10 of the design isolates one update for every number. With three clients an update hides among two others only.
 
 **What breaks it.** If every other client gave the server its pairwise mask with the target,
 the target would be exposed; with fewer, the server learns the sum of the honest clients'
@@ -69,7 +78,15 @@ fingerprint breaks the sum); `test_rounds.py`, `test_net.py` (whole rounds, exac
 ### C2. Confidentiality across rounds, and the cost of dropout recovery
 
 **Property (base protocol).** Repeating a model over several rounds gives the server no new
-information, because every sum covers all five clients.
+information, because every sum covers all clients of the roster. This holds as long as the
+number of clients stays the same.
+
+**Limit (another number of clients).** Two runs with the same model and the same samples but
+`n1 > n2` clients differ by the sum of the updates of the clients `n2 + 1` to `n1`: one update
+for 5 and 4 clients, the sum of only two for 7 and 5. No attack is needed. The server cannot
+change the number of clients, but it chooses the model and so can always use a change. In this
+demonstration the starting model and the samples are fixed, so the limit always applies when
+the number changes (design section 2). Real clients would have new data.
 
 **Limit (dropout recovery on).** With recovery the server chooses the participant set per
 round. If it runs the same model twice and drops one client from the second sum, the
@@ -85,6 +102,7 @@ dropout tolerance in this family of protocols and is stated as such.
 
 **Tests.** `test_recovery_rounds.py` and the `recovery-difference` scenario demonstrate the
 subtraction (pixel error 0); the design states it under section 12b "Limits".
+`test_cohort.py` shows the one with two numbers of clients.
 
 ### C3. Stored signing keys
 
@@ -128,8 +146,8 @@ client received.
   messages derive unrelated keys, so their masks do not cancel and the sum is noise. With
   recovery on, this covers disagreement **among the survivors** (a client dropped from the
   sum no longer disturbs it).
-- **Defence B** has each client sign `(r, id, h, T)`; a client uploads only if all five
-  signed fingerprints are valid and equal to its own, each checked under the roster key of
+- **Defence B** has each client sign `(r, id, h, T)`; a client uploads only if the
+  signed fingerprints of all clients are valid and equal to its own, each checked under the roster key of
   its position over bytes the client rebuilds itself. A mismatch means nobody uploads.
 
 The fingerprint covers the whole round message, so the learning-rate-0 variant of the attack
@@ -140,12 +158,14 @@ acceptance table), `test_masks.py`, `test_local_steps.py`.
 
 ### I3. Agreement on the key list
 
-`T = SHA-256` over the round number and the five ids and public values names one run of one
-round, because it contains five fresh Diffie-Hellman values. It is in every signed
+`T = SHA-256` over the round number and the ids and public values of all clients names one run
+of one round, because it contains a fresh Diffie-Hellman value of each. It also fixes the
+number of clients: another number gives an input of another length. It is in every signed
 fingerprint and, with recovery, in the associated data of every encrypted share and in the
 survivor-list signature. A replayed or cross-run message does not verify. With recovery,
-rule DS-24 has a client send no fingerprint and no update before all four encrypted share
-entries have decrypted, which proves all five hold the same `T` even with defence B off.
+rule DS-24 has a client send no fingerprint and no update before the encrypted share
+entries of all other clients have decrypted, which proves that all hold the same `T` even
+with defence B off.
 **Tests.** `test_kex.py`, `test_recovery.py`, `test_recovery_rounds.py`.
 
 ### I4. Non-repudiation (the evidence extension)
@@ -174,12 +194,16 @@ every wait, and reassembles a drip-fed frame. **Tests.** `test_fuzz.py`,
 
 The protocol does **not** provide these, by design:
 
+- **No protection against comparing the sums of several rounds or runs.** The guarantees are
+  for one round. Recovery and a change of the number of clients make such a comparison
+  reveal single updates (C2).
+
 - **No defence against the same malicious model sent to everyone.** Both defences compare
   messages; with one model there is nothing to compare. (Example: Fowl et al., *Robbing the
   Fed*, ICLR 2022.)
 - **No availability guarantee.** The server can stop a round or return a false sum. Dropout
-  recovery tolerates up to two lost clients after the fingerprint step; it does not make the
-  server cooperate.
+  recovery tolerates a few lost clients after the fingerprint step (one of four, two of five
+  or six, three of seven); it does not make the server cooperate.
 - **No verifiable result.** A client cannot check that the returned sum is correct. The goal
   is confidentiality of the inputs, not correctness of the output.
 - **No protection against colluding clients**, which the threat model excludes.
@@ -215,17 +239,19 @@ The protocol does **not** provide these, by design:
 ## 7. Residual risks
 
 1. **The honest-client assumption** carries the confidentiality of a single update (C1).
-2. **Five clients are few.** The number format would allow seven; a larger crowd hides each
-   update better.
+2. **The crowd is small:** 3 to 7 clients, and the number format allows no more. A larger
+   crowd hides each update better.
 3. **The sum reveals information** about the inputs; this is inherent to aggregation.
 4. **Dropout recovery leaks a single update across two rounds** (C2); hence off by default.
+   So does a change of the number of clients, which in this demonstration always keeps the
+   samples (C2).
 5. **The defences are heuristics**, in the words of their authors (Pasquini, Francati,
    Ateniese, ACM CCS 2022); no proof of security is claimed.
 6. **The result is not verifiable** (section 5).
 7. **Timing side channels were not measured,** and the secret sharing is not constant-time
    (section 6).
 8. **A review by reading only** covered the round, server and network code; the basic modules
-   had a review with deliberate code changes. All of it is under automated tests (2,869).
+   had a review with deliberate code changes. All of it is under automated tests (3,645).
 
 ## 8. Primitive strengths
 
@@ -235,7 +261,7 @@ The protocol does **not** provide these, by design:
 | RSA signatures | 3072-bit, PSS, SHA-256, 32-byte salt | ~128-bit |
 | AES | 256-bit, CTR for masks, GCM for key files and for the shares of dropout recovery | >=128-bit |
 | HKDF, SHA-256 | 256-bit output | ~128-bit (limited by collisions) |
-| Shamir secret sharing | 3 of 5, modulo the 3071-bit prime `q` | unconditional: two shares reveal nothing |
+| Shamir secret sharing | `t` of `n`: 3 of 4, 3 of 5, 4 of 6 or 4 of 7, modulo the 3071-bit prime `q` | unconditional: `t - 1` shares reveal nothing |
 | PBKDF2-HMAC-SHA-256 | 600,000 iterations, 16-byte salt | slows each password guess |
 
 The primitives are set at or above the 128-bit level, so none of them is the weak point; the

@@ -1,8 +1,9 @@
 """Dropout recovery: the cryptography of the optional extension (specification, section 12b).
 
 Every client shares two secrets of the round among all clients: its mask exponent x_i and the
-seed b_i of an extra mask, the self mask. If a client disappears, three survivors are enough
-to let the server remove exactly the masks that are in the way.
+seed b_i of an extra mask, the self mask. If a client disappears, t survivors are enough to let
+the server remove exactly the masks that are in the way, with t the threshold of the cohort
+(DS-29: 3 for four or five clients, 4 for six or seven; with three clients nobody may be missing).
 
 The state machines in client.py and server.py decide when a step happens. This module holds
 what is computed in it. The protocol follows Bonawitz et al. (ACM CCS 2017).
@@ -16,13 +17,13 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.asymmetric import dh, rsa
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from secagg.cohort import Cohort
 from secagg.errors import ProtocolError
 from secagg.group15 import G, P, Q
 from secagg.identity import Roster, sign, verify
 from secagg.kex import decode_public_value, dh_public_bytes, encode_id, shared_secret
 from secagg.masks import derive_key, derive_mask_key, mask_vector
 from secagg.params import (
-    CLIENT_IDS,
     DH_BYTES,
     GCM_NONCE_BYTES,
     GCM_TAG_BYTES,
@@ -32,11 +33,11 @@ from secagg.params import (
     LABEL_KEYS2,
     LABEL_SELF,
     LABEL_SHARE,
-    N_CLIENTS,
+    MAX_CLIENTS,
+    MIN_CLIENTS,
     SEED_BYTES,
     SHARE_BYTES,
     SIG_BYTES,
-    THRESHOLD,
 )
 from secagg.shamir import check_share, combine, split
 from secagg.wire import ID_BYTES, ROUND_BYTES, pack_round, split_evenly
@@ -44,13 +45,40 @@ from secagg.wire import ID_BYTES, ROUND_BYTES, pack_round, split_evenly
 ADVERT2_BYTES = ROUND_BYTES + ID_BYTES + DH_BYTES + DH_BYTES + SIG_BYTES  # 1,161
 PAIR_BYTES = SHARE_BYTES + SHARE_BYTES  # share of x_i, then share of b_i: 768
 SHARE_ENTRY_BYTES = GCM_NONCE_BYTES + PAIR_BYTES + GCM_TAG_BYTES  # 796
-SHARES_BYTES = ROUND_BYTES + ID_BYTES + (N_CLIENTS - 1) * SHARE_ENTRY_BYTES  # 3,193
-SHARE_LIST_BYTES = ROUND_BYTES + (N_CLIENTS - 1) * SHARE_ENTRY_BYTES  # 3,192
-FLAGS_BYTES = N_CLIENTS
-SURVIVORS_BYTES = ROUND_BYTES + FLAGS_BYTES  # 13
-SURVIVOR_SIG_BYTES = ROUND_BYTES + ID_BYTES + FLAGS_BYTES + SIG_BYTES  # 398
-UNMASK_REQUEST_BYTES = ROUND_BYTES + FLAGS_BYTES + N_CLIENTS * SIG_BYTES  # 1,933
-UNMASK_SHARES_BYTES = ROUND_BYTES + ID_BYTES + N_CLIENTS * SHARE_BYTES  # 1,929
+
+
+# --- message sizes (section 4). The numbers in the comments are those for five clients.
+
+
+def shares_bytes(cohort: Cohort) -> int:
+    """SHARES: round, id, one entry for each other client. 9 + 796 (n - 1): 3,193."""
+    return ROUND_BYTES + ID_BYTES + (cohort.n - 1) * SHARE_ENTRY_BYTES
+
+
+def share_list_bytes(cohort: Cohort) -> int:
+    """SHARE_LIST: round, one entry from each other client. 8 + 796 (n - 1): 3,192."""
+    return ROUND_BYTES + (cohort.n - 1) * SHARE_ENTRY_BYTES
+
+
+def survivors_bytes(cohort: Cohort) -> int:
+    """SURVIVORS: round and one flag per client. 8 + n: 13."""
+    return ROUND_BYTES + cohort.n
+
+
+def survivor_sig_bytes(cohort: Cohort) -> int:
+    """SURVIVOR_SIG: round, id, flags, signature. 393 + n: 398."""
+    return ROUND_BYTES + ID_BYTES + cohort.n + SIG_BYTES
+
+
+def unmask_request_bytes(cohort: Cohort) -> int:
+    """UNMASK_REQUEST: round, flags, one signature slot per client. 8 + 385 n: 1,933."""
+    return ROUND_BYTES + cohort.n + cohort.n * SIG_BYTES
+
+
+def unmask_shares_bytes(cohort: Cohort) -> int:
+    """UNMASK_SHARES: round, id, one share per client. 9 + 384 n: 1,929."""
+    return ROUND_BYTES + ID_BYTES + cohort.n * SHARE_BYTES
+
 
 NO_SIGNATURE = bytes(SIG_BYTES)  # the slot of a client that did not sign
 
@@ -94,15 +122,16 @@ def check_key_list2(
 ) -> tuple[dict[int, bytes], dict[int, bytes]]:
     """Check a KEY_LIST body and return (mask, channel) public values by client id.
 
-    The rules are those of kex.check_key_list, for both public values of each entry.
+    The rules are those of kex.check_key_list, for both public values of each entry. The
+    number of entries comes from our own roster (DS-28).
     """
-    if own_id not in CLIENT_IDS:
-        raise ValueError("client id must be 1 to 5")
-    if len(body) != N_CLIENTS * ADVERT2_BYTES:
+    cohort = roster.cohort
+    cohort.check_id(own_id)
+    if len(body) != cohort.n * ADVERT2_BYTES:
         raise ProtocolError("the key list has the wrong length")
 
     pubs, cpubs = {}, {}
-    for j, entry in zip(CLIENT_IDS, split_evenly(body, ADVERT2_BYTES)):
+    for j, entry in zip(cohort.ids, split_evenly(body, ADVERT2_BYTES)):
         if entry[ROUND_BYTES : ROUND_BYTES + ID_BYTES] != encode_id(j):
             raise ProtocolError(f"key list position {j} holds another id")
         if entry[:ROUND_BYTES] != pack_round(round_no):
@@ -120,12 +149,14 @@ def check_key_list2(
     return pubs, cpubs
 
 
-def key_list_hash2(round_no: int, pubs: dict[int, bytes], cpubs: dict[int, bytes]) -> bytes:
-    """Compute T for a round with recovery: the hash of all ten public values."""
-    if set(pubs) != set(CLIENT_IDS) or set(cpubs) != set(CLIENT_IDS):
-        raise ValueError("the public values of exactly the clients 1 to 5 are needed")
+def key_list_hash2(
+    round_no: int, pubs: dict[int, bytes], cpubs: dict[int, bytes], cohort: Cohort
+) -> bytes:
+    """Compute T for a round with recovery: the hash of both public values of every client."""
+    if set(pubs) != set(cohort.ids) or set(cpubs) != set(cohort.ids):
+        raise ValueError(f"the public values of exactly the clients 1 to {cohort.n} are needed")
     data = LABEL_KEYS2 + pack_round(round_no)
-    for j in CLIENT_IDS:
+    for j in cohort.ids:
         if len(pubs[j]) != DH_BYTES or len(cpubs[j]) != DH_BYTES:
             raise ValueError(f"a DH public value must have {DH_BYTES} bytes")
         data += encode_id(j) + pubs[j] + cpubs[j]
@@ -188,13 +219,13 @@ def open_pair(
         raise ProtocolError(f"the shares from client {sender} fail authentication") from None
 
 
-def share_secrets(mask_key: dh.DHPrivateKey, seed: bytes) -> dict[int, bytes]:
+def share_secrets(mask_key: dh.DHPrivateKey, seed: bytes, cohort: Cohort) -> dict[int, bytes]:
     """Split x_i and b_i and return the share pair for each client, our own included."""
     if len(seed) != SEED_BYTES:
         raise ValueError(f"the seed must have {SEED_BYTES} bytes")
-    key_shares = split(mask_key.private_numbers().x % Q)
-    seed_shares = split(int.from_bytes(seed, "big"))
-    return {j: key_shares[j] + seed_shares[j] for j in CLIENT_IDS}
+    key_shares = split(mask_key.private_numbers().x % Q, cohort)
+    seed_shares = split(int.from_bytes(seed, "big"), cohort)
+    return {j: key_shares[j] + seed_shares[j] for j in cohort.ids}
 
 
 def seal_shares(
@@ -204,10 +235,12 @@ def seal_shares(
     channel_key: dh.DHPrivateKey,
     cpubs: dict[int, bytes],
     t: bytes,
+    cohort: Cohort,
 ) -> bytes:
     """Build the SHARES body: round, id, one entry for each other client in id order."""
+    cohort.check_id(own_id)
     body = pack_round(round_no) + encode_id(own_id)
-    for j in CLIENT_IDS:
+    for j in cohort.ids:
         if j != own_id:
             # DS-18: only the channel key is used here, because the server may rebuild x_i.
             key = derive_channel_key(shared_secret(channel_key, cpubs[j]), round_no, own_id, j)
@@ -215,17 +248,19 @@ def seal_shares(
     return body
 
 
-def build_share_lists(round_no: int, bodies: dict[int, bytes]) -> dict[int, bytes]:
-    """Server: sort the entries of the five SHARES bodies into one SHARE_LIST per receiver."""
+def build_share_lists(
+    round_no: int, bodies: dict[int, bytes], cohort: Cohort
+) -> dict[int, bytes]:
+    """Server: sort the entries of the SHARES bodies into one SHARE_LIST per receiver."""
     entries = {}  # (sender, receiver) -> entry
     for sender, body in bodies.items():
-        receivers = [j for j in CLIENT_IDS if j != sender]
+        receivers = [j for j in cohort.ids if j != sender]
         parts = split_evenly(body[ROUND_BYTES + ID_BYTES :], SHARE_ENTRY_BYTES)
         entries.update({(sender, j): part for j, part in zip(receivers, parts)})
     return {
         receiver: pack_round(round_no)
-        + b"".join(entries[sender, receiver] for sender in CLIENT_IDS if sender != receiver)
-        for receiver in CLIENT_IDS
+        + b"".join(entries[sender, receiver] for sender in cohort.ids if sender != receiver)
+        for receiver in cohort.ids
     }
 
 
@@ -236,13 +271,15 @@ def open_share_list(
     channel_key: dh.DHPrivateKey,
     cpubs: dict[int, bytes],
     t: bytes,
+    cohort: Cohort,
 ) -> dict[int, bytes]:
     """Check and decrypt a SHARE_LIST body. Return the share pair of each other client."""
-    if len(body) != SHARE_LIST_BYTES:
+    cohort.check_id(own_id)
+    if len(body) != share_list_bytes(cohort):
         raise ProtocolError("the share list has the wrong length")
     if body[:ROUND_BYTES] != pack_round(round_no):
         raise ProtocolError("the share list is for another round")
-    senders = [j for j in CLIENT_IDS if j != own_id]
+    senders = [j for j in cohort.ids if j != own_id]
     pairs = {}
     for j, entry in zip(senders, split_evenly(body[ROUND_BYTES:], SHARE_ENTRY_BYTES)):
         key = derive_channel_key(shared_secret(channel_key, cpubs[j]), round_no, j, own_id)
@@ -266,21 +303,22 @@ def self_mask(seed: bytes, round_no: int, client_id: int) -> np.ndarray:
 # --- step 5: the survivor list
 
 
-def pack_flags(survivors) -> bytes:
-    """Return the five flag bytes: 1 for a client whose update arrived, else 0."""
-    if not set(survivors) <= set(CLIENT_IDS):
-        raise ValueError("a survivor must be a client 1 to 5")
-    return bytes(int(j in survivors) for j in CLIENT_IDS)
+def pack_flags(survivors, cohort: Cohort) -> bytes:
+    """Return one flag byte per client: 1 for a client whose update arrived, else 0."""
+    if not set(survivors) <= set(cohort.ids):
+        raise ValueError(f"a survivor must be a client 1 to {cohort.n}")
+    return bytes(int(j in survivors) for j in cohort.ids)
 
 
 def survivors_of(flags: bytes) -> tuple[int, ...]:
-    """Return the ids whose flag is 1."""
-    return tuple(j for j, flag in zip(CLIENT_IDS, flags) if flag == 1)
+    """Return the ids whose flag is 1. Position k (from 0) belongs to client k + 1."""
+    return tuple(k + 1 for k, flag in enumerate(flags) if flag == 1)
 
 
-def check_survivors(body: bytes, round_no: int, own_id: int) -> bytes:
+def check_survivors(body: bytes, round_no: int, own_id: int, cohort: Cohort) -> bytes:
     """Check a SURVIVORS body and return the flags. Any failure raises ProtocolError."""
-    if len(body) != SURVIVORS_BYTES:
+    cohort.check_id(own_id)
+    if len(body) != survivors_bytes(cohort):
         raise ProtocolError("the survivor list has the wrong length")
     if body[:ROUND_BYTES] != pack_round(round_no):
         raise ProtocolError("the survivor list is for another round")
@@ -291,14 +329,18 @@ def check_survivors(body: bytes, round_no: int, own_id: int) -> bytes:
     if own_id not in survivors:
         raise ProtocolError("the survivor list leaves us out")
     # A sum of fewer updates would hide each of them less than the design promises.
-    if len(survivors) < THRESHOLD:
+    if len(survivors) < cohort.threshold:
         raise ProtocolError("the survivor list has too few clients")
     return flags
 
 
 def survivor_signed_bytes(round_no: int, t: bytes, flags: bytes) -> bytes:
-    """Return the bytes that a survivor signs. T ties the signature to this run."""
-    if len(t) != HASH_BYTES or len(flags) != FLAGS_BYTES:
+    """Return the bytes that a survivor signs. T ties the signature to this run.
+
+    The number of flags is the number of clients, so lists for different numbers of clients
+    give signed bytes of different length.
+    """
+    if len(t) != HASH_BYTES or not MIN_CLIENTS <= len(flags) <= MAX_CLIENTS:
         raise ValueError("T or the flags have the wrong length")
     return LABEL_ALIVE + pack_round(round_no) + t + flags
 
@@ -318,9 +360,11 @@ def make_survivor_sig(round_no: int, client_id: int, flags: bytes, signature: by
 # --- step 6: the release of shares
 
 
-def make_unmask_request(round_no: int, flags: bytes, signatures: dict[int, bytes]) -> bytes:
+def make_unmask_request(
+    round_no: int, flags: bytes, signatures: dict[int, bytes], cohort: Cohort
+) -> bytes:
     """Server: build the UNMASK_REQUEST body, with zeros for a client that did not sign."""
-    slots = b"".join(signatures.get(j, NO_SIGNATURE) for j in CLIENT_IDS)
+    slots = b"".join(signatures.get(j, NO_SIGNATURE) for j in cohort.ids)
     return pack_round(round_no) + flags + slots
 
 
@@ -333,22 +377,25 @@ def check_unmask_request(
     t: bytes,
     roster: Roster,
 ) -> None:
-    """Return only if at least three clients signed the same survivor list that we signed.
+    """Return only if at least t clients signed the same survivor list that we signed.
 
-    DS-21: a client signs one list per round, and two lists would need six signatures from
-    five clients. So every client that gets past this check does so with the same list.
+    DS-21: a client signs one list per round, and two lists would need 2t signatures, more
+    than the n clients have (2t > n for every n, DS-29). So every client that gets past this
+    check does so with the same list. The number and t come from our own roster.
     """
-    if len(body) != UNMASK_REQUEST_BYTES:
+    cohort = roster.cohort
+    cohort.check_id(own_id)
+    if len(body) != unmask_request_bytes(cohort):
         raise ProtocolError("the unmask request has the wrong length")
     if body[:ROUND_BYTES] != pack_round(round_no):
         raise ProtocolError("the unmask request is for another round")
-    flags_end = ROUND_BYTES + FLAGS_BYTES
+    flags_end = ROUND_BYTES + cohort.n
     if body[ROUND_BYTES:flags_end] != flags:
         raise ProtocolError("the unmask request has another survivor list than we signed")
 
     signed = survivor_signed_bytes(round_no, t, flags)  # from our own values only
     count = 0
-    for j, slot in zip(CLIENT_IDS, split_evenly(body[flags_end:], SIG_BYTES)):
+    for j, slot in zip(cohort.ids, split_evenly(body[flags_end:], SIG_BYTES)):
         if j == own_id and slot != own_signature:
             raise ProtocolError("our own survivor signature was changed")
         if slot == NO_SIGNATURE:
@@ -359,19 +406,24 @@ def check_unmask_request(
         if not verify(roster.public_key(j), signed, slot):
             raise ProtocolError(f"the survivor signature of client {j} is invalid")
         count += 1
-    if count < THRESHOLD:
+    if count < cohort.threshold:
         raise ProtocolError("too few clients signed the survivor list")
 
 
-def release_shares(round_no: int, own_id: int, flags: bytes, held: dict[int, bytes]) -> bytes:
+def release_shares(
+    round_no: int, own_id: int, flags: bytes, held: dict[int, bytes], cohort: Cohort
+) -> bytes:
     """Build the UNMASK_SHARES body from the share pairs we hold.
 
     DS-20: one share for each client, never both. The seed share of a survivor lets the server
     remove its self mask; the key share of a missing client removes its pairwise masks. Both
     together would open the update of that client.
     """
+    cohort.check_id(own_id)
+    if len(flags) != cohort.n:
+        raise ValueError(f"{cohort.n} flags are needed")
     body = pack_round(round_no) + encode_id(own_id)
-    for j, flag in zip(CLIENT_IDS, flags):
+    for j, flag in zip(cohort.ids, flags):
         key_share, seed_share = held[j][:SHARE_BYTES], held[j][SHARE_BYTES:]
         body += seed_share if flag == 1 else key_share
     return body
@@ -380,17 +432,17 @@ def release_shares(round_no: int, own_id: int, flags: bytes, held: dict[int, byt
 # --- step 7: the server removes the masks
 
 
-def rebuild_seed(shares: dict[int, bytes]) -> bytes:
+def rebuild_seed(shares: dict[int, bytes], cohort: Cohort) -> bytes:
     """Rebuild b_i. A number of 2^256 or more cannot be a seed (DS-22)."""
-    value = combine(shares)
+    value = combine(shares, cohort)
     if value >= 1 << (8 * SEED_BYTES):
         raise ProtocolError("a rebuilt seed is out of range")
     return value.to_bytes(SEED_BYTES, "big")
 
 
-def rebuild_exponent(shares: dict[int, bytes], pub: bytes) -> int:
+def rebuild_exponent(shares: dict[int, bytes], pub: bytes, cohort: Cohort) -> int:
     """Rebuild x_j and check that it belongs to the public value of client j (DS-22)."""
-    x = combine(shares)
+    x = combine(shares, cohort)
     if pow(G, x, P) != int.from_bytes(pub, "big"):
         raise ProtocolError("a rebuilt mask key does not match its public value")
     return x
@@ -408,6 +460,7 @@ def remove_masks(
     released: dict[int, bytes],
     pubs: dict[int, bytes],
     fingerprints: dict[int, bytes | None],
+    cohort: Cohort,
 ) -> np.ndarray:
     """Turn the sum of the masked updates of the survivors into the sum of their updates.
 
@@ -423,12 +476,12 @@ def remove_masks(
     }
     survivors = survivors_of(flags)
     total = masked_sum.copy()
-    for position, j in enumerate(CLIENT_IDS):
+    for position, j in enumerate(cohort.ids):
         shares = {holder: column[position] for holder, column in columns.items()}
         if j in survivors:
-            total -= self_mask(rebuild_seed(shares), round_no, j)
+            total -= self_mask(rebuild_seed(shares, cohort), round_no, j)
             continue
-        x = rebuild_exponent(shares, pubs[j])
+        x = rebuild_exponent(shares, pubs[j], cohort)
         for i in survivors:
             secret = secret_from_exponent(x, pubs[i])
             mask = mask_vector(derive_mask_key(secret, round_no, i, j, fingerprints[i]))

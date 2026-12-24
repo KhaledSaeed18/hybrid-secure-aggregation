@@ -31,6 +31,9 @@ from secagg.local import run_round
 from secagg.model import init_weights
 from secagg.server import Server
 from secagg.wire import MsgType
+from secagg.cohort import Cohort
+
+FIVE = Cohort(5)  # the default number of clients
 
 Q = (P - 1) // 2
 D = 25_450
@@ -358,50 +361,50 @@ def test_the_generator_has_order_q():
 )
 def test_every_three_shares_rebuild_the_secret(secret):
     """Threshold 3 of 5, with an interpolation that is not the one under test as well."""
-    shares = shamir.split(secret)
+    shares = shamir.split(secret, FIVE)
     assert set(shares) == set(IDS)
     assert all(len(share) == 384 and num(share) < Q for share in shares.values())
     for size in (3, 4, 5):
         for chosen in combinations(IDS, size):
             subset = {i: shares[i] for i in chosen}
-            assert shamir.combine(subset) == secret
+            assert shamir.combine(subset, FIVE) == secret
             assert interpolate({i: num(s) for i, s in subset.items()}) == secret
 
 
 def test_the_polynomial_is_new_for_every_split():
-    first, second = shamir.split(5), shamir.split(5)
+    first, second = shamir.split(5, FIVE), shamir.split(5, FIVE)
     assert all(first[i] != second[i] for i in IDS)
 
 
 @pytest.mark.parametrize("held", list(combinations(IDS, 2)))
 def test_two_shares_fit_every_secret(held):
     """For two fixed shares and any secret there is a polynomial of degree 2 through them."""
-    real = shamir.split(secrets.randbelow(Q))
+    real = shamir.split(secrets.randbelow(Q), FIVE)
     known = {i: num(real[i]) for i in held}
     for candidate in (0, 1, Q - 1, secrets.randbelow(Q)):
         points = {0: candidate, **known}
         shares = {i: u3072(interpolate(points, at=i)) for i in IDS}
         assert all(shares[i] == real[i] for i in held)
         for third in set(IDS) - set(held):
-            assert shamir.combine({i: shares[i] for i in (*held, third)}) == candidate
-        assert shamir.combine(shares) == candidate
+            assert shamir.combine({i: shares[i] for i in (*held, third)}, FIVE) == candidate
+        assert shamir.combine(shares, FIVE) == candidate
 
 
 @pytest.mark.parametrize("chosen", [c for n in (4, 5) for c in combinations(IDS, n)])
 def test_a_further_share_off_the_polynomial_is_rejected(chosen):
     """DS-22: whichever share is wrong, and also when it is wrong by one."""
-    shares = shamir.split(secrets.randbelow(Q))
+    shares = shamir.split(secrets.randbelow(Q), FIVE)
     for wrong in chosen:
         for offset in (1, secrets.randbelow(Q - 1) + 1):
             subset = {i: shares[i] for i in chosen}
             subset[wrong] = u3072((num(shares[wrong]) + offset) % Q)
             with pytest.raises(ProtocolError):
-                shamir.combine(subset)
+                shamir.combine(subset, FIVE)
 
 
 def test_a_share_at_or_above_q_is_rejected():
     """The share plus q is the same value modulo q, so only the range check can refuse it."""
-    shares = shamir.split(secrets.randbelow(Q))
+    shares = shamir.split(secrets.randbelow(Q), FIVE)
     assert shamir.check_share(u3072(Q - 1)) == Q - 1
     for bad in (Q, Q + 1, 2**3072 - 1, num(shares[2]) + Q):
         with pytest.raises(ProtocolError):
@@ -410,7 +413,7 @@ def test_a_share_at_or_above_q_is_rejected():
         subset = {i: shares[i] for i in chosen}
         subset[2] = u3072(num(shares[2]) + Q)
         with pytest.raises(ProtocolError):
-            shamir.combine(subset)
+            shamir.combine(subset, FIVE)
 
 
 @pytest.mark.parametrize("length", [0, 383, 385])
@@ -420,18 +423,18 @@ def test_a_share_of_the_wrong_length_is_rejected(length):
 
 
 def test_bad_arguments_of_split_and_combine():
-    shares = shamir.split(9)
+    shares = shamir.split(9, FIVE)
     for secret in (-1, Q, Q + 1):
         with pytest.raises(ValueError):
-            shamir.split(secret)
+            shamir.split(secret, FIVE)
     for size in (0, 1, 2):
         with pytest.raises(ValueError):
-            shamir.combine({i: shares[i] for i in IDS[:size]})
+            shamir.combine({i: shares[i] for i in IDS[:size]}, FIVE)
     for outside in (0, 6, -1):
         with pytest.raises(ValueError):
-            shamir.combine({1: shares[1], 2: shares[2], outside: shares[3]})
+            shamir.combine({1: shares[1], 2: shares[2], outside: shares[3]}, FIVE)
         with pytest.raises(ValueError):
-            shamir.combine({**shares, outside: shares[3]})
+            shamir.combine({**shares, outside: shares[3]}, FIVE)
 
 
 # ---------------------------------------------------------------- 2. the share channel

@@ -1,7 +1,8 @@
 """Key files and roster on disk, and reading passwords (design specification, section 3).
 
-The setup step stands in for a public key infrastructure: it writes the five encrypted
-key files and the roster of public keys that every client reads from its own disk (DS-5).
+The setup step stands in for a public key infrastructure: it writes one encrypted key file
+for each client and the roster of public keys that every client reads from its own disk
+(DS-5). The roster also fixes the number of clients (DS-28).
 On request it also creates the server's signing key (section 12a).
 """
 
@@ -13,6 +14,7 @@ import tempfile
 
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from secagg.cohort import Cohort
 from secagg.errors import KeyFileError
 from secagg.identity import (
     Roster,
@@ -21,11 +23,15 @@ from secagg.identity import (
     public_key_to_der,
 )
 from secagg.keystore import load_key_file, save_key_file
-from secagg.params import CLIENT_IDS, SERVER_ID
+from secagg.params import MAX_CLIENTS, SERVER_ID
 
 HOME_VARIABLE = "SECAGG_HOME"
 MIN_PASSWORD_LENGTH = 8
 PROJECT_ROOT = pathlib.Path(__file__).resolve().parents[2]
+
+
+class LeftoverFilesError(OSError):
+    """The new set-up is complete, but key files of an earlier, larger one could not be deleted."""
 
 
 def default_home() -> pathlib.Path:
@@ -62,32 +68,77 @@ def _open_to_others(home: pathlib.Path) -> bool:
     return bool(home.stat().st_mode & 0o077)
 
 
-def create_keys(home, passwords: dict[int, str], *, overwrite: bool = False) -> Roster:
-    """Generate five signing keys and write five encrypted key files and the roster.
+def _targets(home: pathlib.Path, cohort: Cohort, with_server: bool) -> list[pathlib.Path]:
+    """Return the files that a set-up for this cohort writes, in the order it moves them."""
+    targets = [key_file_path(home, client_id) for client_id in cohort.ids] + [roster_path(home)]
+    if with_server:
+        targets += [server_key_path(home), server_public_path(home)]
+    return targets
 
-    If `passwords` also holds SERVER_ID, the server gets a key file and a public key file
-    as well (section 12a).
+
+def leftover_key_files(home, cohort: Cohort) -> list[pathlib.Path]:
+    """Return the key files of clients above cohort.n that exist, from an earlier set-up."""
+    paths = (key_file_path(home, i) for i in range(cohort.n + 1, MAX_CLIENTS + 1))
+    return [path for path in paths if path.exists()]
+
+
+def check_new_setup(
+    home, cohort: Cohort, *, with_server: bool = False, overwrite: bool = False
+) -> None:
+    """Refuse a set-up that cannot succeed or would be unsafe. Needs no password.
+
+    Without overwrite, a roster, the key file of any client from 1 to MAX_CLIENTS and, with
+    the server, its two files must not exist: a set-up for fewer clients would otherwise leave
+    key files of a larger one next to the new roster.
+    """
+    home = pathlib.Path(home)
+    if not overwrite:
+        existing = _targets(home, cohort, with_server)
+        existing += [key_file_path(home, i) for i in range(cohort.n + 1, MAX_CLIENTS + 1)]
+        for path in existing:
+            if path.exists():
+                raise FileExistsError(f"{path} already exists")
+    # DS-4: resolve() follows links, so a link cannot hide a place inside the repository.
+    if home.resolve().is_relative_to(PROJECT_ROOT):
+        raise ValueError("the key directory must be outside the source tree of this project")
+    # Refused and not repaired: the directory may be shared with others on purpose.
+    if home.exists() and _open_to_others(home):
+        raise ValueError(f"{home} is accessible by group or others; it must have mode 0700")
+
+
+def create_keys(home, passwords: dict[int, str], *, overwrite: bool = False) -> Roster:
+    """Generate one signing key per client and write the encrypted key files and the roster.
+
+    The clients are the ids in `passwords`: exactly 1 to n with n from 3 to 7. If `passwords`
+    also holds SERVER_ID, the server gets a key file and a public key file as well (12a).
 
     Everything is checked before the first write. The files are then prepared in a
     temporary directory inside `home`, so an error during preparation (a full disk, for
     example) changes no existing file. After that they are moved into place one by one. Each
     move is atomic, so no file is ever half written, but the moves together are not: if
-    the program is stopped between two of them, old and new files are mixed.
+    the program is stopped between two of them, old and new files are mixed. With overwrite,
+    the key files of clients above n are deleted last.
     """
     home = pathlib.Path(home)
     with_server = SERVER_ID in passwords
-    targets = [key_file_path(home, client_id) for client_id in CLIENT_IDS] + [roster_path(home)]
-    if with_server:
-        targets += [server_key_path(home), server_public_path(home)]
-    _check_setup(home, passwords, [] if overwrite else targets)
+    try:
+        cohort = Cohort.of(set(passwords) - {SERVER_ID})
+    except ValueError:
+        raise ValueError(
+            "passwords must hold the client ids 1 to n, n from 3 to 7, and 0 only for the server"
+        ) from None
+    if any(len(password) < MIN_PASSWORD_LENGTH for password in passwords.values()):
+        raise ValueError(f"each password must have at least {MIN_PASSWORD_LENGTH} characters")
+    check_new_setup(home, cohort, with_server=with_server, overwrite=overwrite)
+    targets = _targets(home, cohort, with_server)
 
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     keys = generate_signing_keys(passwords)
-    roster = Roster({client_id: keys[client_id].public_key() for client_id in CLIENT_IDS})
+    roster = Roster({client_id: keys[client_id].public_key() for client_id in cohort.ids})
     if with_server:
         server_public = public_key_to_der(keys[SERVER_ID].public_key())
         # As in the roster: a party with the same key could sign for the other one.
-        if any(server_public == public_key_to_der(roster.public_key(i)) for i in CLIENT_IDS):
+        if any(server_public == public_key_to_der(roster.public_key(i)) for i in cohort.ids):
             raise ValueError("the server and a client have the same public key")
 
     # Inside home, because a move is one step only within one file system.
@@ -99,28 +150,25 @@ def create_keys(home, passwords: dict[int, str], *, overwrite: bool = False) -> 
             server_public_path(staging).write_bytes(server_public)
         for target in targets:
             os.replace(pathlib.Path(staging) / target.name, target)
+
+    # Only now: until the new roster is in place, the old key files still belong to one.
+    # A file that is left is of no use, since its client is not in the new roster.
+    left = []
+    for path in leftover_key_files(home, cohort):
+        try:
+            path.unlink()
+        except OSError:
+            left.append(str(path))
+    if left:
+        raise LeftoverFilesError(
+            "the new set-up is complete, but these key files of an earlier set-up could not "
+            "be deleted: " + ", ".join(left)
+        )
     return roster
 
 
-def _check_setup(home: pathlib.Path, passwords: dict[int, str], must_be_new) -> None:
-    """Refuse a setup that cannot succeed or would be unsafe. Nothing is written here."""
-    if set(passwords) - {SERVER_ID} != set(CLIENT_IDS):
-        raise ValueError("passwords must hold the client ids 1 to 5, and 0 only for the server")
-    if any(len(password) < MIN_PASSWORD_LENGTH for password in passwords.values()):
-        raise ValueError(f"each password must have at least {MIN_PASSWORD_LENGTH} characters")
-    for path in must_be_new:
-        if path.exists():
-            raise FileExistsError(f"{path} already exists")
-    # DS-4: resolve() follows links, so a link cannot hide a place inside the repository.
-    if home.resolve().is_relative_to(PROJECT_ROOT):
-        raise ValueError("the key directory must be outside the source tree of this project")
-    # Refused and not repaired: the directory may be shared with others on purpose.
-    if home.exists() and _open_to_others(home):
-        raise ValueError(f"{home} is accessible by group or others; it must have mode 0700")
-
-
 def load_roster(home) -> Roster:
-    """Load the public keys of the five clients. Every failure raises KeyFileError."""
+    """Load the public keys of the clients. Every failure raises KeyFileError."""
     try:
         # Whoever can write to the directory could replace the roster, which we trust (DS-5).
         if _open_to_others(pathlib.Path(home)):
@@ -132,11 +180,18 @@ def load_roster(home) -> Roster:
         raise KeyFileError(f"malformed roster file: {error}") from error
 
 
-def load_identity(home, client_id: int, password: str) -> tuple[rsa.RSAPrivateKey, Roster]:
-    """Load a client's private key and the roster. Every failure raises KeyFileError."""
-    if client_id not in CLIENT_IDS:
-        raise KeyFileError("client id must be 1 to 5")
-    roster = load_roster(home)
+def load_identity(
+    home, client_id: int, password: str, *, roster: Roster | None = None
+) -> tuple[rsa.RSAPrivateKey, Roster]:
+    """Load a client's private key and the roster. Every failure raises KeyFileError.
+
+    With `roster`, the one the caller has read already is used, so a process reads its
+    roster once and cannot see two different files.
+    """
+    if roster is None:
+        roster = load_roster(home)
+    if not roster.cohort.has(client_id):
+        raise KeyFileError(f"client {client_id} is not in the roster of {roster.cohort.n} clients")
     private_key = load_key_file(key_file_path(home, client_id), client_id, password)
     # Section 3: the key must be the one the other clients know. Otherwise they would
     # reject everything this client signs.
@@ -197,9 +252,9 @@ def read_password(prompt: str) -> str:
 
 
 def read_passwords(
-    *, same_password: bool, confirm: bool, with_server: bool = False
+    cohort: Cohort, *, same_password: bool, confirm: bool, with_server: bool = False
 ) -> dict[int, str]:
-    """Read the passwords of the five clients, or one password for all of them.
+    """Read the passwords of the clients of the cohort, or one password for all of them.
 
     With with_server, the server's password is read last, or is the common one too.
 
@@ -214,12 +269,12 @@ def read_passwords(
         return password
 
     if same_password:
-        password = read_one("all five clients" + (" and the server" if with_server else ""))
-        passwords = {client_id: password for client_id in CLIENT_IDS}
+        password = read_one(f"all {cohort.n} clients" + (" and the server" if with_server else ""))
+        passwords = {client_id: password for client_id in cohort.ids}
         if with_server:
             passwords[SERVER_ID] = password
         return passwords
-    passwords = {client_id: read_one(f"client {client_id}") for client_id in CLIENT_IDS}
+    passwords = {client_id: read_one(f"client {client_id}") for client_id in cohort.ids}
     if with_server:
         passwords[SERVER_ID] = read_one("the server")
     return passwords

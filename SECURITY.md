@@ -16,6 +16,7 @@ A useful report names the commit, the scenario or the command, what an attacker 
 - A forged or replayed message, signature, fingerprint or evidence record that is accepted.
 - A private key, password or mask that is written to a file, a log or an error message in the clear.
 - A message from another party that crashes a process or makes it hang.
+- A client that takes part in a round of another number of clients than its own list of public keys names.
 
 ## What is already known
 
@@ -24,3 +25,4 @@ These are stated limits, not new findings. The reasons are in [docs/security.md]
 - The defences address model inconsistency only. A server that sends the same malicious model to everyone, returns a false sum or stops the round is not prevented.
 - The sum itself can reveal something about the updates.
 - With dropout recovery on, a server can learn one update from two rounds with the same model.
+- Two honest runs with different numbers of clients, the same model and the same samples, differ by the updates of the extra clients. The guarantee covers one round.

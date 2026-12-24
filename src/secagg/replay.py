@@ -1,7 +1,8 @@
 """One run of a scenario as plain data for the web page (design specification, section 12c).
 
 Everything here is taken from a real round. No key, mask or shared secret is part of it. The
-sample pictures are, because the page compares them with what the server has found.
+sample pictures are, because the page compares them with what the server has found. The page
+shows five clients (trace.VIEW_COHORT), and its texts say so.
 """
 
 from dataclasses import asdict
@@ -12,10 +13,9 @@ import numpy as np
 from secagg.attack import DIFFERENCE, reconstruct_input, recover_target_update
 from secagg.data import IMAGE_SIDE, default_sample
 from secagg.local import SERVER, client_name
-from secagg.params import CLIENT_IDS
 from secagg.results import ScenarioResult, as_expected, compare, found_by_attack
 from secagg.scenarios import LEARNING_RATE, SCENARIOS, Scenario
-from secagg.trace import CLIENTS, Playback, play_scenario
+from secagg.trace import CLIENTS, VIEW_COHORT, Playback, play_scenario
 from secagg.wire import MsgType
 
 PIXELS = IMAGE_SIDE * IMAGE_SIDE
@@ -57,14 +57,15 @@ def replay(scenario: str, target_id: int = 1) -> dict:
     outcome = playback.outcome
     survivors = outcome.survivors if settings.recovery else None
     result = compare(
-        scenario, target_id, len(outcome.uploads), survivors, playback.sums, playback.updates
+        scenario, target_id, len(outcome.uploads), survivors, playback.sums, playback.updates,
+        VIEW_COHORT,
     )
     result.evidence_records = playback.evidence
     return {
         "scenario": _describe(scenario, settings),
         "target": target_id,
         "steps": _steps(playback),
-        "clients": [_client(client_id, target_id, playback) for client_id in CLIENT_IDS],
+        "clients": [_client(client_id, target_id, playback) for client_id in VIEW_COHORT.ids],
         "pairs": _pairs(settings, playback),
         "result": _result(result, target_id),
         "rebuilt": _rebuilt(settings, playback),
@@ -90,12 +91,12 @@ def _describe(name: str, scenario: Scenario) -> dict:
 
 def _steps(playback: Playback) -> list[dict]:
     """Return the messages in order. Neighbouring single messages of one kind become one step."""
-    id_of = {client_name(client_id): client_id for client_id in CLIENT_IDS}
+    id_of = {client_name(client_id): client_id for client_id in VIEW_COHORT.ids}
     steps = []
     for step in playback.steps:
         from_server = step.sender == SERVER
         client = step.receiver if from_server else step.sender
-        ids = list(CLIENT_IDS) if client == CLIENTS else [id_of[client]]
+        ids = list(VIEW_COHORT.ids) if client == CLIENTS else [id_of[client]]
         note = RIGGED_NOTE if _is_rigged(step) else NOTES[step.message]
         new = {"message": step.message, "from_server": from_server, "size": step.size,
                "same": step.same_bytes, "note": note}
@@ -151,13 +152,15 @@ def _pairs(settings: Scenario, playback: Playback) -> list[dict]:
             return "remain"
         return "cancel"
 
-    return [{"clients": [i, j], "state": state(i, j)} for i, j in combinations(CLIENT_IDS, 2)]
+    pairs = combinations(VIEW_COHORT.ids, 2)
+    return [{"clients": [i, j], "state": state(i, j)} for i, j in pairs]
 
 
 def _result(result: ScenarioResult, target_id: int) -> dict:
     """Return the numbers of the verdict. The picture is sent apart from them."""
     fields = asdict(result)
     del fields["reconstructed"]
+    del fields["cohort"]  # always five on the page; the recorded rounds keep their form
     return fields | {"as_expected": as_expected(result, target_id)}
 
 
@@ -210,7 +213,7 @@ def _conclusion(settings: Scenario, result: ScenarioResult, target_id: int) -> s
         )
     if not result.sum_equals_true_sum:
         return "The sum is not the sum of the updates. This should not happen."
-    counted = result.survivors or CLIENT_IDS
+    counted = result.survivors or VIEW_COHORT.ids
     return (
         f"The masks are gone, and the server has the exact sum of {len(counted)} updates. "
         "It has not seen any single one of them."

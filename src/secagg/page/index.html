@@ -50,7 +50,7 @@
       <div>
         <h1>A server that can add, but not read</h1>
         <p>In federated learning, many parties train one model without handing over their data. But the updates they send instead can still give that data away.</p>
-        <p>This project lets a server learn the sum of five private updates and nothing about any single one. Then it plays the dishonest server, breaks its own protocol with a published attack, and defends it.</p>
+        <p>This project lets a server learn the sum of the private updates of three to seven clients and nothing about any single one. Then it plays the dishonest server, breaks its own protocol with a published attack, and defends it.</p>
         <p class="actions">
           <a class="button strong" href="simulation.html"><svg class="icon" aria-hidden="true"><use href="#icon-play"/></svg>Open the simulation</a>
           <a class="button" href="https://github.com/KhaledSaeed18/hybrid-secure-aggregation"><svg class="icon filled" viewBox="0 0 16 16" aria-hidden="true"><use href="#github-mark"/></svg>See the code</a>
@@ -134,9 +134,9 @@
       <ul>
         <li>In an honest round, the server's result equals the true sum exactly, on all 25,450 numbers.</li>
         <li>Without a defence, the attack rebuilds the image of the chosen client without a single wrong pixel.</li>
-        <li>All 18 scenarios end as the design predicts, each with six separate programs that talk over a network connection.</li>
+        <li>All 18 scenarios end as the design predicts, each with separate programs for the server and every client that talk over a network connection, and so they do with every number of clients from three to seven for which a scenario is defined. The pictures and the simulation here always show five.</li>
         <li>After 20 rounds of training (one step per client in each), the protected model agrees with an unprotected one to about seven decimal places.</li>
-        <li>More than 2,500 automated tests check this, also with forged, damaged and random messages.</li>
+        <li>More than 3,500 automated tests check this, also with forged, damaged and random messages.</li>
       </ul>
     </section>
 
@@ -145,7 +145,7 @@
       <ul>
         <li>The defences stop three forms of one attack: a rigged model, a changed learning rate, or a changed number of training steps. Their authors call them heuristic, and this project claims no more.</li>
         <li>A server that sends the same malicious model to every client is not noticed. Nor is one that announces a false sum.</li>
-        <li>The sum itself says something about the values in it, and five clients are a small crowd.</li>
+        <li>The sum itself says something about the values in it, and seven clients at most are a small crowd. Two runs with different numbers of clients reveal the updates of the extra ones.</li>
         <li>With recovery from lost clients switched on, a server can <a href="simulation.html#scenario=recovery-difference&amp;target=3">learn one update from two rounds</a>. That is why it is off unless asked for.</li>
       </ul>
       <p>It is a project for learning, not a product. Every byte format, choice and limit is written down in the <a href="https://github.com/KhaledSaeed18/hybrid-secure-aggregation/blob/main/docs/design-spec.md">design</a> and the <a href="https://github.com/KhaledSaeed18/hybrid-secure-aggregation/blob/main/docs/security.md">security properties</a>.</p>

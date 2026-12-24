@@ -4,15 +4,15 @@ This is the technical reference for the code. Every module and test is checked a
 
 ## 1. System and threat model
 
-- One server and five clients with fixed identifiers 1 to 5. Each is a separate process on one machine. They talk over TCP on `127.0.0.1`.
+- One server and `n` clients with the identifiers 1 to `n`. `n` is 3 to 7, and 5 unless something else is chosen (section 2, "The number of clients"). Each is a separate process on one machine. They talk over TCP on `127.0.0.1`.
 - Clients connect only to the server. The server relays every client-to-client message, so it can read, drop, replay, reorder, duplicate or change any message that is not protected.
 - **Adversary:** the server is malicious. **Clients are honest.** An outsider on the network is no stronger than the server.
 - **Goals:**
   - Confidentiality of each client's update against the server.
   - Authentication of clients to each other.
-  - Agreement on the round message, in this exact form: **with defence B on, if any client uploads, then all five clients signed the same fingerprint `h` and the same key-list hash `T` for that round.** Defence A alone gives no agreement; it only keeps the sum hidden when clients disagree.
-- **Not goals:** no protection against a server that sends the same malicious model to everyone, returns a false sum, or stops the protocol. No protection against what the sum itself reveals, or against comparing sums across rounds. No dropout handling (a missing client ends the round, unless the extension of section 12b is on). No non-repudiation.
-- **Limit of the demonstration:** six processes of one user on one laptop only simulate separate machines. A real server could not read a client's disk; here the separation is by convention.
+  - Agreement on the round message, in this exact form: **with defence B on, if any client uploads, then all `n` clients of its roster signed the same fingerprint `h` and the same key-list hash `T` for that round.** Defence A alone gives no agreement; it only keeps the sum hidden when clients disagree.
+- **Not goals:** no protection against a server that sends the same malicious model to everyone, returns a false sum, or stops the protocol. No protection against what the sum itself reveals, or against comparing the sums of several rounds or runs. No dropout handling (a missing client ends the round, unless the extension of section 12b is on). No non-repudiation.
+- **Limit of the demonstration:** processes of one user on one laptop only simulate separate machines. A real server could not read a client's disk; here the separation is by convention.
 
 ## 2. Protocol constants
 
@@ -20,7 +20,7 @@ All of these are fixed in the client code (`params.py`). **DS-1: no constant in 
 
 | Name | Value | Why |
 |---|---|---|
-| `N_CLIENTS` | 5, identifiers 1..5 | Small enough to follow by hand, large enough to show the attack |
+| Number of clients | At least `MIN_CLIENTS` = 3, at most `MAX_CLIENTS` = 7, `DEFAULT_CLIENTS` = 5 | Five is small enough to follow by hand and large enough to show the attack. The limits are explained below |
 | DH group | RFC 3526 group 15: 3072-bit safe prime `p`, generator `g = 2` | About 128-bit strength (NIST SP 800-57). Published group, so no parameter generation |
 | RSA | 3072-bit modulus, `e = 65537` | About 128-bit strength, matches the DH group |
 | Signature | RSA-PSS, SHA-256, MGF1 with SHA-256, salt 32 bytes | Randomized padding (RFC 8017) |
@@ -40,6 +40,46 @@ The asymmetric parameters give about 128 bits of strength, which sets the streng
 
 Measured on a laptop: DH key generation 0.7 ms and one exchange 0.7 ms, RSA-3072 generation 0.2 s, PBKDF2 0.1 s, one mask vector 0.03 ms. Performance is not a constraint.
 
+### The number of clients
+
+The clients that take part in a run are its **cohort**. Their identifiers are always 1 to `n`, without gaps. Where this document gives a single number for a size, it is the one for five clients; section 4 has the sizes for every `n`.
+
+| `n` | Largest possible sum, `n × 2^28` (section 8) | Threshold `t` of recovery (section 12b) | Clients that may be missing with recovery |
+|---|---|---|---|
+| 3 | 805,306,368 | 3 | none, so recovery is refused |
+| 4 | 1,073,741,824 | 3 | 1 |
+| 5 | 1,342,177,280 | 3 | 2 |
+| 6 | 1,610,612,736 | 4 | 2 |
+| 7 | 1,879,048,192 | 4 | 3 |
+
+**DS-28: a client takes the number of clients from its own roster and from nowhere else.** The roster lies on its own disk (DS-5) and must hold exactly the identifiers 1 to `n`. What the server sends is only compared with it: the length of every list, and the client count and the identifiers in the round message. So the server cannot make the cohort smaller than the client believes. Without recovery every sum covers the whole cohort; with recovery the server may shrink the sum to `t` clients (section 12b). The server has a setting of its own, given when it is started; it never sends it as an instruction. The programs that start all processes read the number from the roster before they ask for a password. In the code the number is a value that is passed on (`Cohort`), not a global that somebody could change.
+
+**Why at most 7.** Eight clients could reach a sum of exactly `2^31`, which would decode as `-2^31` (section 8).
+
+**Why at least 3.** Against the server: three is the smallest number of updates that one sum may cover, with recovery too (DS-29). This hides an update only with defence A or B on; with both off, the attack of section 10 isolates one update for every `n`. With two, the sum and either update would give the other. Besides, every client gets the sum, so with two clients each would learn the other's update; other clients are outside the threat model, but the result would make no sense. Three is a lower limit, not advice: with three clients an update hides among only two others. The floor holds **for one round**; "Limit: two runs with different numbers of clients" below and section 12b say what several rounds or runs reveal.
+
+**If the parties disagree about the number,** a sum comes out only for a group whose members all have the same roster and all took part in steps 1 to 3 of section 6. It is then an ordinary round of that group: without recovery the sum covers all of them, with recovery at least `t`. Any other mixture gives no readable sum:
+
+- *A client has another number than the server.* The first message whose length depends on `n` is the key list. The client aborts there and uploads nothing.
+- *What the other clients do then.* With defence B or recovery on, nobody uploads, because both need a message from every client first. With both off, some clients may have uploaded already. Their uploads stay hidden (section 7): each carries a mask shared with a client that has not uploaded.
+- *The server expects more clients than there are.* It waits for them without a limit, as it does for clients that have not been started yet (section 2, timeout). No round begins. The server says for how many clients it waits.
+- *The server expects fewer.* A client with a higher identifier takes no part: the server closes its connection and prints the identifier and the number it expects. The client receives nothing but the closed connection. If the client comes after the last expected one, its connection stays unanswered until the server ends, or is refused. The client script ends with status 1 if no round has begun when its connection ends. The clients that the server does expect abort at the key list if their roster is larger too. If their roster has the server's number, they run an ordinary round without the additional client.
+- *A malicious server gives each client a key list of the length that this client expects.* With defence B or recovery on, a client goes on only if all clients of its own roster hold the same `T`, and so have the same roster. With both off, all of them may upload. A set of uploads gives a readable sum only if every mask in it cancels. So every client named in the roster of a member must be in the set, and must have that member in its own roster. With rosters of the form 1 to `n` this leaves only sets whose members all have the same roster and are all there, at least three.
+
+**`T` and `h` name the number.** The input of `T` has one entry of fixed length for each client, so two different numbers give inputs of different length. The round message contains the number. Equal hashes for two different numbers would be a collision of SHA-256. A signed fingerprint, a signed survivor list and an evidence record therefore belong to one number of clients. A key advert does not name the number. With defence B or recovery on it does not need to, because what counts is `T`; with both off, the argument of the previous paragraph holds: masks cancel only within a complete group with one roster.
+
+**Limit: two runs with different numbers of clients.** Two runs with `n1 > n2` clients, the same model and the same samples, differ by the sum of the updates of the clients `n2 + 1` to `n1`, exactly. Runs with 5 and 4 clients give the update of client 5; runs with 7 and 5 give the sum of the updates of 6 and 7, only two; runs with every number from 3 to 7 give the updates of clients 4 to 7 one by one. This needs no recovery and no attack, new keys do not prevent it, and neither defence sees anything wrong. The server cannot change the number (DS-28), but it chooses the model, so it can always use a change. **In this demonstration the limit always applies:** the honest server starts every run from the same seed, and every client's sample is fixed by its identifier, so an honest server that only keeps its sums can already subtract. A different seed would not help against a malicious server. It is a case of comparing the sums of several runs, which section 1 excludes, and the guarantee of three updates per sum is a guarantee for one round. Real clients would have new data; this project has no option for that. A test shows the subtraction and rebuilds the image of the client that was left out.
+
+**With five clients** every message, every key file and every numeric result is the same as before the number could be chosen. A test compares the messages with recorded ones (section 13). Around them, this is different also with five clients:
+
+- Every script that reads the roster prints the number of clients in it. The server prints for how many clients it waits, and names the identifier of a client that it turns away. This is the server's own output: the client receives only a closed connection, nothing that it acts on (DS-1, DS-28).
+- A client whose connection ends before a round has begun gives status 1. It was 0.
+- `setup_keys.py` refuses existing files before it asks for passwords, not after. It counts the key files of the clients 6 and 7 as existing files, and `--overwrite` deletes them.
+- The scripts that need the roster report a bad one before they ask for passwords.
+- A roster with 3, 4, 6 or 7 entries was an error and is now valid. So are the identifiers 6 and 7 in a key file, an evidence record and `default_sample`.
+- `run_client.py --id 6` and `run_demo.py --target 6` were usage errors (status 2); with a roster for five they now end with status 1, because the roster decides. `--id 8` and `--target 8` stay usage errors.
+- Help texts that said "five" or "two" become general ("every client", "a few clients"), because `--help` is printed before a roster is read: the description of `setup_keys.py`, the help of `--recovery` and `--same-password`. Lines printed after the roster has been read name its number: the password prompt for all clients (`all 5 clients`, where it said `all five clients`), the count of uploads of `run_demo.py` and the column of correctly classified samples of `run_training.py`.
+
 **Library facts (cryptography 51.0.1, NumPy 2.5.5):**
 - The group 15 prime is not shipped by name; it is a constant in `group15.py`, the value published in RFC 3526 section 4. A test rebuilds it from the RFC's formula `p = 2^3072 - 2^3008 - 1 + 2^64 * (floor(2^2942 * pi) + 1690314)` and checks that `p` and `(p-1)/2` are prime.
 - Finite-field DH raises a `CryptographyDeprecationWarning`. It still works. **DS-2: exact library versions are pinned in `requirements.txt`** so a later release cannot remove it.
@@ -55,7 +95,7 @@ Measured on a laptop: DH key generation 0.7 ms and one exchange 0.7 ms, RSA-3072
 | Field | Bytes | Content |
 |---|---|---|
 | magic | 12 | ASCII `SECAGG-KF-v1` |
-| id | 1 | 1..5 for a client, 0 for the server (section 12a) |
+| id | 1 | 1 to 7 for a client, 0 for the server (section 12a). Whether the client belongs to the cohort is decided by the roster |
 | iterations | 4 | 600000 |
 | salt | 16 | random, new on every write |
 | nonce | 12 | random, new on every write |
@@ -65,16 +105,18 @@ Measured on a laptop: DH key generation 0.7 ms and one exchange 0.7 ms, RSA-3072
 - `load_key_file(path, expected_id, password)` checks in this order: magic; `client id == expected_id`; iterations from 600,000 to 6,000,000; then decryption. The upper limit is needed because the count is used before the tag can be checked: without it a changed file could make loading run for minutes. The caller then checks that the public half of the key equals the roster entry for `expected_id`.
 - A wrong password, or a changed byte in the salt, nonce, ciphertext or tag, ends in one error, authentication failed, with no partial output. So does an iteration count changed within the allowed range. A changed magic or client id, and a file given to the wrong client, are rejected by the earlier checks before decryption.
 - A key file is written to a temporary file in the same directory, created with mode `0600`, and then moved over the target in one step. A failed write therefore never damages an existing key file, and the file never exists with wider permissions.
-- **DS-4: key files and passwords never enter the repository.** Key files live in a directory outside the repository (default `~/.secagg/`), mode `0600`. `.gitignore` blocks key files as a second guard. Passwords are typed at a `getpass` prompt. `run_demo.py` asks for the five passwords and gives each one to its child process through standard input, never through command-line arguments or environment variables. Tests generate random passwords at run time.
+- **DS-4: key files and passwords never enter the repository.** Key files live in a directory outside the repository (default `~/.secagg/`), mode `0600`. `.gitignore` blocks key files as a second guard. Passwords are typed at a `getpass` prompt. `run_demo.py` asks for the password of each client and gives each one to its child process through standard input, never through command-line arguments or environment variables. Tests generate random passwords at run time.
 
 With the extension of section 12a the server has a key of its own: `server.key` in the same format with id 0, and its public half in `server.pub` (DER), which the clients read from their own disk.
 
-**Roster.** `roster.json` holds the five public keys (DER, base64) by client id. The setup script writes it; each client reads it from its own disk at start. A roster in which two clients have the same key is rejected.
+**Roster.** `roster.json` holds the public key of every client (DER, base64) by client id. The setup script writes it; each client reads it from its own disk at start. The ids must be exactly 1 to `n` with `n` from 3 to 7, and this is where a client gets `n` (DS-28). A roster in which two clients have the same key is rejected. **DS-30: the roster states its own size.** Since the number of clients comes from the roster, a roster that lost an entry must not pass as a smaller one: in the demonstration all processes read the same file, and the next run would then lead to the limit of section 2. A roster for 3, 4, 6 or 7 clients therefore has a field `"size": n`, a JSON integer, and the number of entries must equal it. A roster without the field is a roster of the old format and must have exactly five entries, so the files of five clients keep their bytes and an old home keeps working. `"size": 5`, a size that is not an integer (`true`, `7.0`) and a size that does not agree with the entries are refused, so each number has exactly one form. This catches one lost entry. Two changes made together (the field and an entry) give a valid smaller roster; changing the file on purpose remains possible for whoever can write to the key directory, which is why that directory must be closed to others (section 3). Every script that reads the roster also prints the number of clients it has found.
 **DS-5: a client never accepts a public key, a roster, or a participant list from the network as trusted.** The setup script stands in for the public key infrastructure that the paper names as a necessary assumption.
+
+**Set-up for another number.** `setup_keys.py --clients N` creates `N` key files and a roster with `N` entries. If the directory already holds a roster, the key file of any client from 1 to 7, or (with `--server-key`) `server.key` or `server.pub`, the script writes nothing, unless `--overwrite` is given. With `--overwrite` it names the key files of clients above `N` before it asks for a password, puts the new files in place, and then deletes those files. It tries every one of them. If a deletion fails, the new set-up is complete all the same: the script names the files it wrote and every file that is left, and ends with status 1. Should such a file be left behind, because the script was stopped in between, it is of no use: a client whose id is not in the roster cannot start, and all keys in the roster are new.
 
 ## 4. Messages on the wire
 
-**Byte rules for the whole protocol (DS-12).** Every integer is unsigned big-endian with the width given. Every float is IEEE 754 float64 big-endian (`>f8`). A round number `r` is always 8 bytes, a client id 1 byte, a flag 1 byte, a DH public value 384 bytes left-padded with zeros, a signature 384 bytes. Labels such as `"secagg/kex/v1"` are ASCII with no terminator. `‖` means plain concatenation; it is unambiguous because every field has a fixed width.
+**Byte rules for the whole protocol (DS-12).** Every integer is unsigned big-endian with the width given. Every float is IEEE 754 float64 big-endian (`>f8`). A round number `r` is always 8 bytes, a client id 1 byte, a flag 1 byte, a DH public value 384 bytes left-padded with zeros, a signature 384 bytes. Labels such as `"secagg/kex/v1"` are ASCII with no terminator. `‖` means plain concatenation; it is unambiguous because every field has a fixed width. A list has one entry for each client of the cohort, so its length depends on `n`. The receiver knows `n` already (DS-28) and accepts one length only.
 
 Frame: 4-byte length, then 1-byte type, then the body. The length counts the type byte and the body. Maximum 16 MiB.
 
@@ -83,21 +125,38 @@ Frame: 4-byte length, then 1-byte type, then the body. The length counts the typ
 | 0 | `HELLO` | client to server | id |
 | 1 | `ROUND_START` | server to client | `r` |
 | 2 | `KEY_ADVERT` | client to server | `r`, id, DH public value, signature |
-| 3 | `KEY_LIST` | server to client | five `KEY_ADVERT` bodies, ids 1 to 5 in order |
+| 3 | `KEY_LIST` | server to client | `n` `KEY_ADVERT` bodies, ids 1 to `n` in order |
 | 4 | `ROUND_MSG` | server to client | the round message (section 5) |
 | 5 | `FINGERPRINT` | client to server | `r`, id, `h` (32), `T` (32), signature |
-| 6 | `FINGERPRINT_LIST` | server to client | five `FINGERPRINT` bodies, ids 1 to 5 in order |
+| 6 | `FINGERPRINT_LIST` | server to client | `n` `FINGERPRINT` bodies, ids 1 to `n` in order |
 | 7 | `MASKED_UPDATE` | client to server | `r`, id, `D` values of 4 bytes |
 | 8 | `RESULT` | server to client | `r`, the raw sum modulo 2^32 as `D` values of 4 bytes. Each client decodes it |
 | 9 | `ABORT` | both | `r`, id (0 when the server sends it). No reason code; the reason goes to the local log |
 
 Nothing here is encrypted, on purpose: key adverts and fingerprints are public and signed, and the update is hidden by its masks.
 
-With the extension of section 12a switched on, three bodies are longer: `ROUND_MSG` ends with the server's signature (384 bytes more), each `FINGERPRINT` ends with the server's signature that the client received (841 bytes instead of 457), and `FINGERPRINT_LIST` holds five of those.
+With the extension of section 12a switched on, three bodies are longer: `ROUND_MSG` ends with the server's signature (384 bytes more), each `FINGERPRINT` ends with the server's signature that the client received (841 bytes instead of 457), and `FINGERPRINT_LIST` holds `n` of those.
 
 With the extension of section 12b switched on, `KEY_ADVERT` has 1,161 bytes and there are six more message types, 10 to 15: `SHARES`, `SHARE_LIST`, `SURVIVORS`, `SURVIVOR_SIG`, `UNMASK_REQUEST` and `UNMASK_SHARES`. Section 12b gives their bodies.
 
-The server sends `ROUND_START` only after all five clients have said `HELLO`.
+The server sends `ROUND_START` only after all `n` clients have said `HELLO`.
+
+**Sizes that depend on the number of clients,** in bytes. All other bodies have the same size for every `n`, and so has the evidence record of section 12a.
+
+| Body | Formula | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|
+| `KEY_LIST` | `777 n` | 2,331 | 3,108 | 3,885 | 4,662 | 5,439 |
+| `ROUND_MSG` | `203,651 + n` | 203,654 | 203,655 | 203,656 | 203,657 | 203,658 |
+| `FINGERPRINT_LIST` | `457 n` | 1,371 | 1,828 | 2,285 | 2,742 | 3,199 |
+| `ROUND_MSG`, signed (12a) | `204,035 + n` | 204,038 | 204,039 | 204,040 | 204,041 | 204,042 |
+| `FINGERPRINT_LIST`, signed (12a) | `841 n` | 2,523 | 3,364 | 4,205 | 5,046 | 5,887 |
+| `KEY_LIST` with recovery (12b) | `1,161 n` | – | 4,644 | 5,805 | 6,966 | 8,127 |
+| `SHARES` | `9 + 796 (n - 1)` | – | 2,397 | 3,193 | 3,989 | 4,785 |
+| `SHARE_LIST` | `8 + 796 (n - 1)` | – | 2,396 | 3,192 | 3,988 | 4,784 |
+| `SURVIVORS` | `8 + n` | – | 12 | 13 | 14 | 15 |
+| `SURVIVOR_SIG` | `393 + n` | – | 397 | 398 | 399 | 400 |
+| `UNMASK_REQUEST` | `8 + 385 n` | – | 1,548 | 1,933 | 2,318 | 2,703 |
+| `UNMASK_SHARES` | `9 + 384 n` | – | 1,545 | 1,929 | 2,313 | 2,697 |
 
 ## 5. The round message and its fingerprint
 
@@ -107,7 +166,7 @@ The round message is one byte string with a fixed layout:
 |---|---|---|
 | magic | 12 | must be ASCII `SECAGG-RM-v1` |
 | round | 8 | must equal the round of `ROUND_START` |
-| client count, then ids | 1 + 5 | must be exactly 5, then 1,2,3,4,5 |
+| client count, then ids | 1 + `n` | must be exactly the client's own `n`, then 1 to `n` (DS-28) |
 | inputs, hidden, outputs | 4 + 4 + 4 | must be 784, 32, 10 |
 | activation, loss | 1 + 1 | must be 1 (ReLU), 1 (softmax cross-entropy) |
 | learning rate | 8 (float64) | finite and `0 <= lr <= 1`. Zero is accepted on purpose (section 10) |
@@ -115,7 +174,7 @@ The round message is one byte string with a fixed layout:
 | batch size | 4 | must be 1 |
 | `W1`, `b1`, `W2`, `b2` | 8 × 25,450 (float64, row order) | every value finite and at most 10^6 in absolute value |
 
-- Total length is fixed (56 header bytes + 203,600 = 203,656 bytes). The parser rejects any other length, so there are no trailing or missing bytes.
+- The total length is fixed for a given `n`: `51 + n` header bytes and 203,600 for the weights, with five clients 56 + 203,600 = 203,656 bytes. The parser rejects any other length, so there are no trailing or missing bytes.
 - **DS-6: the fingerprint is `h = SHA-256(the exact bytes received)`.** The client keeps that one byte string unchanged, hashes it, and parses the same bytes. It never re-encodes, and it never accepts a second round message in the same round (section 6).
 - **DS-15: whether a client aborts never depends on its private sample.** Every check a client makes uses only public data: the bytes it received and its constants. The limits on the weights (10^6), the learning rate (1) and the local steps (10) exist for this rule. With them and a sample in `[0, 1]`, every value in all local steps is far below the largest float64 (the calculation is in section 9), so the update is always finite and the non-finite check of section 8 can never fire because of the sample. For the same reason a client does **not** check its weights between two local steps: they depend on its sample there, so an abort at that point would be the leak that this rule forbids. Without the limits a server could choose weights that overflow for some samples and not for others, and learn one bit from which clients abort.
 - **DS-7: everything that influences what a client computes is either inside the round message or a constant of section 2.** There is no other channel for settings. Binding only the weights could be bypassed by sending every client the same weights and a learning rate of zero to the non-targets.
@@ -126,8 +185,8 @@ The round message is one byte string with a fixed layout:
 
 **1. Key agreement.** Each client `i` creates a new DH key pair and sends `KEY_ADVERT` with
 `sig = Sign_i("secagg/kex/v1" ‖ r ‖ i ‖ pub_i)`.
-The server answers with `KEY_LIST`. For each position `j` = 1..5 the client requires: the entry's id is `j`; its round is `r`; `2 <= pub_j <= p-2`; and the signature verifies under roster key `j` over bytes **the client builds itself** from its own `r`, `j` and the received `pub_j`. Its own entry must be byte-identical to what it sent. Any failure: abort.
-Each client computes the key-list hash `T = SHA-256("secagg/keys/v1" ‖ r ‖ 1 ‖ pub_1 ‖ 2 ‖ pub_2 ‖ ... ‖ 5 ‖ pub_5)`.
+The server answers with `KEY_LIST`. For each position `j` = 1..`n` the client requires: the entry's id is `j`; its round is `r`; `2 <= pub_j <= p-2`; and the signature verifies under roster key `j` over bytes **the client builds itself** from its own `r`, `j` and the received `pub_j`. Its own entry must be byte-identical to what it sent. Any failure: abort.
+Each client computes the key-list hash `T = SHA-256("secagg/keys/v1" ‖ r ‖ 1 ‖ pub_1 ‖ 2 ‖ pub_2 ‖ ... ‖ n ‖ pub_n)`.
 
 A subgroup check (`pub^((p-1)/2) mod p = 1`) is left out on purpose: clients are honest and every value is signed, and the check costs about 0.1 s per value in Python. The range check stays.
 
@@ -135,13 +194,13 @@ A subgroup check (`pub^((p-1)/2) mod p = 1`) is left out on purpose: clients are
 
 **3. Defence B (if switched on).** Each client sends `FINGERPRINT` with
 `sig = Sign_i("secagg/fp/v1" ‖ r ‖ i ‖ h_i ‖ T_i)`.
-The server answers with `FINGERPRINT_LIST`. For each position `j` = 1..5 the client requires: the entry's id is `j`; its round is `r`; its `h` equals the client's own `h`; its `T` equals the client's own `T`; and the signature verifies under roster key `j` over bytes **the client builds itself** from its own `r`, `h`, `T` and the position `j`, never from the received fields. Its own entry must be byte-identical to what it sent. Otherwise it aborts **and uploads nothing**. This step finishes before step 4 starts: after an upload it is too late.
+The server answers with `FINGERPRINT_LIST`. For each position `j` = 1..`n` the client requires: the entry's id is `j`; its round is `r`; its `h` equals the client's own `h`; its `T` equals the client's own `T`; and the signature verifies under roster key `j` over bytes **the client builds itself** from its own `r`, `h`, `T` and the position `j`, never from the received fields. Its own entry must be byte-identical to what it sent. Otherwise it aborts **and uploads nothing**. This step finishes before step 4 starts: after an upload it is too late.
 
-*Why the position rule matters:* without it the server could send a client five copies of that client's own fingerprint. Every signature and value would match and the attack would pass with B on.
+*Why the position rule matters:* without it the server could send a client `n` copies of that client's own fingerprint. Every signature and value would match and the attack would pass with B on.
 
 **4. Training and masking.** The client computes its update over all local steps (section 9), encodes it once (section 8) and masks it (section 7). With defence A switched on, the mask keys depend on `h`. It sends `MASKED_UPDATE`.
 
-**5. Aggregation.** The server adds the five masked updates modulo 2^32 and sends the raw sum in `RESULT`. If any update is missing the round stops, unless the extension of section 12b is on.
+**5. Aggregation.** The server adds the `n` masked updates modulo 2^32 and sends the raw sum in `RESULT`. If any update is missing the round stops, unless the extension of section 12b is on.
 
 **Client states (DS-13).** In each state exactly one message type is legal.
 
@@ -155,7 +214,7 @@ The server answers with `FINGERPRINT_LIST`. For each position `j` = 1..5 the cli
 
 While a round is running, any other message (a duplicate, an early one, a second `ROUND_MSG`, a `ROUND_START` in the middle of a round), any failed check and any timeout abort the round. In `IDLE` there is no round to abort: a `ROUND_START` with a round number that is not greater is refused with `ABORT`, and every other message is ignored. On abort the client erases its DH private key and mask keys, sends `ABORT`, uploads nothing, and returns to `IDLE`, where only a greater round number is accepted. DH private keys and mask keys are also erased at the end of every completed round.
 
-**Defence switches.** Both default to on. They are set when the client is started, from its local configuration. All five clients of a run must use the same setting; a mixed setting makes honest masks fail to cancel. The server has its own start-up setting that says whether to expect the fingerprint step. It never tells clients their switches.
+**Defence switches.** Both default to on. They are set when the client is started, from its local configuration. All clients of a run must use the same setting; a mixed setting makes honest masks fail to cancel. The server has its own start-up setting that says whether to expect the fingerprint step. It never tells clients their switches.
 
 ## 7. Mask derivation and masking
 
@@ -165,7 +224,7 @@ For client `i` and every other client `j`, with `lo = min(i,j)`, `hi = max(i,j)`
 2. `k = HKDF(input = s, no salt, info = "secagg/mask/v1" ‖ r ‖ lo ‖ hi ‖ flag ‖ [h_i], length 32)`.
    `flag` is 1 and `h_i` (32 bytes) is present when defence A is on; `flag` is 0 and `h_i` is absent when it is off.
 3. `m_ij` = the first `4 × D` bytes of the AES-256-CTR keystream under `k` (encrypt zeros, counter block zero), read as `D` unsigned 32-bit big-endian integers.
-4. `y_i = q_i + sum over j > i of m_ij - sum over j < i of m_ij`, all modulo 2^32. Exactly four masks are required, one per other client; anything else is an error.
+4. `y_i = q_i + sum over j > i of m_ij - sum over j < i of m_ij`, all modulo 2^32. Exactly `n - 1` masks are required, one per other client; anything else is an error.
 
 - **DS-9: every mask key is used for one vector in one round.** This holds because DH keys are new in every round and the round number is in `info`. Reusing a mask across rounds would reveal the difference of two updates.
 - Both clients of a pair derive the same `k` only if they hold the same secret **and**, with defence A, the same fingerprint. Then `m_ij = m_ji` and the pair cancels in the sum.
@@ -186,7 +245,7 @@ The update is clipped and rounded **once per round**, after the last local step.
 
 **Comparison with unprotected training.** Plain federated averaging uses the same number of local steps and does not clip. `run_training.py` checks every round alone: from the protected model before the round, one plain round must give the protected model after it, up to `0.5 / F` per weight (the largest rounding error of an average) and a tolerance of `10^-12` for the float64 rounding of the weights themselves, which is enough for weights up to a few thousand. This holds in every round without clipping, for any number of steps. The difference between the two final models is printed but is not the test, because two runs that start each round from slightly different weights drift apart, and faster with more steps. The script also prints the largest absolute value of an update next to `C`, so that clipping is visible; a round in which clipping changes the average by more than the bound fails the check. Both numbers are computed afterwards by the program that started the processes, from the sums and the built-in samples. No client writes or reports its update for this.
 
-**Bound.** Each client clips its own values, so the bound depends neither on what the server sends nor on the number of local steps. For five clients `|sum of q| <= 5 × 2^28 = 1,342,177,280`, which is less than `2^31 = 2,147,483,648`. So the true sum always lies in the signed 32-bit range and decoding is exact. With these constants the limit is 7 clients; more clients need new constants.
+**Bound.** Each client clips its own values, so the bound depends neither on what the server sends nor on the number of local steps. For `n` clients `|sum of q| <= n × 2^28`, at most `7 × 2^28 = 1,879,048,192`, which is less than `2^31 = 2,147,483,648`. So the true sum always lies in the signed 32-bit range and decoding is exact. With 8 clients the sum could be exactly `2^31` and would decode with the wrong sign. That is why 7 is the limit (section 2); more clients need new constants. The rounding bound `0.5 / F` of an average does not depend on `n`.
 
 Scaling by a power of two and rounding are exact in float64. The gradient itself comes from floating-point matrix products, so it is only guaranteed identical when the same code computes it. The numeric check therefore compares the sum with the encoded vectors `q_i` **that the clients actually used**, read through a test-only hook. That comparison is an **exact integer equality**.
 
@@ -203,21 +262,21 @@ u = -lr × gradient(w)                         first step
 u = u + (-lr × gradient(w + u))               each further step, S - 1 times
 ```
 
-`w` is the vector of the weights in the round message, and `u` at the end is the change of the weights over all steps. The server adds the average of the five updates to its model, as with one step (federated averaging). All clients of a round do the same number of steps.
+`w` is the vector of the weights in the round message, and `u` at the end is the change of the weights over all steps. The server adds the average of the updates to its model, as with one step (federated averaging). All clients of a round do the same number of steps.
 
 - **One step gives exactly the bytes of the plain formula `-lr × gradient(w)`.** `u` is added up directly and not computed as `new weights - old weights`, because `(w + a) - w` is not always exactly `a` in float64. With `S = 1` the second line never runs. The round message does not change either: the field was there already, with the value 1.
 - **Why there is a limit, and why 10.** The server chooses `S`. Without a limit it could ask for 2^32 - 1 steps and keep a client busy for hours, far beyond the time limits of section 2, and DS-15 could not be shown. Ten is enough to see the effect of several steps, and it leaves a very wide margin in the following calculation.
 - **Every value stays finite (DS-15).** Let `M` be the largest absolute value of a weight before a step, with `M >= 10^6`. The sample is in `[0, 1]`, `lr <= 1`, and the absolute values of `d2 = p - onehot(label)` add up to at most 2. So `a1 <= 784M + M = 785M`, and no element of the gradient is above `785M`. One step therefore gives weights of at most `786M`. Before the tenth step this is `786^9 × 10^6`, about `10^32`. The largest value inside a step is in `z2`, at most `32 × M × 785M + M`, or twice that in the difference `z2 - max(z2)` of the softmax, which is then about `10^69`. The largest float64 is about `10^308`. By this calculation up to 51 steps would be safe. `params.py` holds the calculation as a function, `largest_training_value`, and checks the limit with it when it is loaded, next to the overflow bound of section 8, so nobody can raise a limit without noticing. A test with large weights alone would not show this, because real updates stay far below the worst case.
 
-The gradient is written by hand in NumPy with float64, and a test compares it with finite differences. Each client holds one sample: a 28×28 image of a digit with values in `[0, 1]`, and its label, so the batch size is 1 and every local step uses the same sample. The built-in samples are drawn from a small bitmap font (`data.py`), so the project needs no download.
+The gradient is written by hand in NumPy with float64, and a test compares it with finite differences. Each client holds one sample: a 28×28 image of a digit with values in `[0, 1]`, and its label (client `i` has the digit `i`), so the batch size is 1 and every local step uses the same sample. The built-in samples are drawn from a small bitmap font (`data.py`), so the project needs no download.
 
 ## 10. The attack (gradient suppression)
 
-`attack.py` holds a malicious server. It picks a target `t`.
+`attack.py` holds a malicious server. It picks a target client, called `target` here, because `t` is the threshold of section 12b and `T` the key-list hash.
 
-- To `t` it sends the honest round message.
+- To `target` it sends the honest round message.
 - To every other client it sends the same message with `W1 = 0` and `b1 = -1`. Then `z1 < 0` for every input, the hidden layer outputs zero, and `gW1`, `gb1` and `gW2` are exactly zero. `gb2` is not zero: the paper notes that the bias of the last layer cannot be suppressed.
-- After aggregation, the sum over the positions of `W1`, `b1` and `W2` (the "attacked positions") equals the target's encoded update exactly.
+- After aggregation, the sum over the positions of `W1`, `b1` and `W2` (the "attacked positions") equals the target's encoded update exactly, for every number of clients.
 
 With the recovered update the server can rebuild the target's image: for a hidden unit `k` with non-zero `gb1[k]`, the input is `gW1[k, :] / gb1[k]`, because `gW1 = d1·xᵀ` and `gb1 = d1` (section 9). `reconstruct_input` does this.
 
@@ -234,13 +293,13 @@ Second variant, used to test DS-7: the same weights to everyone, with the learni
 
 ## 11. Defences and expected outcomes
 
-The table is the acceptance test of the project. In every row all five clients use the same switches, and dropout recovery is off (section 12b says what changes with it).
+The table is the acceptance test of the project. In every row all clients use the same switches, and dropout recovery is off (section 12b says what changes with it). Every row holds for each number of clients from 3 to 7 and for each target.
 
 | Server | A | B | Expected result |
 |---|---|---|---|
-| Honest | any | any | Sum equals the true sum of the five encoded updates, exactly |
+| Honest | any | any | Sum equals the true sum of the `n` encoded updates, exactly |
 | Suppression attack | off | off | Sum at the attacked positions equals the target's update, exactly. The attack works |
-| Suppression attack | **on** | off | All clients upload. The four masks between the target and the others do not cancel. The sum is not the true sum and does not equal the target's update. No client notices |
+| Suppression attack | **on** | off | All clients upload. The `n - 1` masks between the target and the others do not cancel. The sum is not the true sum and does not equal the target's update. No client notices |
 | Suppression attack | off | **on** | Fingerprints differ. Every client aborts before uploading. The server receives no masked update |
 | Suppression attack | on | on | Same as the row above, because B acts first |
 | Learning-rate variant | off | off | Sum equals the target's update at all positions |
@@ -267,7 +326,7 @@ Defence B stops the attack, but it leaves the clients with nothing to show after
 "secagg/model/v1" ‖ r (8) ‖ T (32) ‖ h (32)
 ```
 
-where `h` is the fingerprint of the round message it sends to that client and `T` is the hash of the key list of the round (section 6, step 1). A client with the extension on aborts unless this signature verifies with its own `h` and `T`. `T` is in the signed bytes because it holds five fresh Diffie-Hellman values: it ties the signature to this one run of this one round.
+where `h` is the fingerprint of the round message it sends to that client and `T` is the hash of the key list of the round (section 6, step 1). A client with the extension on aborts unless this signature verifies with its own `h` and `T`. `T` is in the signed bytes because it holds a fresh Diffie-Hellman value of every client: it ties the signature to this one run of this one round.
 
 **Each client passes the server's signature on.** Its `FINGERPRINT` body becomes the 457 bytes of section 6 followed by the server's signature it received (384 bytes), 841 bytes in all. The server relays them as before.
 
@@ -281,7 +340,7 @@ where `h` is the fingerprint of the round message it sends to that client and `T
 | statement 1: client id, `h`, client signature, server signature | 1 + 32 + 384 + 384 |
 | statement 2: the same four fields for the other client | 801 |
 
-1,654 bytes in all. Anyone who has the roster and the server's public key can check it without talking to anybody: two clients each signed which round message they received in the same round with the same key list, the two fingerprints differ, and the server signed both. An honest server signs one round message per round, so the record shows that the server sent different round messages.
+1,654 bytes in all, for every number of clients, because a record always names two of them. Both ids must be in the roster of whoever checks it. A record is checked with the roster and `server.pub` of the run that made it: a new set-up (for another number of clients, for example) makes all client keys new, and an old record then no longer verifies. A set-up without `--server-key` leaves an existing server key in place; it stays valid, and it differs from the new client keys like any other independently generated key. Whoever wants to keep a record keeps these two files with it. Anyone who has the roster and the server's public key can check it without talking to anybody: two clients each signed which round message they received in the same round with the same key list, the two fingerprints differ, and the server signed both. An honest server signs one round message per round, so the record shows that the server sent different round messages.
 
 Rules:
 
@@ -296,9 +355,24 @@ Limits, stated plainly:
 
 ## 12b. Extension: dropout recovery with secret sharing
 
-In the rounds described so far, one missing client ends the round: its pairwise masks stay in the sum and nobody can remove them. This extension lets a round finish when up to two clients disappear after the fingerprint step. It follows the protocol of Bonawitz et al. (ACM CCS 2017): every client shares its secrets among all clients, and the survivors help the server to remove exactly the masks that are in the way. It is optional (`recovery`, off by default) and changes nothing in the rounds above when it is off. All five clients and the server of a run must use the same setting.
+In the rounds described so far, one missing client ends the round: its pairwise masks stay in the sum and nobody can remove them. This extension lets a round finish when some clients disappear after the fingerprint step: up to two of five, and in general up to `n - t`. It follows the protocol of Bonawitz et al. (ACM CCS 2017): every client shares its secrets among all clients, and the survivors help the server to remove exactly the masks that are in the way. It is optional (`recovery`, off by default) and changes nothing in the rounds above when it is off. All clients and the server of a run must use the same setting.
 
-**Threshold.** `t = 3` of `n = 5`. Any three shares rebuild a secret, two reveal nothing. A round completes with three, four or five uploads.
+In the code the threshold is always `cohort.threshold`. A parameter or variable named `t` holds the key-list hash `T`, as before.
+
+**Threshold. DS-29: `t = max(3, floor(n / 2) + 1)`.** Any `t` shares rebuild a secret, `t - 1` reveal nothing. A round completes with `t` to `n` uploads. For five clients `t` is 3. The rule has two parts:
+
+- *More than half of the clients, `2t > n`.* The argument of DS-21 needs this.
+- *Never fewer than three.* The server obtains the sum over the clients that `t` of them have signed for, so `t` is the smallest crowd that it can choose. For three clients a plain majority would be only two, and the server could obtain the sum of two updates.
+
+| `n` | More than half | `t` | May be missing, `n - t` | Signatures needed for two different lists, `2t` |
+|---|---|---|---|---|
+| 3 | 2, too few | 3 | 0 | 6 of 3 clients: impossible |
+| 4 | 3 | 3 | 1 | 6 of 4: impossible |
+| 5 | 3 | 3 | 2 | 6 of 5: impossible |
+| 6 | 4 | 4 | 2 | 8 of 6: impossible |
+| 7 | 4 | 4 | 3 | 8 of 7: impossible |
+
+With three clients nobody may be missing, so recovery could never help. It would only add its messages to every round. The clients, the server and the scripts therefore refuse recovery with three clients, the scripts before they ask for a password.
 
 ### What is added to a round
 
@@ -307,7 +381,7 @@ In the rounds described so far, one missing client ends the round: its pairwise 
 ```
 KEY_ADVERT  = r (8) ‖ i (1) ‖ pub_i (384) ‖ cpub_i (384) ‖ signature (384)          1,161 bytes
 signature over  "secagg/kex2/v1" ‖ r ‖ i ‖ pub_i ‖ cpub_i
-T = SHA-256("secagg/keys2/v1" ‖ r ‖ 1 ‖ pub_1 ‖ cpub_1 ‖ ... ‖ 5 ‖ pub_5 ‖ cpub_5)
+T = SHA-256("secagg/keys2/v1" ‖ r ‖ 1 ‖ pub_1 ‖ cpub_1 ‖ ... ‖ n ‖ pub_n ‖ cpub_n)
 ```
 
 The checks of section 6, step 1 apply to both public values. The labels differ from the ones without recovery, so a signature from one mode never verifies in the other.
@@ -324,7 +398,7 @@ y_i    = q_i + self_i + (pairwise masks of section 7)            modulo 2^32
 
 The self mask is what keeps a late upload private. Without it, a server that declares client `j` missing, gets `x_j` rebuilt and then receives `y_j` after all could strip every pairwise mask from `y_j` and read the update.
 
-**Shares.** Each client splits two secrets with Shamir's scheme over the integers modulo `q = (p - 1) / 2`, which is prime: its mask exponent `x_i mod q` and its seed `b_i` read as an integer. For each secret it draws a polynomial of degree 2 with random coefficients below `q` and the secret as constant term; the share for client `j` is the value at `j`, 384 bytes. The coefficients are uniform in `0 .. q-1`, zero included, and independent for the two secrets. A share that is not below `q` is rejected, by a client and by the server. Reducing `x_i` modulo `q` loses nothing: the generator 2 has order `q` (`2^q mod p = 1`, checked by a test), so `2^(x mod q) = 2^x`.
+**Shares.** Each client splits two secrets with Shamir's scheme over the integers modulo `q = (p - 1) / 2`, which is prime: its mask exponent `x_i mod q` and its seed `b_i` read as an integer. For each secret it draws a polynomial of degree `t - 1` with random coefficients below `q` and the secret as constant term; the share for client `j` is the value at `j`, 384 bytes. The coefficients other than the secret are uniform in `0 .. q-1`, zero included, and independent for the two secrets. A share that is not below `q` is rejected, by a client and by the server. Reducing `x_i` modulo `q` loses nothing: the generator 2 has order `q` (`2^q mod p = 1`, checked by a test), so `2^(x mod q) = 2^x`.
 
 **The shares travel encrypted, through the server.** For the share pair from `i` to `j`:
 
@@ -342,17 +416,19 @@ entry  = nonce (12, random) ‖ AES-256-GCM(ck_ij, nonce, share of x_i ‖ share
 
 ### The round with recovery on
 
+The sizes in this table are for five clients; section 4 has the formulas and the other sizes.
+
 | Step | Message | Body |
 |---|---|---|
-| 1 | `KEY_ADVERT`, `KEY_LIST` | as above; the list holds five adverts |
-| 1b | `SHARES` (type 10), client to server | `r`, `i`, four entries in the order of the receiver ids, without `i`: 3,193 bytes |
-| 1b | `SHARE_LIST` (11), server to client `j` | `r`, four entries in the order of the sender ids, without `j`: 3,192 bytes. Sent together with `ROUND_MSG` |
-| 2, 3 | `ROUND_MSG`, `FINGERPRINT`, `FINGERPRINT_LIST` | unchanged; **all five** are still required |
+| 1 | `KEY_ADVERT`, `KEY_LIST` | as above; the list holds `n` adverts |
+| 1b | `SHARES` (type 10), client to server | `r`, `i`, `n - 1` entries in the order of the receiver ids, without `i`: 3,193 bytes |
+| 1b | `SHARE_LIST` (11), server to client `j` | `r`, `n - 1` entries in the order of the sender ids, without `j`: 3,192 bytes. Sent together with `ROUND_MSG` |
+| 2, 3 | `ROUND_MSG`, `FINGERPRINT`, `FINGERPRINT_LIST` | unchanged; **all `n`** are still required |
 | 4 | `MASKED_UPDATE` | unchanged in form; the self mask is in it |
-| 5 | `SURVIVORS` (12), server to each survivor | `r`, five flag bytes, 1 = the update of that client arrived: 13 bytes |
-| 5 | `SURVIVOR_SIG` (13), client to server | `r`, `i`, the five flags, signature: 398 bytes. Signature over `"secagg/alive/v1" ‖ r ‖ T ‖ flags` |
-| 6 | `UNMASK_REQUEST` (14), server to survivor | `r`, the five flags, five signature slots of 384 bytes in the order of the ids, zeros where there is none: 1,933 bytes |
-| 6 | `UNMASK_SHARES` (15), client to server | `r`, `i`, five shares of 384 bytes in the order of the ids: 1,929 bytes |
+| 5 | `SURVIVORS` (12), server to each survivor | `r`, `n` flag bytes, 1 = the update of that client arrived: 13 bytes |
+| 5 | `SURVIVOR_SIG` (13), client to server | `r`, `i`, the `n` flags, signature: 398 bytes. Signature over `"secagg/alive/v1" ‖ r ‖ T ‖ flags` |
+| 6 | `UNMASK_REQUEST` (14), server to survivor | `r`, the `n` flags, `n` signature slots of 384 bytes in the order of the ids, zeros where there is none: 1,933 bytes |
+| 6 | `UNMASK_SHARES` (15), client to server | `r`, `i`, `n` shares of 384 bytes in the order of the ids: 1,929 bytes |
 | 7 | `RESULT` | unchanged in form; it is the sum over the survivors |
 
 **Client states with recovery on (DS-13).** In each state exactly one message type is legal. An `ABORT` from the server is accepted in every state of a running round: the client erases its round secrets and returns to `IDLE` without answering, because the server already knows.
@@ -361,7 +437,7 @@ entry  = nonce (12, random) ‖ AES-256-GCM(ck_ij, nonce, share of x_i ‖ share
 |---|---|---|
 | `IDLE` | `ROUND_START` with a greater `r` | send `KEY_ADVERT` (two keys), go to `WAIT_KEY_LIST` |
 | `WAIT_KEY_LIST` | `KEY_LIST` | check, compute `T`, send `SHARES`, go to `WAIT_SHARE_LIST` |
-| `WAIT_SHARE_LIST` | `SHARE_LIST` | open all four entries or abort, go to `WAIT_ROUND_MSG` |
+| `WAIT_SHARE_LIST` | `SHARE_LIST` | open all `n - 1` entries or abort, go to `WAIT_ROUND_MSG` |
 | `WAIT_ROUND_MSG`, `WAIT_FP_LIST` | as in section 6 | after the upload go to `WAIT_SURVIVORS` |
 | `WAIT_SURVIVORS` | `SURVIVORS` | check, sign once, go to `WAIT_UNMASK_REQUEST` |
 | `WAIT_UNMASK_REQUEST` | `UNMASK_REQUEST` | check, release once, erase the shares, go to `WAIT_RESULT` |
@@ -369,9 +445,9 @@ entry  = nonce (12, random) ‖ AES-256-GCM(ck_ij, nonce, share of x_i ‖ share
 
 A second `SURVIVORS` or a second request, a request without a list before it, a `RESULT` in the place of a list, the client's own flag 0 and any failed check all abort the round, and the client signs or releases nothing more.
 
-- **DS-24: a client sends no fingerprint and no update before all four share entries have decrypted.** A tag that verifies proves that the sender holds the same `T`, so after this step all five clients are known to agree on the key list, also with defence B off. It also defeats a replay of old adverts to a restarted client: the server may know an old mask exponent from an earlier recovery, but never an old channel key.
+- **DS-24: a client sends no fingerprint and no update before all `n - 1` share entries have decrypted.** A tag that verifies proves that the sender holds the same `T`, so after this step all `n` clients are known to agree on the key list, and with it on their number, also with defence B off. It also defeats a replay of old adverts to a restarted client: the server may know an old mask exponent from an earlier recovery, but never an old channel key.
 
-**Who may be missing, and when.** Steps 1 to 3 need all five clients, as before. From step 4 on, the server goes on when at least `t` clients have answered and the others have closed their connection or let the time limit pass. With fewer than `t` it aborts. A client whose update arrived stays in the sum even if it then disappears: its seed is rebuilt from the shares of the others.
+**Who may be missing, and when.** Steps 1 to 3 need all `n` clients, as before. From step 4 on, the server goes on when at least `t` clients have answered and the others have closed their connection or let the time limit pass. With fewer than `t` it aborts. A client whose update arrived stays in the sum even if it then disappears: its seed is rebuilt from the shares of the others.
 
 **The survivor list is frozen when `SURVIVORS` is sent.** An update that arrives later is discarded. The server sends `ABORT(r)` to every connected client that is not in the list; that client erases its secrets and returns to `IDLE`, so it can take part in the next round. From step 4 on, an `ABORT` from a client counts as that client disappearing, not as the end of the round.
 
@@ -382,9 +458,9 @@ A second `SURVIVORS` or a second request, a request without a list before it, a 
 **Step 6, release of shares.** A client accepts `UNMASK_REQUEST` only if the flags are byte-identical to the ones it signed, its own slot holds exactly the signature it sent, and at least `t` slots hold a signature that verifies under the roster key of that position over bytes the client builds itself from its own `r`, `T` and flags. A slot that is neither all zeros nor a valid signature is an error, and so is a signature in the slot of a client whose flag is 0: an honest client never signs a list that leaves it out. Then it sends, for each client `j`: its share of `b_j` if the flag of `j` is 1, its share of `x_j` if the flag is 0.
 
 - **DS-20: for each client, a share holder releases the share of the seed or the share of the mask key, never both,** and it answers one request per round (DS-13).
-- **DS-21: shares are released only for a survivor list that `t` clients signed.** A client signs one list per round and key list: the signature covers `T`, a restarted client has new keys and so a new `T`, and shares open only under the `T` they were sealed with. Two different lists under one `T` would need `2t = 6` signatures from five clients, so every client that releases shares releases them for the same list.
+- **DS-21: shares are released only for a survivor list that `t` clients signed.** A client signs one list per round and key list: the signature covers `T`, a restarted client has new keys and so a new `T`, and shares open only under the `T` they were sealed with. Two different lists under one `T` would need `2t` signatures from `n` clients, and `2t > n` for every allowed `n` (DS-29). So every client that releases shares releases them for the same list.
 
-*Why the signatures are needed even with honest clients.* Without them the server could show different lists to different clients. Counting shows that it could then collect the seeds of two clients and the mask keys of the other three, and so the sum of only two updates. With DS-21 the list is the same for everybody and has at least three members.
+*Why the signatures are needed even with honest clients.* Without them the server could show different lists to different clients. Even then `2t > n` keeps it from collecting both secrets of one client, because each holder gives only one of the two. But it could make the crowd smaller than `t`. With five clients it could collect the seeds of two clients and the mask keys of the other three, and so the sum of only two updates. A search over all possible lists gives two for seven clients as well, and three for four and for six clients. With DS-21 the list is the same for everybody and has at least `t` members, for every `n`, so nothing depends on such a count.
 
 **Step 7, the server removes the masks.** With the survivor set `U`:
 
@@ -393,33 +469,33 @@ A second `SURVIVORS` or a second request, a request without a list before it, a 
    The Diffie-Hellman value is encoded as 384 bytes and a rebuilt seed as 32 bytes, big-endian and left-padded with zeros, exactly as the clients hold them. A shorter encoding would change the derived key in about one case in 256 and leave a mask in the sum.
 3. What remains is the sum of the updates of `U`. The server sends it in `RESULT`. A client decodes it and, like the server, divides by the number of survivors it signed for.
 
-- **DS-22: the server checks what it rebuilds.** It interpolates from three shares and requires every further share to lie on the same polynomial; a rebuilt seed must be below `2^256`; a rebuilt mask key must give the signed public value (`2^x mod p = pub_j`). Any failure aborts the round. This costs nothing in privacy and turns most damaged shares into a clean abort. Not all: when exactly three clients answer there is no further share to compare, and a damaged seed share can then give another seed below `2^256` and a wrong sum. Nothing is disclosed by that, and a correct result is not a goal of this protocol (section 1).
-- **DS-23: what recovery changes for the defences.** Defence B is unchanged: the fingerprint step still needs all five clients. Defence A now covers disagreement **among the survivors**: masks between two survivors who received different round messages do not cancel, and the server cannot remove them, because the mask keys of survivors are never released. A client that is declared missing no longer disturbs the sum, whatever it received. So with defence A alone the server can give one round message to three clients and another to two, declare the two missing, and obtain the correct sum of the three; no single update is exposed by that.
+- **DS-22: the server checks what it rebuilds.** It interpolates from `t` shares and requires every further share to lie on the same polynomial; a rebuilt seed must be below `2^256`; a rebuilt mask key must give the signed public value (`2^x mod p = pub_j`). Any failure aborts the round. This costs nothing in privacy and turns most damaged shares into a clean abort. Not all: when exactly `t` clients answer there is no further share to compare, and a damaged seed share can then give another seed below `2^256` and a wrong sum. Nothing is disclosed by that, and a correct result is not a goal of this protocol (section 1).
+- **DS-23: what recovery changes for the defences.** Defence B is unchanged: the fingerprint step still needs all `n` clients. Defence A now covers disagreement **among the survivors**: masks between two survivors who received different round messages do not cancel, and the server cannot remove them, because the mask keys of survivors are never released. A client that is declared missing no longer disturbs the sum, whatever it received. So with defence A alone the server can give one round message to `t` clients or more and another to the rest, declare the rest missing, and obtain the correct sum of the first group; no single update is exposed by that.
 
 On an abort and at the end of a round a client also erases its seed, its channel key, the channel keys it derived and every share it holds.
 
 ### What the server can and cannot do with it
 
-- It learns the sum over a set of at least three clients that every releasing client signed for. It chooses that set: it can ignore uploads and so shrink the crowd to three. **The smallest sum it can obtain from one round is the sum of three updates.** With both defences off, the suppression attack of section 10 still works inside that sum, as it does without recovery.
+- It learns the sum over a set of at least `t` clients that every releasing client signed for. It chooses that set: it can ignore uploads and so shrink the crowd to `t`. **The smallest sum it can obtain from one round is the sum of `t` updates:** three with four or five clients, four with six or seven. With both defences off, the suppression attack of section 10 still works inside that sum, as it does without recovery.
 - It cannot obtain both secrets of a client (DS-20, DS-21), so it cannot unmask a single upload of a round.
 - Declaring a client missing while holding its upload gains nothing: the pairwise masks of that upload become known to the server, the self mask does not.
 - It can stop the round at any step, as before.
 
 Limits, stated plainly:
 
-- **The guarantee is for one round, and recovery makes that limit serious.** Section 1 already excludes a server that compares the sums of several rounds, but without recovery every sum covers all five clients and repeating a model gives nothing new. With recovery the server can repeat a round message with a new round number, declare one client missing in the second round, and subtract the two sums: the difference is that client's update, exactly, because a client here trains on the same sample in every round. Neither defence sees anything wrong, since everybody received the same message in each round. A check on the client cannot close this (a model that differs in one weight gives nearly the same update, and refusing a changed survivor list would remove the purpose of recovery). This is why recovery is off by default. It is the known cost of dropout tolerance in this family of protocols; fresh data in every round or noise added by the clients would be needed against it, and neither is built here. A test shows the subtraction.
+- **The guarantee is for one round, and recovery makes that limit serious** (a change of the number of clients does too, section 2). Section 1 already excludes a server that compares the sums of several rounds, but without recovery every sum covers the whole cohort, and repeating a model gives nothing new as long as the number of clients stays the same (section 2). With recovery the server can repeat a round message with a new round number, declare one client missing in the second round, and subtract the two sums: the difference is that client's update, exactly, because a client here trains on the same sample in every round. Neither defence sees anything wrong, since everybody received the same message in each round. A check on the client cannot close this (a model that differs in one weight gives nearly the same update, and refusing a changed survivor list would remove the purpose of recovery). This is why recovery is off by default. It is the known cost of dropout tolerance in this family of protocols; fresh data in every round or noise added by the clients would be needed against it, and neither is built here. A test shows the subtraction.
 - The threat model is still that of section 1: honest clients. The original protocol also tolerates clients that work with the server and needs a higher threshold for that; this is not claimed here.
 - A client that disappears before its fingerprint is in still ends the round.
-- The extension adds three exchanges (shares, survivor list, unmasking) and about 13 kB per client to every round, also when nobody is missing (measured: 12,962 bytes of message bodies, sent and received together).
+- The extension adds three exchanges (shares, survivor list, unmasking) and about 13 kB per client to every round with five clients, also when nobody is missing (measured: 12,962 bytes of message bodies, sent and received together). The amount grows with `n`: by the sizes of section 4 it is 10,215 bytes with four clients and 18,456 with seven.
 - The result is not verifiable, as before: a wrong share or a false sum is not the concern of this protocol, only disclosure is.
 
 ## 12c. Extension: a web site for the demonstration
 
-The site has two pages. The first one explains the project. The second one is the simulation: the user picks a scenario and a client to attack, and watches the messages of the round, what each client sends, whether the pair masks cancel, and what the server can read from the sum. Everything on it can be used with the keyboard alone. The drawing has three layouts, for wide screens, tablets and phones. `scripts/run_web.py` serves the site on this computer, and `scripts/build_site.py` writes it as plain files for the public site. It is a tool for looking, like the round view, and not part of the protocol: no protocol module knows about it, and it adds no library.
+The site has two pages. The first one explains the project. The second one is the simulation: the user picks a scenario and a client to attack, and watches the messages of the round, what each client sends, whether the pair masks cancel, and what the server can read from the sum. It always shows five clients; other numbers are for `run_demo.py` and `run_training.py`. Everything on it can be used with the keyboard alone. The drawing has three layouts, for wide screens, tablets and phones. `scripts/run_web.py` serves the site on this computer, and `scripts/build_site.py` writes it as plain files for the public site. It is a tool for looking, like the round view, and not part of the protocol: no protocol module knows about it, and it adds no library.
 
 **What is shown is real.** Every round on the site is a round of the real clients and the real server through `run_round`: a new one for every request on this computer, a recorded one on the public site (DS-27). The picture of a client is its training sample. The picture of an upload is the first 784 numbers of the masked update that the server received. The picture on the server's side is the result of the attack's own reconstruction, also when a defence has made it useless. The verdict comes from the same function as that of `run_demo.py`.
 
-**DS-25: the site has no access to stored keys.** The round runs in one process with signing keys made in memory for that run, so it needs no key file and no password, and no password is ever typed into a browser. Six real processes with stored keys remain the job of `run_demo.py`. No key, mask or shared secret is part of an answer to the page. The answers do contain the sample pictures, which the masks are there to hide: they are the built-in digits, shown for the demonstration.
+**DS-25: the site has no access to stored keys.** The round runs in one process with signing keys made in memory for that run, so it needs no key file and no password, and no password is ever typed into a browser. Real processes with stored keys remain the job of `run_demo.py`. No key, mask or shared secret is part of an answer to the page. The answers do contain the sample pictures, which the masks are there to hide: they are the built-in digits, shown for the demonstration.
 
 **DS-26: the web server is local and has no other function.**
 
@@ -446,6 +522,7 @@ It uses no TLS and no login: whoever can use this computer's loopback address ca
 ```
 src/secagg/
   params.py     constants of section 2
+  cohort.py     Cohort: the clients of a run, their number and the threshold   (sections 2 and 12b)
   errors.py     the error types
   group15.py    the RFC 3526 prime
   keystore.py   save_key_file, load_key_file                      (section 3)
@@ -467,10 +544,10 @@ src/secagg/
   enrol.py      create_keys, load_identity: keys on disk          (section 3)
   net.py        serve, run_client: the state machines over TCP    (sections 4 and 6)
   scenarios.py  the scenarios of the demonstration as data        (sections 11 to 12b)
-  processes.py  six real processes: start, watch, stop
+  processes.py  the real processes, one per party: start, watch, stop
   handover.py   the lines and files the processes report with
   results.py    the numeric check of a scenario and the expected results   (section 11)
-  demo.py       run_scenario, run_training: with six real processes   (section 11)
+  demo.py       run_scenario, run_training: with real processes   (section 11)
   cli.py        exit status and error messages of the scripts
   training.py   several rounds, compared with unprotected averaging
   evidence.py   signed round messages and evidence records           (section 12a)
@@ -483,17 +560,19 @@ scripts/        setup_keys.py, run_server.py, run_client.py, run_demo.py,
                 build_site.py
 tests/          one test file per module, plus test_rounds.py for section 11,
                 test_recovery_rounds.py and test_recovery_net.py for section 12b;
-                test_recovery_independent.py, written from this document alone;
+                test_recovery_independent.py, written from this document alone (for the
+                number of clients it only gains the arguments that the interfaces now require);
                 test_fuzz.py, seeded random and mutated bytes against every parser
                 and both state machines (the never-raise contract);
                 test_net_hostile.py, a hostile byte stream against the socket framing;
                 test_local_steps.py for several local steps, in all parts together;
+                test_cohort.py for 3 to 7 clients, in all parts together;
                 test_properties.py, randomized correctness of the crypto core
 ```
 
 The exact interface of the round modules is in [interfaces.md](interfaces.md).
 
-**DS-11: the protocol logic is separate from the sockets.** Client and server are state machines that take a message and return messages, so a whole round can be tested in one process as well as with six real processes.
+**DS-11: the protocol logic is separate from the sockets.** Client and server are state machines that take a message and return messages, so a whole round can be tested in one process as well as with real processes.
 
 ## 13. Tests
 
@@ -506,17 +585,20 @@ Invalid and adversarial inputs, each expected to end in a clean abort or error. 
 | Key file | wrong password; one changed byte in each field; file loaded as another client; low iteration count; key that does not match the roster |
 | Key agreement | forged signature; signature by a key not in the roster; advert from another round; public value 0, 1, `p-1`, `p`, each validly signed; duplicated entry; entries in the wrong order; own entry changed |
 | Round message | wrong length; wrong magic; wrong round; changed participant list; non-finite weight; a weight above the limit; learning rate out of range; weights at the limit give a finite update for every sample; changing any single field changes `h` |
-| Local steps | a one-step round message has the bytes and the fingerprint recorded before the extension, and a one-step update the bytes of `-lr × gradient(w)`; several steps equal a reference loop written in the test, exactly after encoding, and **differ from one step**; the encoded update that a client uploads in a real round equals that loop, so a client that ignores the number fails; the same for the plain round; in each of the four places that check the limit (`parse`, `run_server.py`, `run_scenario`, `run_training`) 1 and 10 are accepted and 0 and 11 refused, and `parse` refuses 2^32 - 1; `largest_training_value` is below the largest float64 for 51 steps and above it for 52; suppressed clients stay at exactly zero over all steps; all five messages of both attacks carry the chosen number; every row of section 11 with several steps, and all scenarios of the demonstration with 10, which includes signed messages and recovery; the step-number attack rebuilds the image at learning rate 0.1 with both defences off, is stopped by each defence alone, and leaves evidence with signed messages; an exact sum when values are clipped; the image of a grey sample with and without clipping; the option reaches the clients: the update that a client process writes after `run_server.py --local-steps` equals the reference loop, and the command line that `run_scenario` and `run_training` give the server, and the value that the two scripts pass on, are checked |
+| Local steps | a one-step round message has the bytes and the fingerprint recorded before the extension, and a one-step update the bytes of `-lr × gradient(w)`; several steps equal a reference loop written in the test, exactly after encoding, and **differ from one step**; the encoded update that a client uploads in a real round equals that loop, so a client that ignores the number fails; the same for the plain round; in each of the four places that check the limit (`parse`, `run_server.py`, `run_scenario`, `run_training`) 1 and 10 are accepted and 0 and 11 refused, and `parse` refuses 2^32 - 1; `largest_training_value` is below the largest float64 for 51 steps and above it for 52; suppressed clients stay at exactly zero over all steps; all messages of both attacks carry the chosen number; every row of section 11 with several steps, and all scenarios of the demonstration with 10, which includes signed messages and recovery; the step-number attack rebuilds the image at learning rate 0.1 with both defences off, is stopped by each defence alone, and leaves evidence with signed messages; an exact sum when values are clipped; the image of a grey sample with and without clipping; the option reaches the clients: the update that a client process writes after `run_server.py --local-steps` equals the reference loop, and the command line that `run_scenario` and `run_training` give the server, and the value that the two scripts pass on, are checked |
+| Number of clients | `Cohort` accepts 3 to 7 and refuses 2, 8 and other types; the thresholds and all sizes are those of the tables in sections 2, 4 and 12b; `2t > n` and `t >= 3` for every `n`; eight clients at `+C` would decode wrongly, seven do not; with five clients every message of every scenario has the hash recorded with the code of the last commit before the extension, **recorded before any code is changed**: each scenario runs in one process with `play_scenario` (seed 0, one local step, target 2 for an attack), and the test records SHA-256 of sender, receiver, type and body of every message of every round, in the order in which they are handled; the bodies in both directions are taken by wrapping `Client.handle` and `Server.handle`. For this test each source of randomness is replaced by a fixed sequence that **starts again with every scenario**: `new_dh_key` as `client.py` imports it (a key built with `DHPrivateNumbers` from the next exponent of the sequence), `os.urandom` (one sequence for the whole process, which covers both modules that use it), and `secrets.randbelow` in `shamir.py`; and `sign` and `verify` are replaced by a fixed function of the signed bytes and its check in `kex`, `fingerprints`, `recovery` and `evidence`, because RSA-PSS draws its salt inside the library. No key is stored in the repository. A second, ordinary test compares the unsigned round message of every scenario with recorded bytes, and a roster for five clients with the bytes that the old code writes for the same keys; every row of section 11, with the step-number attack, **for every `n` and every target**, with no defence and with each defence alone. **Where defence B stops the round, the test checks that every client received `FINGERPRINT_LIST` and answered it with `ABORT`, and that its abort reason is the one of a different round message**, since a wrong number of clients would also give no upload; signed messages and evidence for every `n`; training for every `n`, with the average over `n` updates and the comparison with plain averaging; a complete run with real processes for 3 and 7 clients, and the number that `run_scenario` and `run_training` give the server; the expected result and the allowed numbers of every scenario for every `n`; no protocol function has a default for the cohort; the usage errors of `run_server.py` (2 and 8 clients, target 0 and `n + 1`, recovery with three); recovery for every `n` from 4 and every set of missing clients, before and after the upload, up to `n - t` and one more; for every `n` a survivor list with fewer than `t` clients and a request with fewer than `t` signatures are refused; recovery with three clients is refused in the client, the server and the scripts; a search over all survivor lists confirms the numbers in section 12b; the inputs of `T`, `h` and the survivor signature differ for different numbers, tested on the functions themselves, because in a round the length check comes first; `parse` refuses a message of the right length that names another number; an identifier that is not in the roster is refused by every function that takes one, `verify_evidence` included; rosters of different size are not equal |
+| Different numbers of clients | one client, or the server, has another number: every client that notices aborts and does not upload, and nobody waits after a round has begun; the same over sockets; a client that the server does not expect is turned away, or stays in the queue, and gives status 1, while the others complete a round of their own; a malicious server that gives each client a list of the length it expects, with rosters of different sizes that share the keys of their common identifiers (otherwise every client aborts at the signatures and the test proves nothing): **no subset of the uploads** gives a readable sum, that is, a sum of masked uploads equal to the sum of their encoded updates, unless its members are a complete group with one roster, with every defence setting; the difference of two honest runs with 5 and 4 clients gives the update of client 5 and rebuilds its image, and with 7 and 5 the sum of those of 6 and 7 (limits, not guarantees) |
+| Key files for another number | the files of an existing home with five clients work unchanged (the test writes such a home in the old format: a version-1 roster of five public keys and key files made with `save_key_file`, which is unchanged for the ids 1 to 5); a set-up for three over one for seven is refused without `--overwrite`, and with it leaves no key file of clients 4 to 7; a failed deletion, and an interruption before it, leave a complete new set-up, and the leftover key file is refused; a roster with a gap, with two or with eight clients, without its size field but with other than five entries, or with a size field that differs from its entries is refused; a roster for five is written without the field, and `"size": 5`, `"size": true` and `"size": 7.0` are refused; the scripts take the number from the roster and refuse an unsuitable scenario, target or option before they ask for a password |
 | Comparison of trainings | `check_rounds` passes an honest run with 1 and with 10 steps, and a list with fewer than two models; it fails if one client does one step less, if it is given another number of steps than the clients used, if only a middle round is wrong, and if a round is clipped (the largest update is then above `C`); `run_training.py` returns 1 if the check fails, and if a round is missing although the check passes, and 0 for a large difference of the final models if every round passes |
-| Defence B | missing fingerprint; different `h` and different `T`, each validly signed; five copies of the client's own entry; one entry replaced by a copy of another; fingerprint replayed from an earlier round; forged signature |
+| Defence B | missing fingerprint; different `h` and different `T`, each validly signed; copies of the client's own entry in every position; one entry replaced by a copy of another; fingerprint replayed from an earlier round; forged signature |
 | State machine | second `ROUND_MSG` after the fingerprint step; duplicate and early messages; `ROUND_START` in the middle of a round; repeated round number; timeout |
 | Masks | pair masks cancel; a different round, pair or fingerprint gives a different key; mixed defence switches do not cancel |
-| Encoding | small negative values; values at `±C`, beyond `±C`, NaN and infinity; five clients all at `+C` and all at `-C` decode exactly |
+| Encoding | small negative values; values at `±C`, beyond `±C`, NaN and infinity; three to seven clients all at `+C` and all at `-C` decode exactly |
 | Rounds | every row of the table in section 11; a missing client stops the round |
-| Secret sharing | every set of three, four and five shares; one changed share among more than three; a share not below `q`; `2^q mod p = 1` |
-| Recovery, messages | each public value out of range, validly signed; a share entry with one changed bit, or moved to another pair, round or run; two signatures only; a forged signature, a moved one, and a genuine one for other flags, another round or another run |
-| Recovery, rounds | every choice of one or two missing clients, with a closed connection and with a silent one; loss after the upload; three missing; different survivor lists for different clients; a second list or request; a late upload with all pairwise masks stripped; a damaged share; a secret and a seed with leading zero bytes; a silent client while the others wait |
-| Properties (randomized) | over random updates and keys: encode is clip-then-round to the grid; the five masked updates sum to the five plain ones exactly; a different fingerprint on one pair breaks the sum (defence A); the five encoded updates never wrap; `add_mod` is order-independent; the self mask cancels and separates round and client; any three shares rebuild a secret and a fourth off the line is refused |
+| Secret sharing | for every `n`: every set of `t` to `n` shares rebuilds the secret, `t - 1` shares do not determine it (every secret is still possible); one changed share among more than `t`; a share not below `q`; `2^q mod p = 1` |
+| Recovery, messages | each public value out of range, validly signed; a share entry with one changed bit, or moved to another pair, round or run; `t - 1` signatures only; a forged signature, a moved one, and a genuine one for other flags, another round or another run |
+| Recovery, rounds | for five clients: every choice of one or two missing clients, with a closed connection and with a silent one; loss after the upload; three missing (the other numbers are in the row "Number of clients"); different survivor lists for different clients; a second list or request; a late upload with all pairwise masks stripped; a damaged share; a secret and a seed with leading zero bytes; a silent client while the others wait |
+| Properties (randomized) | over random updates, keys and numbers of clients from 3 to 7: encode is clip-then-round to the grid; the `n` masked updates sum to the `n` plain ones exactly; a different fingerprint on one pair breaks the sum (defence A); the `n` encoded updates never wrap; `add_mod` is order-independent; the self mask cancels and separates round and client; any `t` shares rebuild a secret and a further one off the polynomial is refused |
 | Robustness (fuzz) | random and mutated bytes to `unpack_frame` and every standalone parser raise only `ProtocolError` or a documented `ValueError`, never `IndexError`, `struct.error` or the like; one corrupted or random body injected into a live round leaves `Client.handle` and `Server.handle` without an exception escaping, in every state and every defence setting; a self-test shows the harness catches a parser that leaks a forbidden exception; and at the socket a hostile byte stream (a length field that lies, a truncated or drip-fed frame, a stall, a 16 MiB claim with nothing behind it) ends `recv_frame` in a `ProtocolError` within its time limit, never a hang nor a buffer the size of the claimed length |
 | Web site | every scenario gives the expected verdict; the recording has every round and is refused if one is wrong; the data equals what the round produced; no key in an answer; a foreign `Host`, another site, another method, an unknown path, scenario or target are refused; the pages load from no other origin; every icon and script that the page asks for is there |
-| Recovery, limits | the difference of two sums gives one update; defence A alone gives the correct sum of three clients that received the same message; a small error in a seed share among exactly three is not noticed. These tests document limits, not guarantees |
+| Recovery, limits | the difference of two sums gives one update; defence A alone gives the correct sum of `t` clients that received the same message; a small error in a seed share among exactly `t` is not noticed when the Lagrange coefficient of that share is a whole number (for example the shares of 1, 2 and 3 with `t = 3`, and of 1, 2, 3 and 4 with `t = 4`); These tests document limits, not guarantees |

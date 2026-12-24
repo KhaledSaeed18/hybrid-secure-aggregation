@@ -12,7 +12,7 @@ import numpy as np
 
 from secagg.encoding import decode_sum
 from secagg.model import unflatten
-from secagg.params import CLIENT_IDS, D, N_OUT
+from secagg.params import D, N_OUT
 from secagg.roundmsg import encode
 from secagg.server import Server, ServerState
 from secagg.wire import MsgType
@@ -34,8 +34,7 @@ class MaliciousServer(Server):
         clients refuse an unsigned one. That is what gives them evidence (section 12a).
         """
         super().__init__(weights, learning_rate, **options)
-        if target_id not in CLIENT_IDS:
-            raise ValueError("target id must be 1..5")
+        self.cohort.check_id(target_id)  # the number of clients the server itself uses
         if variant not in VARIANTS:
             raise ValueError("unknown attack variant")
         self.target_id = target_id
@@ -59,7 +58,7 @@ class MaliciousServer(Server):
             # Honest weights, but the update is -0 * gradient = 0 at every position.
             # This is why the fingerprint must cover the learning rate too (DS-7).
             rigged = replace(honest, learning_rate=0.0)
-        return encode(rigged)
+        return encode(rigged, self.cohort)
 
 
 class DifferencingServer(Server):
@@ -73,8 +72,7 @@ class DifferencingServer(Server):
     def __init__(self, weights, learning_rate, target_id, **options):
         """Take the arguments of Server and the client to isolate. Recovery is always on."""
         super().__init__(weights, learning_rate, recovery=True, **options)
-        if target_id not in CLIENT_IDS:
-            raise ValueError("target id must be 1..5")
+        self.cohort.check_id(target_id)  # the number of clients the server itself uses
         self.target_id = target_id
         self._first_round = None
 

@@ -199,18 +199,21 @@ def test_the_roster_has_no_key_for_an_unknown_id(roster, unknown_id):
         roster.public_key(unknown_id)
 
 
-def test_a_roster_with_a_missing_client_is_rejected(public_keys):
-    """Section 2: exactly five clients."""
+def test_a_roster_with_a_missing_client_in_the_middle_is_rejected(public_keys):
+    """Section 2, DS-28: the identifiers are exactly 1 to n."""
     keys = dict(public_keys)
-    del keys[5]
+    del keys[3]
     with pytest.raises(ValueError):
         Roster(keys)
 
 
-def test_a_roster_with_a_sixth_client_is_rejected(public_keys, outsider_key):
-    """Section 2: exactly five clients."""
+def test_a_roster_of_two_or_eight_clients_is_rejected(all_signing_keys, outsider_key):
+    """Section 2, DS-28: from 3 to 7 clients."""
+    keys = {i: key.public_key() for i, key in all_signing_keys.items()}
     with pytest.raises(ValueError):
-        Roster({**public_keys, 6: outsider_key.public_key()})
+        Roster({1: keys[1], 2: keys[2]})
+    with pytest.raises(ValueError):
+        Roster({**keys, 8: outsider_key.public_key()})
 
 
 def test_a_roster_with_five_keys_but_a_wrong_id_is_rejected(public_keys):

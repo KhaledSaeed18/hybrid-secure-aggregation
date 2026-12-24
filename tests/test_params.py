@@ -2,6 +2,13 @@
 from secagg import params
 
 
+def test_the_fixed_numbers_of_five_clients_are_gone():
+    """DS-28: the number is a Cohort, passed on, never a constant of the package."""
+    removed = ("N_CLIENTS", "CLIENT_IDS", "THRESHOLD", "ROUNDMSG_BYTES", "ROUNDMSG_HEADER_BYTES")
+    for name in removed:
+        assert not hasattr(params, name)
+
+
 def test_no_domain_separation_label_is_a_prefix_of_another():
     """DS-12: the labels separate the four uses, so no two may be confused."""
     labels = [params.LABEL_KEX, params.LABEL_KEYS, params.LABEL_FP, params.LABEL_MASK]
@@ -18,8 +25,8 @@ def test_the_format_constants_and_bounds_have_the_specified_values():
     assert len(params.KEYFILE_MAGIC) == 12
     assert len(params.ROUNDMSG_MAGIC) == 12
     assert params.D == 25450
-    assert params.ROUNDMSG_HEADER_BYTES == 56
-    assert params.ROUNDMSG_BYTES == 203656
-    assert params.N_CLIENTS * params.CLIP * params.SCALE < params.MODULUS / 2
-    assert not 8 * params.CLIP * params.SCALE < params.MODULUS / 2
+    assert (params.MIN_CLIENTS, params.DEFAULT_CLIENTS, params.MAX_CLIENTS) == (3, 5, 7)
+    # Section 8: seven clients fit below 2^31, eight would reach it exactly.
+    assert params.MAX_CLIENTS * params.CLIP * params.SCALE < params.MODULUS / 2
+    assert 8 * params.CLIP * params.SCALE == params.MODULUS / 2
     assert params.PBKDF2_ITERATIONS == 600000

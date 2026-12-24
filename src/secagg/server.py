@@ -12,25 +12,25 @@ import enum
 import numpy as np
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from secagg.cohort import Cohort
 from secagg.encoding import add_mod, decode_sum
 from secagg.errors import ProtocolError
 from secagg.evidence import SIGNED_FINGERPRINT_BYTES, sign_model
 from secagg.fingerprints import FINGERPRINT_BYTES
 from secagg.kex import ADVERT_BYTES, advert_public_value, key_list_hash
 from secagg.model import unflatten
-from secagg.params import CLIENT_IDS, D, DEFAULT_LOCAL_STEPS, SERVER_ID, THRESHOLD
+from secagg.params import D, DEFAULT_CLIENTS, DEFAULT_LOCAL_STEPS, SERVER_ID
 from secagg.recovery import (
     ADVERT2_BYTES,
-    FLAGS_BYTES,
-    SHARES_BYTES,
-    SURVIVOR_SIG_BYTES,
-    UNMASK_SHARES_BYTES,
     advert2_public_values,
     build_share_lists,
     key_list_hash2,
     make_unmask_request,
     pack_flags,
     remove_masks,
+    shares_bytes,
+    survivor_sig_bytes,
+    unmask_shares_bytes,
 )
 from secagg.roundmsg import RoundMessage, encode, fingerprint
 from secagg.wire import (
@@ -62,16 +62,22 @@ class ServerState(enum.Enum):
     WAIT_UNMASK_SHARES = "wait for the shares that remove the masks"
 
 
-# The one legal message type in each waiting state, and its fixed body length. Two of the
-# lengths change with an extension, see Server._expected_message.
-EXPECTED = {
-    ServerState.WAIT_ADVERTS: (MsgType.KEY_ADVERT, ADVERT_BYTES),
-    ServerState.WAIT_FINGERPRINTS: (MsgType.FINGERPRINT, FINGERPRINT_BYTES),
-    ServerState.WAIT_UPDATES: (MsgType.MASKED_UPDATE, PREFIX_BYTES + ELEMENT_BYTES * D),
-    ServerState.WAIT_SHARES: (MsgType.SHARES, SHARES_BYTES),
-    ServerState.WAIT_SURVIVOR_SIGS: (MsgType.SURVIVOR_SIG, SURVIVOR_SIG_BYTES),
-    ServerState.WAIT_UNMASK_SHARES: (MsgType.UNMASK_SHARES, UNMASK_SHARES_BYTES),
-}
+
+def expected_messages(cohort: Cohort) -> dict:
+    """Return the one legal message type of each waiting state and its fixed body length.
+
+    Three lengths depend on the number of clients, two change with an extension (see
+    Server._expected_message).
+    """
+    return {
+        ServerState.WAIT_ADVERTS: (MsgType.KEY_ADVERT, ADVERT_BYTES),
+        ServerState.WAIT_FINGERPRINTS: (MsgType.FINGERPRINT, FINGERPRINT_BYTES),
+        ServerState.WAIT_UPDATES: (MsgType.MASKED_UPDATE, PREFIX_BYTES + ELEMENT_BYTES * D),
+        ServerState.WAIT_SHARES: (MsgType.SHARES, shares_bytes(cohort)),
+        ServerState.WAIT_SURVIVOR_SIGS: (MsgType.SURVIVOR_SIG, survivor_sig_bytes(cohort)),
+        ServerState.WAIT_UNMASK_SHARES: (MsgType.UNMASK_SHARES, unmask_shares_bytes(cohort)),
+    }
+
 
 # With recovery on, these steps can finish without all clients.
 STEPS_WITH_DROPOUTS = (
@@ -82,13 +88,14 @@ STEPS_WITH_DROPOUTS = (
 
 
 class Server:
-    """Runs rounds with five clients and adds up their masked updates."""
+    """Runs rounds with the clients of a cohort and adds up their masked updates."""
 
     def __init__(
         self,
         weights,
         learning_rate,
         *,
+        cohort=Cohort(DEFAULT_CLIENTS),
         expect_fingerprints=True,
         signing_key=None,
         recovery=False,
@@ -101,19 +108,28 @@ class Server:
         never tells the clients their switches (DS-1). With signing_key, an RSA private key,
         the server signs every round message (section 12a).
 
-        With recovery, a round can finish without up to two clients (section 12b). Only then
+        cohort is the number of clients the server waits for. It is the server's own setting;
+        a client takes its number from its roster and only compares (DS-28).
+
+        With recovery, a round can finish without up to n - t clients (section 12b). Only then
         does the server derive mask keys itself, so only then does it need to know whether the
         clients bind them to the round message: expect_defence_a.
 
         local_steps is how often each client repeats the training step in a round (section 9).
         Clients refuse a number above their own limit.
         """
+        if not isinstance(cohort, Cohort):
+            raise ValueError("cohort must be a Cohort")
+        if recovery:
+            cohort.check_recovery()  # DS-29: with three clients nobody may be missing
+        self.cohort = cohort
+        self._expected = expected_messages(cohort)
         self.weights = tuple(array.copy() for array in weights)
         self.learning_rate = learning_rate
         self.local_steps = local_steps
         # Encode once now: weights of a wrong shape or type must fail here with a
         # ValueError and not later inside handle, which never raises.
-        encode(self._honest_message(0))
+        encode(self._honest_message(0), cohort)
         # Checked now for the same reason.
         if signing_key is not None and not isinstance(signing_key, rsa.RSAPrivateKey):
             raise ValueError("the signing key must be an RSA private key")
@@ -132,12 +148,12 @@ class Server:
         self.abort_reason = None
         self.received_updates = {}
         self.survivors = None  # whose updates are in the sum, once that is fixed
-        self.active = set(CLIENT_IDS)  # the clients that still take part in this round
+        self.active = set(self.cohort.ids)  # the clients that still take part in this round
         self._bodies = {}  # client id -> body received in the current step
         self._erase_recovery()
 
     def start_round(self, round_no: int) -> PerClient:
-        """Begin a round: send ROUND_START to all five clients."""
+        """Begin a round: send ROUND_START to every client."""
         if self.state is not ServerState.IDLE:
             raise ValueError("a round is already running")
         body = pack_round(round_no)  # ValueError if the number is out of range
@@ -148,7 +164,7 @@ class Server:
 
     def round_message_for(self, client_id: int) -> bytes:
         """Return the round message for one client. An honest server ignores the id."""
-        return encode(self._honest_message(self.round_no))
+        return encode(self._honest_message(self.round_no), self.cohort)
 
     def _honest_message(self, round_no: int) -> RoundMessage:
         return RoundMessage(
@@ -160,7 +176,7 @@ class Server:
 
         It never raises: a bad message aborts the round.
         """
-        if self.state is ServerState.IDLE or client_id not in CLIENT_IDS:
+        if self.state is ServerState.IDLE or not self.cohort.has(client_id):
             return {}
         # A late frame of an earlier round, ABORT included, must not disturb this round. A
         # greater round number or a body without a full one fails a check below.
@@ -186,7 +202,7 @@ class Server:
         if client_id in self._bodies:
             return self._abort(f"second message of one step from client {client_id}")
         if self.state is ServerState.WAIT_SURVIVOR_SIGS:
-            if body[PREFIX_BYTES : PREFIX_BYTES + FLAGS_BYTES] != self._flags:
+            if body[PREFIX_BYTES : PREFIX_BYTES + self.cohort.n] != self._flags:
                 return self._abort(f"client {client_id} signed another survivor list")
 
         self._bodies[client_id] = body
@@ -202,7 +218,7 @@ class Server:
         """
         if self.state is ServerState.IDLE:
             return {}
-        if not self._allows_dropouts() or len(self._bodies) < THRESHOLD:
+        if not self._allows_dropouts() or len(self._bodies) < self.cohort.threshold:
             return self._abort("timeout")
         silent = self.active - set(self._bodies)
         self.active -= silent
@@ -214,7 +230,10 @@ class Server:
 
         What it has already sent in this step still counts.
         """
-        if self.state is ServerState.IDLE or client_id not in self.active:
+        # The type check first: True is in a set of ints that holds 1.
+        if self.state is ServerState.IDLE or not self.cohort.has(client_id):
+            return {}
+        if client_id not in self.active:
             return {}
         if not self._allows_dropouts():
             return self._abort(f"client {client_id} is gone")
@@ -235,7 +254,7 @@ class Server:
 
     def _expected_message(self) -> tuple[MsgType, int]:
         """Return the legal message type of the current state and its body length."""
-        msg_type, length = EXPECTED[self.state]
+        msg_type, length = self._expected[self.state]
         if self.recovery and self.state is ServerState.WAIT_ADVERTS:
             length = ADVERT2_BYTES
         if self._signing_key is not None and self.state is ServerState.WAIT_FINGERPRINTS:
@@ -250,7 +269,7 @@ class Server:
     def _finish_if_complete(self) -> PerClient:
         """Finish the step if nobody is left to wait for. Abort if it can no longer succeed."""
         waiting = self.active - set(self._bodies)
-        if len(self._bodies) + len(waiting) < THRESHOLD:
+        if len(self._bodies) + len(waiting) < self.cohort.threshold:
             return self._abort("too few clients are left")
         return {} if waiting else self._finish_step()
 
@@ -268,11 +287,11 @@ class Server:
                 self._adverts = bodies
                 self.state = ServerState.WAIT_SHARES
                 return self._to_all(MsgType.KEY_LIST, in_order)
-            key_lists = dict.fromkeys(CLIENT_IDS, in_order)
+            key_lists = dict.fromkeys(self.cohort.ids, in_order)
             return self._send_round_messages(bodies, MsgType.KEY_LIST, key_lists)
 
         if self.state is ServerState.WAIT_SHARES:
-            share_lists = build_share_lists(self.round_no, bodies)
+            share_lists = build_share_lists(self.round_no, bodies, self.cohort)
             return self._send_round_messages(self._adverts, MsgType.SHARE_LIST, share_lists)
 
         if self.state is ServerState.WAIT_FINGERPRINTS:
@@ -283,7 +302,7 @@ class Server:
             if self.recovery:
                 return self._fix_survivors()
             # In the sum the masks of every pair cancel (section 7).
-            self.survivors = CLIENT_IDS
+            self.survivors = self.cohort.ids
             return self._send_result(add_mod(list(self.received_updates.values())))
 
         if self.state is ServerState.WAIT_SURVIVOR_SIGS:
@@ -305,7 +324,7 @@ class Server:
                 (list_type, lists[client_id]),
                 (MsgType.ROUND_MSG, round_messages[client_id]),
             ]
-            for client_id in CLIENT_IDS
+            for client_id in self.cohort.ids
         }
 
     def _send_result(self, raw_sum: np.ndarray) -> PerClient:
@@ -320,14 +339,14 @@ class Server:
     def _fix_survivors(self) -> PerClient:
         """Step 5: from here on the list does not change, whatever still arrives."""
         self.survivors = tuple(sorted(self.received_updates))
-        self._flags = pack_flags(self.survivors)
+        self._flags = pack_flags(self.survivors, self.cohort)
         self.active &= set(self.survivors)
         self.state = ServerState.WAIT_SURVIVOR_SIGS
         messages = self._to_enough(MsgType.SURVIVORS, pack_round(self.round_no) + self._flags)
         if self.aborted:
             return messages
         # A client that is only slow learns here that this round is over for it.
-        left_out = set(CLIENT_IDS) - set(self.survivors)
+        left_out = set(self.cohort.ids) - set(self.survivors)
         return self._abort_messages(left_out) | messages
 
     def _request_shares(self, signed: dict[int, bytes]) -> PerClient:
@@ -336,19 +355,20 @@ class Server:
         They are not verified here: the clients do it, and their check is the one that counts.
         """
         signatures = {
-            client_id: body[PREFIX_BYTES + FLAGS_BYTES :] for client_id, body in signed.items()
+            client_id: body[PREFIX_BYTES + self.cohort.n :] for client_id, body in signed.items()
         }
         self.state = ServerState.WAIT_UNMASK_SHARES
-        request = make_unmask_request(self.round_no, self._flags, signatures)
+        request = make_unmask_request(self.round_no, self._flags, signatures, self.cohort)
         return self._to_enough(MsgType.UNMASK_REQUEST, request)
 
     def _unmask(self, released: dict[int, bytes]) -> PerClient:
         """Step 7: rebuild what the shares give and take the masks off the sum."""
         masked_sum = add_mod(list(self.received_updates.values()))
-        pubs = {j: advert2_public_values(self._adverts[j])[0] for j in CLIENT_IDS}
+        pubs = {j: advert2_public_values(self._adverts[j])[0] for j in self.cohort.ids}
         try:
             raw_sum = remove_masks(
-                masked_sum, self.round_no, self._flags, released, pubs, self._mask_fingerprints
+                masked_sum, self.round_no, self._flags, released, pubs, self._mask_fingerprints,
+                self.cohort,
             )
         except ProtocolError as error:
             return self._abort(str(error))  # DS-22
@@ -363,7 +383,7 @@ class Server:
 
     def _to_enough(self, msg_type: MsgType, body: bytes) -> PerClient:
         """Address the clients that are still here, or abort if they are too few to go on."""
-        if len(self.active) < THRESHOLD:
+        if len(self.active) < self.cohort.threshold:
             return self._abort("too few clients are left")
         return self._to_active(msg_type, body)
 
@@ -379,7 +399,7 @@ class Server:
 
         The signature covers T, so it belongs to the fresh DH keys of this run (section 12a).
         """
-        messages = {client_id: self.round_message_for(client_id) for client_id in CLIENT_IDS}
+        messages = {client_id: self.round_message_for(client_id) for client_id in self.cohort.ids}
         if self.recovery:
             # Each client binds its mask keys to what it received, so a server that sends
             # different messages has to remember which one went to whom.
@@ -397,17 +417,17 @@ class Server:
         }
 
     def _key_list_hash(self, adverts: dict[int, bytes]) -> bytes:
-        """Compute T from the five adverts, as the clients do."""
+        """Compute T from the adverts of all clients, as the clients do."""
         if self.recovery:
-            values = {i: advert2_public_values(adverts[i]) for i in CLIENT_IDS}
+            values = {i: advert2_public_values(adverts[i]) for i in self.cohort.ids}
             pubs = {i: pub for i, (pub, _) in values.items()}
             cpubs = {i: cpub for i, (_, cpub) in values.items()}
-            return key_list_hash2(self.round_no, pubs, cpubs)
-        pubs = {client_id: advert_public_value(adverts[client_id]) for client_id in CLIENT_IDS}
-        return key_list_hash(self.round_no, pubs)
+            return key_list_hash2(self.round_no, pubs, cpubs, self.cohort)
+        pubs = {i: advert_public_value(adverts[i]) for i in self.cohort.ids}
+        return key_list_hash(self.round_no, pubs, self.cohort)
 
     def _abort(self, reason: str) -> PerClient:
-        """Stop the round and tell all five clients. The reason stays local (section 4)."""
+        """Stop the round and tell every client. The reason stays local (section 4)."""
         self.aborted = True
         self.abort_reason = reason
         self.raw_sum = None
@@ -419,7 +439,7 @@ class Server:
 
     def _to_all(self, msg_type: MsgType, body: bytes) -> PerClient:
         """Address the same message to every client."""
-        return {client_id: [(msg_type, body)] for client_id in CLIENT_IDS}
+        return {client_id: [(msg_type, body)] for client_id in self.cohort.ids}
 
     def _to_active(self, msg_type: MsgType, body: bytes) -> PerClient:
         """Address the same message to every client that still takes part in the round."""

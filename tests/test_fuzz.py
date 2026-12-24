@@ -32,6 +32,9 @@ from secagg.model import init_weights
 from secagg.params import DH_BYTES, EVIDENCE_MAGIC, HASH_BYTES, SHARE_BYTES, D
 from secagg.server import Server
 from secagg.wire import MAX_FRAME_BYTES, ROUND_BYTES, MsgType, pack_frame, unpack_frame
+from secagg.cohort import Cohort
+
+FIVE = Cohort(5)  # the default number of clients
 
 IDS = (1, 2, 3, 4, 5)
 RATE = 0.1
@@ -150,10 +153,12 @@ def test_check_share_is_robust():
 
 def test_roundmsg_parse_is_robust():
     rng = random.Random(12)
-    good = roundmsg.encode(roundmsg.RoundMessage(7, RATE, *init_weights(4), local_steps=1))
+    good = roundmsg.encode(roundmsg.RoundMessage(7, RATE, *init_weights(4), local_steps=1), FIVE)
     for _ in range(1500):
-        assert_only_allowed(lambda d: roundmsg.parse(d, 7), mutate(rng, good), "roundmsg.parse")
-        assert_only_allowed(lambda d: roundmsg.parse(d, 7), random_bytes(rng), "roundmsg.parse")
+        assert_only_allowed(lambda d: roundmsg.parse(d, 7, FIVE), mutate(rng, good),
+                            "roundmsg.parse")
+        assert_only_allowed(lambda d: roundmsg.parse(d, 7, FIVE), random_bytes(rng),
+                            "roundmsg.parse")
 
 
 def test_parse_evidence_is_robust():
@@ -170,10 +175,10 @@ def test_check_survivors_is_robust():
     rng = random.Random(14)
     good = (1).to_bytes(ROUND_BYTES, "big") + bytes([1, 1, 0, 1, 1])
     for _ in range(3000):
-        assert_only_allowed(lambda b: recovery.check_survivors(b, 1, 1), mutate(rng, good),
+        assert_only_allowed(lambda b: recovery.check_survivors(b, 1, 1, FIVE), mutate(rng, good),
                             "check_survivors")
-        assert_only_allowed(lambda b: recovery.check_survivors(b, 1, 1), random_bytes(rng, 40),
-                            "check_survivors")
+        assert_only_allowed(lambda b: recovery.check_survivors(b, 1, 1, FIVE),
+                            random_bytes(rng, 40), "check_survivors")
 
 
 def test_survivors_of_never_raises():

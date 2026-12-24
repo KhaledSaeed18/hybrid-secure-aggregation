@@ -8,9 +8,9 @@ import json
 import pathlib
 import shutil
 
-from secagg.params import CLIENT_IDS
 from secagg.replay import catalogue, replay
 from secagg.scenarios import SCENARIOS
+from secagg.trace import VIEW_COHORT
 
 PAGE_DIRECTORY = pathlib.Path(__file__).resolve().parent / "page"
 LICENCES = ("icons-license.txt", "familjen-grotesk-license.txt")
@@ -34,11 +34,11 @@ FILES = {name: f"{_TEXT[pathlib.Path(name).suffix]}; charset=utf-8" for name in 
 }
 
 # Every round that can be asked for: its name, the scenario and the attacked client. Without an
-# attack there is no such client, and one round is enough.
+# attack there is no such client, and one round is enough. The site always shows five clients.
 ROUNDS = {
     f"rounds/{name}-{target_id}.json": (name, target_id)
     for name, scenario in SCENARIOS.items()
-    for target_id in (CLIENT_IDS if scenario.attack else CLIENT_IDS[:1])
+    for target_id in (VIEW_COHORT.ids if scenario.attack else VIEW_COHORT.ids[:1])
 }
 
 

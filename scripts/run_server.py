@@ -19,24 +19,36 @@ from secagg.handover import (
 )
 from secagg.model import init_weights
 from secagg.net import open_listener, serve
-from secagg.params import CLIENT_IDS, DEFAULT_LOCAL_STEPS, MAX_LOCAL_STEPS
+from secagg.cohort import Cohort
+from secagg.params import (
+    DEFAULT_CLIENTS,
+    DEFAULT_LOCAL_STEPS,
+    MAX_CLIENTS,
+    MAX_LOCAL_STEPS,
+    MIN_CLIENTS,
+)
 from secagg.training import check_local_steps
 
 
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run the aggregation server on 127.0.0.1.")
     parser.add_argument("--port", type=int, required=True, help="0 picks a free port")
+    parser.add_argument("--clients", type=int, default=DEFAULT_CLIENTS, metavar="N",
+                        choices=range(MIN_CLIENTS, MAX_CLIENTS + 1),
+                        help=f"how many clients to wait for, {MIN_CLIENTS} to {MAX_CLIENTS}; each "
+                        "client takes the number from its own roster (default: %(default)s)")
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--attack", choices=(*VARIANTS, DIFFERENCE),
                         help="play the malicious server; difference compares the sums of two "
                         "rounds and needs --recovery")
-    parser.add_argument("--target", type=int, choices=CLIENT_IDS, default=1,
-                        help="the client to attack (used only with --attack)")
+    parser.add_argument("--target", type=int, default=1, metavar="N",
+                        help="the client to attack, 1 to the number of clients (used only with "
+                        "--attack)")
     parser.add_argument("--no-fingerprints", action="store_true",
                         help="use this when the clients run with --no-defence-b")
     parser.add_argument("--recovery", action="store_true",
-                        help="finish a round without up to two clients that disappear; the "
-                        "clients need --recovery too")
+                        help="finish a round without a few clients that disappear, at least "
+                        "four clients needed; the clients need --recovery too")
     parser.add_argument("--no-defence-a", action="store_true",
                         help="use this with --recovery when the clients run with --no-defence-a")
     parser.add_argument("--signed", action="store_true",
@@ -60,6 +72,10 @@ def parse_arguments() -> argparse.Namespace:
         parser.error("--no-defence-a needs --recovery")
     if args.attack == DIFFERENCE and not args.recovery:
         parser.error("--attack difference needs --recovery")
+    if not 1 <= args.target <= args.clients:
+        parser.error(f"--target must be 1 to {args.clients}")
+    if args.recovery and not Cohort(args.clients).allows_recovery:
+        parser.error(f"--recovery needs at least {MIN_CLIENTS + 1} clients")
     return args
 
 
@@ -82,6 +98,7 @@ def run(args: argparse.Namespace) -> None:
         expect_defence_a=not args.no_defence_a,
         signing_key=signing_key,
         local_steps=args.local_steps,
+        cohort=Cohort(args.clients),
     )
     if args.dump is not None:
         args.dump.mkdir(parents=True, exist_ok=True)

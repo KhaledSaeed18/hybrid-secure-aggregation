@@ -1,4 +1,4 @@
-"""Run the attack and the defences with six real processes (design specification, section 11)."""
+"""Run the attack and the defences with real processes (design specification, section 11)."""
 
 import argparse
 import pathlib
@@ -11,8 +11,8 @@ from secagg.attack import DIFFERENCE
 from secagg.cli import exit_status
 from secagg.data import IMAGE_SIDE, default_sample, render_image
 from secagg.demo import run_scenario
-from secagg.enrol import default_home, read_passwords
-from secagg.params import CLIENT_IDS, DEFAULT_LOCAL_STEPS, MAX_LOCAL_STEPS, N_CLIENTS
+from secagg.enrol import default_home, load_roster, read_passwords
+from secagg.params import DEFAULT_LOCAL_STEPS, MAX_CLIENTS, MAX_LOCAL_STEPS
 from secagg.processes import install_stop_handlers
 from secagg.results import as_expected
 from secagg.scenarios import SCENARIOS
@@ -32,8 +32,9 @@ def parse_arguments() -> argparse.Namespace:
     # "extend" lets the option be repeated as well as given several names at once.
     parser.add_argument("--scenario", nargs="+", action="extend", choices=SCENARIOS,
                         metavar="NAME", help="one or more of: " + ", ".join(SCENARIOS))
-    parser.add_argument("--target", type=int, choices=CLIENT_IDS, default=1,
-                        help="the client that the attacks aim at")
+    parser.add_argument("--target", type=int, choices=range(1, MAX_CLIENTS + 1), default=1,
+                        metavar="N", help="the client that the attacks aim at, 1 to the number "
+                        "of clients in the roster (default: %(default)s)")
     parser.add_argument("--local-steps", type=int, default=DEFAULT_LOCAL_STEPS, metavar="N",
                         help="training steps of each client in a round, "
                         f"1 to {MAX_LOCAL_STEPS} (default: %(default)s)")
@@ -50,10 +51,10 @@ def in_words(value: bool | None) -> str:
     return "yes" if value else "no"
 
 
-def what_the_server_sent(attack: str | None, target: int) -> str:
+def what_the_server_sent(attack: str | None, target: int, n: int) -> str:
     """Describe the round messages of a scenario in one line (section 10)."""
     if attack is None:
-        return "the same round message to all five clients"
+        return f"the same round message to all {n} clients"
     if attack == "suppression":
         return f"the honest model to client {target}, W1 = 0 and b1 = -1 to the others"
     if attack == DIFFERENCE:
@@ -83,8 +84,9 @@ def verdict(result, target: int) -> str:
 def print_result(result, target: int) -> None:
     """Print the summary of one scenario."""
     scenario = SCENARIOS[result.scenario]
-    print(f"  Server sent:                  {what_the_server_sent(scenario.attack, target)}")
-    print(f"  Clients that uploaded:        {result.uploads} of {N_CLIENTS}")
+    sent = what_the_server_sent(scenario.attack, target, result.cohort.n)
+    print(f"  Server sent:                  {sent}")
+    print(f"  Clients that uploaded:        {result.uploads} of {result.cohort.n}")
     if result.survivors is not None:
         print(f"  Updates in the sum:           clients {', '.join(map(str, result.survivors))}")
     if not result.completed:
@@ -131,10 +133,20 @@ def print_table(results, target: int) -> None:
 def run(args: argparse.Namespace) -> bool:
     """Run the chosen scenarios. Return True if all of them gave the expected result."""
     check_local_steps(args.local_steps)  # before anybody types a password
+    # The number of clients comes from the roster (DS-28). Whatever does not fit it is refused
+    # now, before anybody types a password.
+    cohort = load_roster(args.home).cohort
+    print(f"roster: {cohort.n} clients")
+    cohort.check_id(args.target)
+    for name in args.scenario:
+        try:
+            SCENARIOS[name].check_cohort(cohort)
+        except ValueError as error:
+            raise ValueError(f"{name}: {error}") from None
     # Only a signed scenario needs the server's password (section 12a).
     with_server = any(SCENARIOS[name].signed for name in args.scenario)
     passwords = read_passwords(
-        same_password=args.same_password, confirm=False, with_server=with_server
+        cohort, same_password=args.same_password, confirm=False, with_server=with_server
     )
     if args.local_steps != DEFAULT_LOCAL_STEPS:
         print(f"Every client does {args.local_steps} local training steps in a round.")

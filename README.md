@@ -3,7 +3,7 @@
 # Hybrid Secure Aggregation for Federated Learning with a Guard Against Model Inconsistency
 
 [![Web site](https://img.shields.io/website?url=https%3A%2F%2Fsecagg.khaledsaeed.tech&label=web%20site&up_message=online&down_message=offline&style=flat-square&labelColor=041E13&up_color=2F7550)](https://secagg.khaledsaeed.tech/)
-[![Tests: 2,869](https://img.shields.io/badge/tests-2%2C869-2F7550?style=flat-square&labelColor=041E13)](#run-the-tests)
+[![Tests: 3,645](https://img.shields.io/badge/tests-3%2C645-2F7550?style=flat-square&labelColor=041E13)](#run-the-tests)
 [![Python 3.15](https://img.shields.io/badge/python-3.15-2F7550?style=flat-square&labelColor=041E13&logo=python&logoColor=9FDDB8)](#install)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-2F7550?style=flat-square&labelColor=041E13)](LICENSE)
 [![Paper: arXiv 2111.07380](https://img.shields.io/badge/paper-arXiv%3A2111.07380-2F7550?style=flat-square&labelColor=041E13)](https://arxiv.org/abs/2111.07380)
@@ -16,7 +16,7 @@ Secure aggregation lets a server learn the **sum** of the private updates of sev
 
 A malicious server can defeat this by sending different models to different clients, so that all but one client contribute zero (Pasquini, Francati and Ateniese, "Eluding Secure Aggregation in Federated Learning via Model Inconsistency", ACM CCS 2022, [arXiv:2111.07380](https://arxiv.org/abs/2111.07380)). This project:
 
-1. builds the masking protocol from standard primitives, for one server and five clients;
+1. builds the masking protocol from standard primitives, for one server and 3 to 7 clients (five by default);
 2. reproduces that attack against it;
 3. adds and tests two defences described in the same paper.
 
@@ -30,7 +30,7 @@ It is a hybrid cryptographic application:
 | Symmetric | AES-256-GCM with PBKDF2 | Encrypts each stored private key |
 | Symmetric | AES-256-GCM | With dropout recovery: encrypts the secret shares on their way |
 | Hash | SHA-256, HKDF | Fingerprint of the round message; derivation of the AES keys |
-| Secret sharing | Shamir, 3 of 5 | With dropout recovery: any three clients can help to remove the masks of a missing one |
+| Secret sharing | Shamir, 3 of 5 (t of n in general) | With dropout recovery: any t clients can help to remove the masks of a missing one |
 
 The full design, with every byte layout and the reason for each parameter, is in [docs/design-spec.md](docs/design-spec.md). The security argument (what is protected, under which assumptions, and what is not) is in [docs/security.md](docs/security.md).
 
@@ -67,7 +67,7 @@ python3 -m venv .venv
 
 ## Set up the keys
 
-Each client has an RSA signing key, stored in a password-encrypted key file. Create the five key files and the list of public keys once:
+Each client has an RSA signing key, stored in a password-encrypted key file. Create the key files and the list of public keys once, for five clients unless you choose another number (see [Three to seven clients](#three-to-seven-clients)):
 
 ```bash
 .venv/bin/python scripts/setup_keys.py
@@ -81,19 +81,19 @@ It asks for a password for each client (at least 8 characters). With `--same-pas
 .venv/bin/python scripts/run_demo.py
 ```
 
-It asks for the passwords, then runs each scenario with one server process and five client processes on a free local port, and prints what happened:
+It asks for the passwords, then runs each scenario with one server process and one process for each client on a free local port, and prints what happened:
 
 | Scenario | What it shows |
 |---|---|
-| `honest` | The server learns the exact sum of the five updates and nothing else |
-| `attack` | The server sends a rigged model to four clients. The sum is now the update of the fifth alone, and the server rebuilds that client's image from it |
+| `honest` | The server learns the exact sum of all the updates and nothing else |
+| `attack` | The server sends a rigged model to every client but one. The sum is now the update of that one alone, and the server rebuilds its image from it |
 | `attack-defence-a` | Masks are bound to the round message. They no longer cancel, so the sum is useless to the server |
 | `attack-defence-b` | Clients compare signed fingerprints first. They disagree, and nobody uploads |
 | `lr-attack` | A second form of the attack that changes only the learning rate |
 
 `--scenario NAME` runs chosen scenarios (also `attack-both`, `lr-attack-defence-a`, `lr-attack-defence-b`), and `--target N` picks the attacked client. The script exits with status 0 only if every scenario gave the result the design expects.
 
-The parties can also be started by hand, in six terminals:
+The parties can also be started by hand, one terminal for the server and one for each client:
 
 ```bash
 .venv/bin/python scripts/run_server.py --port 9000
@@ -133,7 +133,7 @@ Defence B stops the attack, but a client that sees a different fingerprint canno
 .venv/bin/python scripts/run_demo.py --scenario honest-signed attack-evidence
 ```
 
-In the attacked round nobody uploads, and each of the five clients writes a record of 1,654 bytes. By hand, `run_server.py --signed` and `run_client.py --signed --evidence DIR` do the same, and this checks a record:
+In the attacked round nobody uploads, and each client writes a record of 1,654 bytes, whatever the number of clients. By hand, `run_server.py --signed` and `run_client.py --signed --evidence DIR` do the same, and this checks a record:
 
 ```bash
 .venv/bin/python scripts/verify_evidence.py DIR/evidence-client1-round0.bin
@@ -143,7 +143,7 @@ The record is best effort: a server that withholds the fingerprints is still sto
 
 ## Finish a round without missing clients
 
-Normally one missing client ends the round, because its masks stay in the sum. With dropout recovery on, every client shares its round secrets among all clients (Shamir's scheme, any three of five), encrypted for each receiver. If up to two clients disappear after the fingerprint step, the others help the server to remove exactly their masks, and the server gets the exact sum of the updates that arrived. It follows Bonawitz et al., "Practical Secure Aggregation for Privacy-Preserving Machine Learning", ACM CCS 2017.
+Normally one missing client ends the round, because its masks stay in the sum. With dropout recovery on, every client shares its round secrets among all clients (Shamir's scheme: any three of five, in general any t of n), encrypted for each receiver. If up to two of five clients disappear after the fingerprint step (one of four, three of seven), the others help the server to remove exactly their masks, and the server gets the exact sum of the updates that arrived. It follows Bonawitz et al., "Practical Secure Aggregation for Privacy-Preserving Machine Learning", ACM CCS 2017.
 
 ```bash
 .venv/bin/python scripts/run_demo.py --scenario recovery recovery-one-missing recovery-two-missing recovery-three-missing recovery-lost-after-upload
@@ -151,8 +151,8 @@ Normally one missing client ends the round, because its masks stay in the sum. W
 
 | Scenario | What it shows |
 |---|---|
-| `recovery` | Nobody is missing: the exact sum of five |
-| `recovery-one-missing`, `recovery-two-missing` | The exact sum of the other four, or three |
+| `recovery` | Nobody is missing: the exact sum of all |
+| `recovery-one-missing`, `recovery-two-missing` | The exact sum of the others |
 | `recovery-three-missing` | Too many are missing: the round is aborted and there is no sum |
 | `recovery-lost-after-upload` | A client that uploads and then disappears stays in the sum |
 | `recovery-attack-defence-a`, `recovery-attack-defence-b` | The attack fails as it does without recovery |
@@ -160,7 +160,7 @@ Normally one missing client ends the round, because its masks stay in the sum. W
 
 By hand, start the server and all clients with `--recovery`. `--crash before-upload` or `--crash after-upload` makes a client stop in the middle of the round.
 
-Recovery is off by default because of that limit. The server decides who counts as missing, so over two rounds with the same model it can learn the update of a single client, with both defences on. Recovery also adds about 13 kB per client to every round.
+Recovery is off by default because of that limit. The server decides who counts as missing, so over two rounds with the same model it can learn the update of a single client, with both defences on. Recovery also adds about 13 kB per client to every round with five clients (10 kB with four, 18 kB with seven). It needs at least four clients.
 
 ## Train over several rounds
 
@@ -168,7 +168,7 @@ Recovery is off by default because of that limit. The server decides who counts 
 .venv/bin/python scripts/run_training.py --rounds 20
 ```
 
-It runs the server and the five clients for 20 honest rounds with both defences on, and compares the result with federated averaging that uses no protection at all. In every round the two agree up to the rounding of the fixed-point encoding, at most 3 × 10^-8 per weight, and the script checks this. After 20 rounds the two models agree to about seven decimal places. `--plot FILE` also draws the two loss curves.
+It runs the server and the clients of the roster for 20 honest rounds with both defences on, and compares the result with federated averaging that uses no protection at all. In every round the two agree up to the rounding of the fixed-point encoding, at most 3 × 10^-8 per weight, and the script checks this. After 20 rounds the two models agree to about seven decimal places. `--plot FILE` also draws the two loss curves.
 
 Each client can do several training steps on its image before it uploads, up to 10:
 
@@ -178,11 +178,33 @@ Each client can do several training steps on its image before it uploads, up to 
 
 The server chooses the number and sends it in the round message, and a client refuses more than 10. `run_demo.py` and `run_server.py` have the same option. The attack works with any number of steps, and so does each defence. The number is part of the fingerprint, because a server that gives clients different numbers can isolate one of them with this difference alone. More steps make the models of the two trainings drift apart a little faster over many rounds (6 × 10^-6 after 20 rounds with 10 steps). A high learning rate can push values above the limit of the encoding, 16. They are then clipped, and the script reports the round as different.
 
+## Three to seven clients
+
+Five clients is the default. `setup_keys.py --clients N` makes a set-up for 3 to 7 clients, and every other script takes the number from the list of public keys that it writes, `roster.json`. Nothing that the server sends can change it: a client compares every list and the round message with its own roster, and aborts if the number differs.
+
+```bash
+.venv/bin/python scripts/setup_keys.py --clients 7 --overwrite
+```
+
+`--overwrite` replaces an existing set-up and deletes the key files of clients above the new number; without it, the script refuses before it asks for a password. Every script that reads the roster prints the number it found. By hand, start the server with `--clients N`; it waits for that many clients and turns away any other one.
+
+| Clients | Threshold `t` of recovery | Clients that may be missing with recovery |
+|---|---|---|
+| 3 | 3 | none, so recovery is refused |
+| 4 | 3 | 1 |
+| 5 | 3 | 2 |
+| 6 | 4 | 2 |
+| 7 | 4 | 3 |
+
+Eight clients could reach a sum of exactly 2^31, which would decode wrongly. With two, each update would follow from the sum and the other one. The scenarios with a fixed number of missing clients run only where their title is true: `recovery-two-missing` with 5 to 7 clients, `recovery-three-missing` with 4 to 6. With five clients every message is byte for byte the one of before, and a test compares them with recordings.
+
+**A limit:** two honest runs with different numbers of clients, the same model and the same samples differ by the updates of the extra clients. Runs with 5 and 4 clients give the update of client 5, and in this demonstration the model and the samples are always the same. The guarantee of the design holds for one round. The web site always shows five clients.
+
 ## Layout
 
 ```
 src/secagg/    the protocol code
-tests/         2,869 tests, about one file per module, plus fuzz, hostile-peer and property suites
+tests/         3,645 tests, about one file per module, plus fuzz, hostile-peer and property suites
 scripts/       key setup, the server, the client, the demonstration, training,
                the evidence check, the round view, the web site
 docs/          the protocol design, the security properties, the module interfaces,

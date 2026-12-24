@@ -9,11 +9,11 @@ import numpy as np
 import pytest
 
 from secagg import params
+from secagg.cohort import Cohort
 from secagg.errors import ProtocolError
 from secagg.evidence import (
     EVIDENCE_BYTES,
     SIGNED_FINGERPRINT_BYTES,
-    SIGNED_ROUNDMSG_BYTES,
     STATEMENT_BYTES,
     Evidence,
     Statement,
@@ -21,6 +21,7 @@ from secagg.evidence import (
     model_signed_bytes,
     parse_evidence,
     sign_model,
+    signed_roundmsg_bytes,
     verify_evidence,
     verify_model,
 )
@@ -75,7 +76,7 @@ def flip_bit(data, position):
 
 def test_the_sizes_are_those_of_the_layout():
     """Interfaces, evidence.py: the four sizes."""
-    assert SIGNED_ROUNDMSG_BYTES == 204040
+    assert signed_roundmsg_bytes(Cohort(5)) == 204040
     assert SIGNED_FINGERPRINT_BYTES == 841
     assert STATEMENT_BYTES == 801
     assert EVIDENCE_BYTES == 1654
@@ -206,9 +207,9 @@ def test_a_record_with_a_wrong_magic_is_not_parsed(record):
 
 
 @pytest.mark.parametrize("offset", [52, 853], ids=["first", "second"])
-@pytest.mark.parametrize("client_id", [0, 6])
+@pytest.mark.parametrize("client_id", [0, 8])
 def test_a_record_with_an_unknown_client_id_is_not_parsed(record, offset, client_id):
-    """Interfaces, parse_evidence: a client id outside 1..5."""
+    """Interfaces, parse_evidence: a client id outside 1..7."""
     data = bytearray(record.encode())
     data[offset] = client_id
     with pytest.raises(ProtocolError):

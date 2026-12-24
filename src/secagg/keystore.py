@@ -18,10 +18,10 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from secagg.errors import KeyFileError
 from secagg.params import (
     AES_KEY_BYTES,
-    CLIENT_IDS,
     GCM_NONCE_BYTES,
     GCM_TAG_BYTES,
     KEYFILE_MAGIC,
+    MAX_CLIENTS,
     PBKDF2_ITERATIONS,
     PBKDF2_MAX_ITERATIONS,
     PBKDF2_SALT_BYTES,
@@ -92,8 +92,9 @@ def save_key_file(path, private_key: rsa.RSAPrivateKey, client_id: int, password
     is readable but cannot be changed without failing the tag. Salt and nonce are new on
     every write, because GCM is broken if a key and nonce pair is ever used twice.
     """
-    if client_id != SERVER_ID and client_id not in CLIENT_IDS:
-        raise ValueError("the id must be 1 to 5, or 0 for the server")
+    # Whether a client belongs to a run is the roster's matter; any client id is accepted here.
+    if type(client_id) is not int or not 0 <= client_id <= MAX_CLIENTS:
+        raise ValueError(f"the id must be 1 to {MAX_CLIENTS}, or {SERVER_ID} for the server")
     # Unencrypted here only because the whole encoding is encrypted by AES-GCM below.
     der = private_key.private_bytes(
         serialization.Encoding.DER,

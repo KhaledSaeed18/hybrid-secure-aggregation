@@ -22,21 +22,26 @@ from secagg.fingerprints import (
 )
 from secagg.identity import Roster, sign, verify
 from secagg.kex import encode_id
+from secagg.cohort import Cohort
 from secagg.params import (
-    CLIENT_IDS,
     EVIDENCE_MAGIC,
     HASH_BYTES,
     LABEL_MODEL,
-    N_CLIENTS,
-    ROUNDMSG_BYTES,
+    MAX_CLIENTS,
     SIG_BYTES,
 )
+from secagg.roundmsg import roundmsg_bytes
 from secagg.wire import ID_BYTES, ROUND_BYTES, pack_round
 
-SIGNED_ROUNDMSG_BYTES = ROUNDMSG_BYTES + SIG_BYTES  # 204,040
+
+def signed_roundmsg_bytes(cohort: Cohort) -> int:
+    """Return the length of a signed round message: 51 + n + 8 D + 384 (204,040 for five)."""
+    return roundmsg_bytes(cohort) + SIG_BYTES
+
 SIGNED_FINGERPRINT_BYTES = FINGERPRINT_BYTES + SIG_BYTES  # 841
 STATEMENT_BYTES = ID_BYTES + HASH_BYTES + SIG_BYTES + SIG_BYTES  # 801
 RECORD_HEADER_BYTES = len(EVIDENCE_MAGIC) + ROUND_BYTES + HASH_BYTES  # magic, r, T: 52
+# The same for every number of clients, because a record always names two of them.
 EVIDENCE_BYTES = RECORD_HEADER_BYTES + 2 * STATEMENT_BYTES  # 1,654
 
 
@@ -46,8 +51,8 @@ EVIDENCE_BYTES = RECORD_HEADER_BYTES + 2 * STATEMENT_BYTES  # 1,654
 def model_signed_bytes(round_no: int, t: bytes, h: bytes) -> bytes:
     """Return the bytes that the server signs for one round message.
 
-    The label separates this signature from those of the clients. T holds five fresh DH
-    values, so the signature belongs to one run of one round.
+    The label separates this signature from those of the clients. T holds the fresh DH
+    values of all clients, so the signature belongs to one run of one round.
     """
     if len(t) != HASH_BYTES or len(h) != HASH_BYTES:
         raise ValueError(f"T and h must have {HASH_BYTES} bytes each")
@@ -112,7 +117,8 @@ class Evidence:
 def _parse_statement(data: bytes) -> Statement:
     """Split the 801 bytes of one statement."""
     client_id = data[0]
-    if client_id not in CLIENT_IDS:
+    # Only the format: whether the client is in the roster is checked by verify_evidence.
+    if not 1 <= client_id <= MAX_CLIENTS:
         raise ProtocolError("the evidence names an unknown client")
     h_end = ID_BYTES + HASH_BYTES
     return Statement(
@@ -148,6 +154,9 @@ def verify_evidence(
     list could make a restarted honest server sign twice for the same round and T.
     """
     first, second = evidence.first, evidence.second
+    # A record is checked with the roster of the run that made it (section 12a).
+    if not (roster.cohort.has(first.client_id) and roster.cohort.has(second.client_id)):
+        return False
     # One client, or one fingerprint twice, shows nothing about the server.
     if first.client_id == second.client_id or first.h == second.h:
         return False
@@ -169,7 +178,7 @@ def _verify_statement(
         signed = fingerprint_signed_bytes(round_no, statement.client_id, statement.h, t)
         client_key = roster.public_key(statement.client_id)
         client_signed = verify(client_key, signed, statement.client_signature)
-    except (ValueError, TypeError):  # a field of a wrong length, range or type
+    except (ValueError, TypeError, KeyError):  # a field of a wrong length, range or type
         return False
     return client_signed and verify_model(
         round_no, t, statement.h, statement.server_signature, server_public_key
@@ -186,21 +195,21 @@ def find_evidence(
     """Look for a client that signed another fingerprint than we did.
 
     `entries` holds a pair (FINGERPRINT body, server signature) for each client, in the
-    order of the ids. The pair at our own position is our own statement. DS-15: only public
-    data is used here.
+    order of the ids, as many as the roster names. The pair at our own position is our own
+    statement. DS-15: only public data is used here.
     """
-    if own_id not in CLIENT_IDS:
-        raise ValueError("client id must be 1 to 5")
-    if len(entries) != N_CLIENTS or any(
+    cohort = roster.cohort
+    cohort.check_id(own_id)
+    if len(entries) != cohort.n or any(
         len(body) != FINGERPRINT_BYTES or len(signature) != SIG_BYTES
         for body, signature in entries
     ):
-        raise ValueError("five pairs of a fingerprint and a server signature are needed")
+        raise ValueError(f"{cohort.n} pairs of a fingerprint and a server signature are needed")
 
     own_body = entries[own_id - 1][0]
     t = own_body[H_END:T_END]
     own_statement = _statement_of(own_id, entries[own_id - 1])
-    for j, entry in zip(CLIENT_IDS, entries):
+    for j, entry in zip(cohort.ids, entries):
         body = entry[0]
         if j == own_id:
             continue

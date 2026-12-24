@@ -31,6 +31,7 @@ def run(args: argparse.Namespace) -> bool:
     evidence = parse_evidence(args.file.read_bytes())
     # DS-5: the keys come from our own disk. A record cannot bring its own keys.
     roster = load_roster(args.home)
+    print(f"roster: {roster.cohort.n} clients")
     server_key = load_server_public_key(args.home)
 
     print(f"round {evidence.round_no}")

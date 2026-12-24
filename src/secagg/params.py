@@ -6,9 +6,10 @@ Every client has these values built in.
 
 import sys
 
-# --- parties
-N_CLIENTS = 5
-CLIENT_IDS = (1, 2, 3, 4, 5)
+# --- parties (section 2). The number of a run is a Cohort (cohort.py), taken from the roster.
+MIN_CLIENTS = 3                # also the smallest number of updates in one sum (DS-29)
+MAX_CLIENTS = 7                # the overflow bound of section 8
+DEFAULT_CLIENTS = 5
 SERVER_ID = 0                  # the server's id in an ABORT and in its own key file
 
 # --- asymmetric parts: about 128-bit strength
@@ -49,8 +50,9 @@ MODULUS = 1 << MODULUS_BITS    # R: one mask element is exactly 4 keystream byte
 SCALE_BITS = 24
 SCALE = 1 << SCALE_BITS        # F: fixed-point scale
 CLIP = 16.0                    # C: bound on every element of an update
-# Overflow bound: N_CLIENTS * CLIP * SCALE = 5 * 2^28 < 2^31, so a sum never wraps.
-assert N_CLIENTS * int(CLIP) * SCALE < MODULUS // 2
+# Overflow bound: MAX_CLIENTS * CLIP * SCALE = 7 * 2^28 < 2^31, so a sum never wraps.
+# With 8 clients it would reach 2^31 exactly, which decodes as -2^31.
+assert MAX_CLIENTS * int(CLIP) * SCALE < MODULUS // 2
 
 # --- model (section 9)
 N_IN = 784
@@ -63,10 +65,8 @@ BATCH_SIZE = 1
 DEFAULT_LOCAL_STEPS = 1        # what an honest server asks for unless told otherwise
 MAX_LOCAL_STEPS = 10           # the server chooses the number, so the client needs a limit
 
-# --- round message (section 5)
+# --- round message (section 5). Its length depends on the number of clients: roundmsg.py.
 ROUNDMSG_MAGIC = b"SECAGG-RM-v1"
-ROUNDMSG_HEADER_BYTES = 56
-ROUNDMSG_BYTES = ROUNDMSG_HEADER_BYTES + 8 * D  # 203,656
 # DS-15: with weights this small and a sample in [0, 1] the update is always finite. So
 # whether a client aborts never depends on its private sample.
 WEIGHT_LIMIT = 1.0e6
@@ -92,9 +92,7 @@ assert largest_training_value(MAX_LOCAL_STEPS) < int(sys.float_info.max)
 EVIDENCE_MAGIC = b"SECAGG-EV-v1"
 
 # --- dropout recovery (section 12b)
-THRESHOLD = 3                  # t: any three shares rebuild a secret, two reveal nothing
-# DS-21: two different survivor lists would need 2t signatures, and there are only n clients.
-assert 2 * THRESHOLD > N_CLIENTS
+# The threshold t depends on the number of clients: Cohort.threshold (DS-29).
 SEED_BYTES = 32                # b_i, the seed of a self mask
 SHARE_BYTES = 384              # one Shamir share, an integer below q
 

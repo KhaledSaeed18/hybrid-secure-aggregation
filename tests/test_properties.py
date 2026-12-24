@@ -6,9 +6,10 @@ examples of the other tests. Each property is driven by a seeded `random.Random`
 NumPy generator from it, so a failure names the seed and is reproducible. No hypothesis
 library is available, so the sampling is written by hand.
 
-The central property is that the masks cancel: for any updates and any Diffie-Hellman keys,
-the sum of the five masked updates equals the sum of the five plain ones, exactly, as uint32
-vectors. Its mirror is defence A: if one pair used different fingerprints, the sum differs.
+The central property is that the masks cancel: for any updates, any Diffie-Hellman keys and
+any number n of clients from 3 to 7, the sum of the n masked updates equals the sum of the n
+plain ones, exactly, as uint32 vectors. Its mirror is defence A: if one pair used different
+fingerprints, the sum differs. The seed of a property also chooses n, so every n is covered.
 """
 import os
 import random
@@ -24,8 +25,13 @@ from secagg.masks import apply_masks, derive_mask_key, mask_vector
 from secagg.params import CLIP, D, MODULUS, SCALE, SEED_BYTES
 from secagg.recovery import self_mask
 from secagg.shamir import combine, split
+from secagg.cohort import Cohort
 
-IDS = (1, 2, 3, 4, 5)
+
+
+def cohort_for(seed, smallest=3):
+    """The number of clients for a seed: every number from `smallest` to 7 in turn."""
+    return Cohort(smallest + seed % (8 - smallest))
 
 
 def rng_update(gen, spread=40.0):
@@ -62,11 +68,11 @@ def test_a_non_finite_value_is_refused():
 
 
 @pytest.mark.parametrize("seed", range(40))
-def test_the_sum_of_five_encoded_updates_never_wraps(seed):
-    """The bound 5*C*F < 2^31 must hold for every input: the decoded sum equals the sum of
-    the decoded updates, with no wrap-around."""
+def test_the_sum_of_n_encoded_updates_never_wraps(seed):
+    """The bound n*C*F < 2^31 must hold for every input and n: the decoded sum equals the sum
+    of the decoded updates, with no wrap-around."""
     gen = np.random.default_rng(200 + seed)
-    updates = [encode_update(rng_update(gen)) for _ in IDS]
+    updates = [encode_update(rng_update(gen)) for _ in cohort_for(seed).ids]
     decoded_sum = decode_sum(add_mod(updates))
     sum_of_decoded = sum(to_signed(q).astype(np.float64) for q in updates) / SCALE
     assert np.array_equal(decoded_sum, sum_of_decoded)
@@ -84,21 +90,21 @@ def test_add_mod_is_order_independent(seed):
 
 # --------------------------------------------------------------- mask cancellation
 
-def pairwise_masks(keys, pubs, round_no, fingerprints):
+def pairwise_masks(keys, pubs, round_no, fingerprints, cohort):
     """The masked-update of every client, with fingerprints[i] fed into client i's keys."""
     masked = {}
     encoded = {}
     gen = np.random.default_rng(round_no)
-    for i in IDS:
+    for i in cohort.ids:
         encoded[i] = encode_update(gen.uniform(-30, 30, size=D))
-    for i in IDS:
+    for i in cohort.ids:
         masks = {}
-        for j in IDS:
+        for j in cohort.ids:
             if j == i:
                 continue
             secret = shared_secret(keys[i], pubs[j])
             masks[j] = mask_vector(derive_mask_key(secret, round_no, i, j, fingerprints[i]))
-        masked[i] = apply_masks(encoded[i], i, masks)
+        masked[i] = apply_masks(encoded[i], i, masks, cohort)
     return encoded, masked
 
 
@@ -106,12 +112,13 @@ def pairwise_masks(keys, pubs, round_no, fingerprints):
 @pytest.mark.parametrize("defence_a", [False, True])
 def test_the_masks_cancel_in_the_sum(seed, defence_a):
     """For any updates and any DH keys, the sum of the masked updates equals the sum of the
-    plain ones, exactly. With defence A on, all five share one fingerprint."""
-    keys = {i: new_dh_key() for i in IDS}
-    pubs = {i: dh_public_bytes(keys[i]) for i in IDS}
+    plain ones, exactly. With defence A on, all n share one fingerprint."""
+    cohort = cohort_for(seed)
+    keys = {i: new_dh_key() for i in cohort.ids}
+    pubs = {i: dh_public_bytes(keys[i]) for i in cohort.ids}
     one_fp = os.urandom(32) if defence_a else None
-    fingerprints = dict.fromkeys(IDS, one_fp)
-    encoded, masked = pairwise_masks(keys, pubs, 1000 + seed, fingerprints)
+    fingerprints = dict.fromkeys(cohort.ids, one_fp)
+    encoded, masked = pairwise_masks(keys, pubs, 1000 + seed, fingerprints, cohort)
     assert np.array_equal(add_mod(list(masked.values())), add_mod(list(encoded.values())))
 
 
@@ -120,11 +127,13 @@ def test_defence_a_breaks_cancellation_when_one_client_saw_another_message(seed)
     """If one client binds its masks to a different fingerprint, the pairs with it do not
     cancel, so the sum is not the true sum (the chance of a chance match over D values is
     negligible)."""
-    keys = {i: new_dh_key() for i in IDS}
-    pubs = {i: dh_public_bytes(keys[i]) for i in IDS}
-    fingerprints = dict.fromkeys(IDS, os.urandom(32))
-    fingerprints[3] = os.urandom(32)            # client 3 received a different message
-    encoded, masked = pairwise_masks(keys, pubs, 2000 + seed, fingerprints)
+    cohort = cohort_for(seed)
+    keys = {i: new_dh_key() for i in cohort.ids}
+    pubs = {i: dh_public_bytes(keys[i]) for i in cohort.ids}
+    fingerprints = dict.fromkeys(cohort.ids, os.urandom(32))
+    victim = random.Random(seed).choice(cohort.ids)
+    fingerprints[victim] = os.urandom(32)       # this client received a different message
+    encoded, masked = pairwise_masks(keys, pubs, 2000 + seed, fingerprints, cohort)
     assert not np.array_equal(add_mod(list(masked.values())), add_mod(list(encoded.values())))
 
 
@@ -163,28 +172,33 @@ def test_adding_then_removing_a_self_mask_is_the_identity(seed):
 # --------------------------------------------------------------- secret sharing
 
 @pytest.mark.parametrize("seed", range(30))
-def test_any_three_shares_rebuild_the_secret(seed):
+def test_any_t_shares_rebuild_the_secret(seed):
+    cohort = cohort_for(seed)
     gen = random.Random(700 + seed)
     secret = gen.randrange(0, Q)
-    shares = split(secret)
+    shares = split(secret, cohort)
     for _ in range(4):
-        three = dict(gen.sample(list(shares.items()), 3))
-        assert combine(three) == secret
-    assert combine(shares) == secret           # all five also agree
+        some = dict(gen.sample(list(shares.items()), cohort.threshold))
+        assert combine(some, cohort) == secret
+    assert combine(shares, cohort) == secret         # all n also agree
 
 
 @pytest.mark.parametrize("seed", range(20))
-def test_a_fourth_share_off_the_polynomial_is_rejected(seed):
+def test_a_further_share_off_the_polynomial_is_rejected(seed):
+    cohort = cohort_for(seed, smallest=4)  # with three clients there is no further share
     gen = random.Random(800 + seed)
-    shares = dict(split(gen.randrange(0, Q)))
-    victim = gen.choice(IDS)
+    shares = dict(split(gen.randrange(0, Q), cohort))
+    victim = gen.choice(cohort.ids)
     bad = (int.from_bytes(shares[victim], "big") + 1 + gen.randrange(Q - 1)) % Q
     shares[victim] = bad.to_bytes(len(shares[victim]), "big")
     with pytest.raises(ProtocolError):
-        combine(shares)                        # five shares, one off the line
+        combine(shares, cohort)                      # n shares, one off the line
 
 
+@pytest.mark.parametrize("n", range(3, 8))
 @pytest.mark.parametrize("secret", [0, 1, 2, Q - 1])
-def test_the_edge_secrets_rebuild(secret):
-    shares = split(secret)
-    assert combine({i: shares[i] for i in (2, 4, 5)}) == secret
+def test_the_edge_secrets_rebuild(secret, n):
+    cohort = Cohort(n)
+    shares = split(secret, cohort)
+    last = cohort.ids[-cohort.threshold:]
+    assert combine({i: shares[i] for i in last}, cohort) == secret

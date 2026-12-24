@@ -136,7 +136,7 @@ def test_a_scenario_with_several_local_steps(keys, monkeypatch):
     monkeypatch.setattr(demo, "run_processes", lambda arguments, *rest, **options: (
         commands.append(arguments), run_processes(arguments, *rest, **options))[1])
     monkeypatch.setattr(demo, "compare", lambda *arguments: (
-        updates.append(arguments[-1][0]), compare(*arguments))[1])
+        updates.append(arguments[5][0]), compare(*arguments))[1])
     result = demo.run_scenario("attack", home, passwords, target_id=3, local_steps=5, timeout=30.0)
     assert result.sum_equals_target_update is True
     assert np.abs(result.reconstructed - digit_image(3)).max() < 1e-4

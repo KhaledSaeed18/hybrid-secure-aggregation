@@ -33,6 +33,9 @@ from secagg.roundmsg import encode, parse
 from secagg.scenarios import ROUND, SCENARIOS
 from secagg.server import Server
 from secagg.wire import MsgType
+from secagg.cohort import Cohort
+
+FIVE = Cohort(5)  # the default number of clients
 
 IDS = (1, 2, 3, 4, 5)
 RATE = 0.1
@@ -215,7 +218,7 @@ def test_every_message_of_an_attack_has_the_chosen_number_of_steps(variant):
     """Section 11: the attack differs from an honest round in one thing only."""
     server = build_server(init_weights(4), RATE, attack=variant, target_id=3, local_steps=7)
     server.start_round(1)
-    assert [parse(server.round_message_for(i), 1).local_steps for i in IDS] == [7] * 5
+    assert [parse(server.round_message_for(i), 1, FIVE).local_steps for i in IDS] == [7] * 5
 
 
 @pytest.mark.parametrize("steps", [2, 5, 10])
@@ -306,7 +309,7 @@ class StepServer(Server):
         message = self._honest_message(self.round_no)
         if client_id == self.target_id:
             message = replace(message, local_steps=self.target_steps)
-        return encode(message)
+        return encode(message, FIVE)
 
 
 @pytest.mark.parametrize("steps", [2, 10])
@@ -406,7 +409,7 @@ def protected_models(client_steps, rounds=6, seed=0, rate=RATE):
     models = [init_weights(seed)]
     for r in range(rounds):
         raw_sum = add_mod([reference_q(models[-1], i, client_steps(r, i), rate) for i in IDS])
-        models += training.weights_from_sums(models[-1], [raw_sum])
+        models += training.weights_from_sums(models[-1], [raw_sum], [len(IDS)])
     return models
 
 
@@ -494,8 +497,9 @@ def test_a_server_refuses_a_number_that_does_not_fit_the_message():
 
 
 @pytest.mark.parametrize("steps", [1, 10])
-def test_the_demonstration_accepts_both_ends_of_the_range(tmp_path, monkeypatch, steps):
+def test_the_demonstration_accepts_both_ends_of_the_range(tmp_path, monkeypatch, steps, roster):
     """Interfaces, local steps: 1 and 10 get as far as the server's command line."""
+    roster.save(tmp_path / "roster.json")  # the number of clients comes from it (DS-28)
     commands = []
 
     def stop(arguments, *rest, **options):
@@ -516,11 +520,12 @@ def test_every_scenario_ends_as_expected_with_ten_steps(monkeypatch, name):
     """Sections 11 to 12b: signed messages and recovery included, in one process."""
     monkeypatch.setattr(trace, "build_server", partial(trace.build_server, local_steps=10))
     playback = trace.play_scenario(name, target_id=2)
-    messages = [parse(body, ROUND + SCENARIOS[name].rounds - 1)
+    messages = [parse(body, ROUND + SCENARIOS[name].rounds - 1, FIVE)
                 for body in playback.round_messages.values()]
     assert [message.local_steps for message in messages] == [10] * 5
     outcome = playback.outcome
     survivors = outcome.survivors if SCENARIOS[name].recovery else None
-    result = compare(name, 2, len(outcome.uploads), survivors, playback.sums, playback.updates)
+    result = compare(name, 2, len(outcome.uploads), survivors, playback.sums, playback.updates,
+                     FIVE)
     result.evidence_records = playback.evidence
     assert as_expected(result, 2)

@@ -18,6 +18,9 @@ from secagg.identity import sign, verify
 from secagg.kex import _dh_numbers, dh_public_bytes, new_dh_key, shared_secret
 from secagg.masks import derive_mask_key, mask_vector
 from secagg.shamir import combine, split
+from secagg.cohort import Cohort
+
+FIVE = Cohort(5)  # the default number of clients
 
 IDS = (1, 2, 3, 4, 5)
 ROUND = 0x0102030405060708
@@ -92,7 +95,7 @@ def test_t_is_the_documented_hash(adverts):
     cpubs = {i: adverts[i][393:777] for i in IDS}
     data = b"".join(bytes([i]) + pubs[i] + cpubs[i] for i in IDS)
     expected = hashlib.sha256(b"secagg/keys2/v1" + R + data).digest()
-    assert rec.key_list_hash2(ROUND, pubs, cpubs) == expected
+    assert rec.key_list_hash2(ROUND, pubs, cpubs, FIVE) == expected
 
 
 @pytest.mark.parametrize("value", [0, 1, P - 1, P])
@@ -132,23 +135,23 @@ def test_a_wrong_advert_is_refused(adverts, roster, signing_keys, outsider_key, 
 def sent(mask_keys, channel_keys, cpubs):
     """(seeds, share pairs of each sender, SHARES bodies) of one round."""
     seeds = {i: os.urandom(32) for i in IDS}
-    pairs = {i: rec.share_secrets(mask_keys[i], seeds[i]) for i in IDS}
-    bodies = {i: rec.seal_shares(ROUND, i, pairs[i], channel_keys[i], cpubs, T) for i in IDS}
+    pairs = {i: rec.share_secrets(mask_keys[i], seeds[i], FIVE) for i in IDS}
+    bodies = {i: rec.seal_shares(ROUND, i, pairs[i], channel_keys[i], cpubs, T, FIVE) for i in IDS}
     return seeds, pairs, bodies
 
 
 def test_a_share_pair_holds_the_exponent_first_and_then_the_seed(mask_keys, sent):
     """Section 12b: share of x_i, then share of b_i."""
     seeds, pairs, _ = sent
-    x = combine({j: pairs[2][j][:384] for j in (1, 3, 5)})
-    b = combine({j: pairs[2][j][384:] for j in (2, 4, 5)})
+    x = combine({j: pairs[2][j][:384] for j in (1, 3, 5)}, FIVE)
+    b = combine({j: pairs[2][j][384:] for j in (2, 4, 5)}, FIVE)
     assert x == mask_keys[2].private_numbers().x % Q
     assert b == int.from_bytes(seeds[2], "big")
 
 
 def test_the_two_secrets_use_independent_polynomials(monkeypatch):
     """Section 12b: with shared coefficients the two shares would differ by a constant."""
-    pairs = rec.share_secrets(new_dh_key(), os.urandom(32))
+    pairs = rec.share_secrets(new_dh_key(), os.urandom(32), FIVE)
     differences = {
         (int.from_bytes(p[:384], "big") - int.from_bytes(p[384:], "big")) % Q
         for p in pairs.values()}
@@ -159,11 +162,11 @@ def test_every_client_opens_the_shares_the_others_sent(channel_keys, cpubs, sent
     """Section 12b, step 1b: sizes, order and content."""
     _, pairs, bodies = sent
     assert {len(body) for body in bodies.values()} == {3193}
-    lists = rec.build_share_lists(ROUND, bodies)
+    lists = rec.build_share_lists(ROUND, bodies, FIVE)
     for receiver in IDS:
         assert len(lists[receiver]) == 3192
         opened = rec.open_share_list(lists[receiver], ROUND, receiver, channel_keys[receiver],
-                                     cpubs, T)
+                                     cpubs, T, FIVE)
         assert opened == {i: pairs[i][receiver] for i in IDS if i != receiver}
 
 
@@ -202,18 +205,18 @@ def test_a_moved_entry_fails_the_tag_even_under_the_same_key(change):
 @pytest.mark.parametrize("position", [0, 11, 12, 400, 779, 780, 795])
 def test_one_changed_bit_in_an_entry_is_noticed(channel_keys, cpubs, sent, position):
     """Section 12b: nonce, ciphertext and tag are all covered."""
-    body = bytearray(rec.build_share_lists(ROUND, sent[2])[5])
+    body = bytearray(rec.build_share_lists(ROUND, sent[2], FIVE)[5])
     body[8 + 796 + position] ^= 1
     with pytest.raises(ProtocolError, match="client 2 fail authentication"):
-        rec.open_share_list(bytes(body), ROUND, 5, channel_keys[5], cpubs, T)
+        rec.open_share_list(bytes(body), ROUND, 5, channel_keys[5], cpubs, T, FIVE)
 
 
 def test_two_swapped_entries_are_noticed(channel_keys, cpubs, sent):
     """Section 12b: an entry cannot be moved to another pair."""
-    body = rec.build_share_lists(ROUND, sent[2])[5]
+    body = rec.build_share_lists(ROUND, sent[2], FIVE)[5]
     swapped = body[:8] + body[804:1600] + body[8:804] + body[1600:]
     with pytest.raises(ProtocolError, match="authentication"):
-        rec.open_share_list(swapped, ROUND, 5, channel_keys[5], cpubs, T)
+        rec.open_share_list(swapped, ROUND, 5, channel_keys[5], cpubs, T, FIVE)
 
 
 @pytest.mark.parametrize("which", [0, 1], ids=["share of x", "share of b"])
@@ -224,10 +227,10 @@ def test_a_client_refuses_a_correctly_encrypted_share_that_is_not_below_q(
     good = pairs[2]
     bad = Q.to_bytes(384, "big")
     pairs[2] = bad + good[384:] if which == 0 else good[:384] + bad
-    bodies = sent[2] | {1: rec.seal_shares(ROUND, 1, pairs, channel_keys[1], cpubs, T)}
+    bodies = sent[2] | {1: rec.seal_shares(ROUND, 1, pairs, channel_keys[1], cpubs, T, FIVE)}
     with pytest.raises(ProtocolError, match="range"):
-        rec.open_share_list(rec.build_share_lists(ROUND, bodies)[2], ROUND, 2, channel_keys[2],
-                            cpubs, T)
+        rec.open_share_list(rec.build_share_lists(ROUND, bodies, FIVE)[2], ROUND, 2,
+                            channel_keys[2], cpubs, T, FIVE)
 
 
 # --- the self mask
@@ -258,7 +261,7 @@ FOUR = b"\x01\x01\x00\x01\x01"
 @pytest.mark.parametrize("flags", [ALL, FOUR, b"\x01\x01\x00\x00\x01"])
 def test_a_correct_survivor_list_is_accepted(flags):
     """Section 12b, step 5: three, four or five survivors."""
-    assert rec.check_survivors(R + flags, ROUND, 1) == flags
+    assert rec.check_survivors(R + flags, ROUND, 1, FIVE) == flags
 
 
 @pytest.mark.parametrize("body, reason", [
@@ -272,7 +275,7 @@ def test_a_correct_survivor_list_is_accepted(flags):
 def test_a_wrong_survivor_list_is_refused(body, reason):
     """Section 12b, step 5: own flag, threshold, values, round, length."""
     with pytest.raises(ProtocolError, match=reason):
-        rec.check_survivors(body, ROUND, 1)
+        rec.check_survivors(body, ROUND, 1, FIVE)
 
 
 def signature_of(i, signing_keys, flags=FOUR, t=T, round_no=ROUND):
@@ -357,7 +360,7 @@ def test_changed_flags_and_another_round_are_refused(signatures, roster):
 def test_the_release_holds_one_share_for_each_client_and_never_both(sent, flags):
     """DS-20: the seed share for flag 1, the key share for flag 0."""
     held = {i: sent[1][i][2] for i in IDS}
-    body = rec.release_shares(ROUND, 2, flags, held)
+    body = rec.release_shares(ROUND, 2, flags, held, FIVE)
     assert len(body) == 1929
     assert body[:9] == R + b"\x02"
     for k, i in enumerate(IDS):
@@ -374,8 +377,8 @@ def test_the_server_rebuilds_the_seed_the_exponent_and_the_secret(mask_keys, sen
     """Section 12b, step 7."""
     seeds, pairs, _ = sent
     pubs = {i: dh_public_bytes(mask_keys[i]) for i in IDS}
-    assert rec.rebuild_seed({j: pairs[1][j][384:] for j in (2, 3, 5)}) == seeds[1]
-    x = rec.rebuild_exponent({j: pairs[4][j][:384] for j in (1, 2, 5)}, pubs[4])
+    assert rec.rebuild_seed({j: pairs[1][j][384:] for j in (2, 3, 5)}, FIVE) == seeds[1]
+    x = rec.rebuild_exponent({j: pairs[4][j][:384] for j in (1, 2, 5)}, pubs[4], FIVE)
     assert rec.secret_from_exponent(x, pubs[1]) == shared_secret(mask_keys[1], pubs[4])
 
 
@@ -384,23 +387,23 @@ def test_a_rebuilt_exponent_must_match_the_public_value(mask_keys, sent):
     shares = {j: sent[1][4][j][:384] for j in (1, 2, 5)}
     changed = (int.from_bytes(shares[1], "big") ^ 1).to_bytes(384, "big")
     with pytest.raises(ProtocolError, match="public value"):
-        rec.rebuild_exponent(shares | {1: changed}, dh_public_bytes(mask_keys[4]))
+        rec.rebuild_exponent(shares | {1: changed}, dh_public_bytes(mask_keys[4]), FIVE)
 
 
 def test_a_rebuilt_seed_must_be_below_2_to_the_256():
     """DS-22, at the limit and with exactly three shares."""
-    largest = split(2**256 - 1)
-    assert rec.rebuild_seed({i: largest[i] for i in (1, 2, 3)}) == b"\xff" * 32
-    over = split(2**256)
+    largest = split(2**256 - 1, FIVE)
+    assert rec.rebuild_seed({i: largest[i] for i in (1, 2, 3)}, FIVE) == b"\xff" * 32
+    over = split(2**256, FIVE)
     with pytest.raises(ProtocolError, match="range"):
-        rec.rebuild_seed({i: over[i] for i in (1, 2, 3)})
+        rec.rebuild_seed({i: over[i] for i in (1, 2, 3)}, FIVE)
 
 
 def test_a_seed_with_leading_zero_bytes_keeps_its_32_bytes():
     """Section 12b, step 7: fixed widths."""
     seed = bytes(3) + b"\x07" * 29
-    shares = split(int.from_bytes(seed, "big"))
-    assert rec.rebuild_seed({i: shares[i] for i in (1, 3, 5)}) == seed
+    shares = split(int.from_bytes(seed, "big"), FIVE)
+    assert rec.rebuild_seed({i: shares[i] for i in (1, 3, 5)}, FIVE) == seed
 
 
 def exponent_with_short_secret(peer_x):

@@ -21,6 +21,9 @@ from secagg.kex import (
     new_dh_key,
     shared_secret,
 )
+from secagg.cohort import Cohort
+
+FIVE = Cohort(5)  # the default number of clients
 
 ROUND = 0x0102030405060708  # eight different bytes, so a wrong byte order shows
 PSS = padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=32)
@@ -359,25 +362,25 @@ def test_the_key_list_hash_equals_a_direct_sha256(pubs):
     for client_id in (1, 2, 3, 4, 5):
         hasher.update(bytes([client_id]))
         hasher.update(pubs[client_id])
-    assert key_list_hash(ROUND, pubs) == hasher.digest()
+    assert key_list_hash(ROUND, pubs, FIVE) == hasher.digest()
 
 
 def test_the_key_list_hash_does_not_depend_on_dictionary_order(pubs):
     """Section 6, step 1: the order is always 1 to 5."""
     reordered = {i: pubs[i] for i in (5, 3, 1, 4, 2)}
-    assert key_list_hash(ROUND, reordered) == key_list_hash(ROUND, pubs)
+    assert key_list_hash(ROUND, reordered, FIVE) == key_list_hash(ROUND, pubs, FIVE)
 
 
 def test_the_key_list_hash_changes_with_the_round(pubs):
     """Section 6, step 1: r is part of T."""
-    assert key_list_hash(ROUND, pubs) != key_list_hash(ROUND + 1, pubs)
+    assert key_list_hash(ROUND, pubs, FIVE) != key_list_hash(ROUND + 1, pubs, FIVE)
 
 
 @pytest.mark.parametrize("client_id", [1, 2, 3, 4, 5])
 def test_the_key_list_hash_changes_with_every_public_value(pubs, client_id):
     """Section 6, step 1: every public value is part of T."""
     changed = {**pubs, client_id: number(2)}
-    assert key_list_hash(ROUND, changed) != key_list_hash(ROUND, pubs)
+    assert key_list_hash(ROUND, changed, FIVE) != key_list_hash(ROUND, pubs, FIVE)
 
 
 # --- argument limits
@@ -415,14 +418,14 @@ def test_key_list_hash_refuses_anything_but_five_full_public_values(pubs, fault)
     else:
         values[3] = values[3][1:]
     with pytest.raises(ValueError):
-        key_list_hash(ROUND, values)
+        key_list_hash(ROUND, values, FIVE)
 
 
-@pytest.mark.parametrize("round_no, client_id", [(-1, 3), (2**64, 3), (ROUND, 0), (ROUND, 6)])
+@pytest.mark.parametrize("round_no, client_id", [(-1, 3), (2**64, 3), (ROUND, 0), (ROUND, 8)])
 def test_an_advert_cannot_be_made_for_a_round_or_id_out_of_range(
     pubs, signing_keys, round_no, client_id
 ):
-    """Section 2 and DS-12: ids are 1 to 5 and a round number is 8 unsigned bytes."""
+    """Section 2 and DS-12: ids are 1 to 7 and a round number is 8 unsigned bytes."""
     with pytest.raises(ValueError):
         make_advert(round_no, client_id, new_dh_key(), signing_keys[3])
     with pytest.raises(ValueError):

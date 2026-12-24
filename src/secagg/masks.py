@@ -8,10 +8,10 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+from secagg.cohort import Cohort
 from secagg.kex import encode_id
 from secagg.params import (
     AES_KEY_BYTES,
-    CLIENT_IDS,
     CTR_INITIAL_BLOCK,
     D,
     DH_BYTES,
@@ -73,20 +73,22 @@ def mask_vector(key: bytes, length: int = D) -> np.ndarray:
     return np.frombuffer(keystream, dtype=">u4").astype(np.uint32)
 
 
-def apply_masks(q: np.ndarray, own_id: int, masks: dict[int, np.ndarray]) -> np.ndarray:
+def apply_masks(
+    q: np.ndarray, own_id: int, masks: dict[int, np.ndarray], cohort: Cohort
+) -> np.ndarray:
     """Return q plus the masks shared with larger ids minus those shared with smaller ids.
 
     One client of each pair adds the mask and the other subtracts it, so all masks cancel
-    in the sum of the five clients. uint32 arrays wrap around, which is exactly arithmetic
+    in the sum of all clients. uint32 arrays wrap around, which is exactly arithmetic
     modulo 2^32. The inputs are not modified.
     """
-    encode_id(own_id)  # raises ValueError if the id is not 1..5
+    cohort.check_id(own_id)
     if q.dtype != np.uint32 or q.ndim != 1:
         raise ValueError("the update must be a one-dimensional uint32 array")
     # Exactly one mask per other client. A missing mask would leave the update
     # less protected without any error, so it is refused here.
-    if set(masks) != set(CLIENT_IDS) - {own_id}:
-        raise ValueError("masks are needed for exactly the four other clients")
+    if set(masks) != set(cohort.ids) - {own_id}:
+        raise ValueError(f"masks are needed for exactly the {cohort.n - 1} other clients")
 
     masked = q.copy()
     for j, mask in masks.items():

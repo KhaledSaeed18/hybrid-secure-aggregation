@@ -193,7 +193,8 @@ def test_five_clients_at_the_bound_decode_exactly(value):
 @pytest.mark.parametrize("value", [16.0, -16.0])
 def test_seven_vectors_at_the_bound_still_decode_exactly(value):
     """Section 8: the bound is 5 * 2^28 < 2^31, and the limit is 7 clients."""
-    assert params.N_CLIENTS * 2**28 == 1_342_177_280 < 2**31
+    assert params.DEFAULT_CLIENTS * 2**28 == 1_342_177_280 < 2**31
+    assert params.MAX_CLIENTS * 2**28 == 1_879_048_192 < 2**31
     assert 7 * 2**28 < 2**31 <= 8 * 2**28
     total = add_mod([encode_update(full(value)) for _ in range(7)])
     assert np.array_equal(decode_sum(total), full(7 * value))

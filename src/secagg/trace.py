@@ -1,7 +1,8 @@
 """A view of the messages of one round, as a text table or as a picture.
 
 This is a tool for looking, not part of the protocol. It shows only the names, directions
-and sizes of messages, and never what is in them.
+and sizes of messages, and never what is in them. Like the web site it shows five clients
+(VIEW_COHORT); play_scenario_with runs a scenario for another number, for the tests.
 """
 
 from dataclasses import dataclass
@@ -12,17 +13,20 @@ from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 
 from secagg.attack import build_server
 from secagg.client import Client
+from secagg.cohort import Cohort
 from secagg.data import default_sample
 from secagg.evidence import verify_evidence
 from secagg.identity import Roster, generate_signing_keys
 from secagg.local import SERVER, RoundOutcome, client_name, run_round
 from secagg.model import init_weights
-from secagg.params import CLIENT_IDS, N_CLIENTS, ROUNDMSG_BYTES, SERVER_ID
+from secagg.params import DEFAULT_CLIENTS, SERVER_ID
+from secagg.roundmsg import roundmsg_bytes
 from secagg.scenarios import LEARNING_RATE, ROUND, SCENARIOS, Scenario
 from secagg.server import Server
 from secagg.wire import MsgType
 
-CLIENTS = "clients"  # the name for all five clients together
+CLIENTS = "clients"  # the name for all clients together
+VIEW_COHORT = Cohort(DEFAULT_CLIENTS)  # the views and the web site always show five clients
 
 # The picture. All sizes are in pixels.
 WIDTH = 800
@@ -43,14 +47,14 @@ LIFELINE_COLOUR = "#a9bdb1"
 
 @dataclass(frozen=True)
 class Step:
-    """One message, or five messages of one type between the server and all clients."""
+    """One message, or one message of one type between the server and each client."""
 
     sender: str
     receiver: str
     message: str             # the name of the message type
     size: int                # body length in bytes of one message
     count: int               # how many messages this step stands for, 1 or 5
-    # Server to all: were the five bodies identical? None if unknown.
+    # Server to all: were the bodies identical? None if unknown.
     same_bytes: bool | None
 
 
@@ -73,19 +77,27 @@ def traced_round(scenario: str, *, target_id=1, seed=0) -> tuple[RoundOutcome, l
 
 
 def play_scenario(scenario: str, *, target_id=1, seed=0) -> Playback:
-    """Run a demonstration scenario in this process, with keys made in memory."""
+    """Run a demonstration scenario in this process, with keys made in memory, five clients."""
+    return play_scenario_with(VIEW_COHORT, scenario, target_id=target_id, seed=seed)
+
+
+def play_scenario_with(cohort: Cohort, scenario: str, *, target_id=1, seed=0) -> Playback:
+    """Run a scenario in this process for another number of clients. Used by the tests.
+
+    The steps are grouped by the number of the cohort, but the pictures draw five clients.
+    """
     if scenario not in SCENARIOS:
         raise ValueError("unknown scenario")
-    if target_id not in CLIENT_IDS:
-        raise ValueError("target id must be 1 to 5")
+    cohort.check_id(target_id)
     settings = SCENARIOS[scenario]
-    server, clients, roster, server_key = _make_parties(settings, target_id, seed)
+    settings.check_cohort(cohort)
+    server, clients, roster, server_key = _make_parties(settings, cohort, target_id, seed)
     bodies = []
     round_messages = {}
 
     def record(client_id, msg_type, body):
         """Note the body, because the transcript has only its length. Do not change it."""
-        bodies.append(_comparable(msg_type, body))
+        bodies.append(_comparable(msg_type, body, cohort))
         if msg_type == MsgType.ROUND_MSG:
             round_messages[client_id] = bodies[-1]
         return body
@@ -101,8 +113,8 @@ def play_scenario(scenario: str, *, target_id=1, seed=0) -> Playback:
         updates.append({i: c.encoded_update for i, c in clients.items()
                         if c.encoded_update is not None})
     evidence = _count_evidence(clients, server_key, roster) if settings.signed else None
-    return Playback(outcome, group_steps(outcome.transcript, bodies), sums, updates,
-                    round_messages, evidence)
+    steps = group_steps(outcome.transcript, bodies, cohort=cohort)
+    return Playback(outcome, steps, sums, updates, round_messages, evidence)
 
 
 def _count_evidence(clients, server_key, roster) -> int:
@@ -112,13 +124,14 @@ def _count_evidence(clients, server_key, roster) -> int:
 
 
 def _make_parties(
-    settings: Scenario, target_id: int, seed: int
+    settings: Scenario, cohort: Cohort, target_id: int, seed: int
 ) -> tuple[Server, dict[int, Client], Roster, RSAPublicKey | None]:
-    """Build the server and the five clients of a scenario, with their public keys.
+    """Build the server and the clients of a scenario, with their public keys.
 
     Their keys are new and exist only in memory, so no key file and no password is needed.
     """
-    keys = generate_signing_keys((*CLIENT_IDS, SERVER_ID) if settings.signed else CLIENT_IDS)
+    ids = cohort.ids
+    keys = generate_signing_keys((*ids, SERVER_ID) if settings.signed else ids)
     signing_key = keys.pop(SERVER_ID, None)
     roster = Roster({client_id: key.public_key() for client_id, key in keys.items()})
     server_key = signing_key.public_key() if settings.signed else None
@@ -128,6 +141,7 @@ def _make_parties(
         attack=settings.attack,
         target_id=target_id,
         recovery=settings.recovery,
+        cohort=cohort,
         expect_fingerprints=settings.defence_b,
         expect_defence_a=settings.defence_a,
         signing_key=signing_key,
@@ -143,24 +157,24 @@ def _make_parties(
             server_key=server_key,
             recovery=settings.recovery,
         )
-        for client_id in CLIENT_IDS
+        for client_id in ids
     }
     return server, clients, roster, server_key
 
 
-def _comparable(msg_type: MsgType, body: bytes) -> bytes | None:
+def _comparable(msg_type: MsgType, body: bytes, cohort: Cohort) -> bytes | None:
     """Return the part of a message that should be the same for every client, or None."""
     if msg_type == MsgType.ROUND_MSG:
         # Without the server's signature, if there is one. It differs for every client even
         # when the server is honest, because every RSA-PSS signature has a random salt.
-        return body[:ROUNDMSG_BYTES]
+        return body[: roundmsg_bytes(cohort)]
     if msg_type == MsgType.SHARE_LIST:
         return None  # differs by design: each client gets its own shares
     return body
 
 
-def group_steps(transcript, bodies=None) -> list[Step]:
-    """Turn a transcript into steps, with five messages of one type as one step.
+def group_steps(transcript, bodies=None, *, cohort: Cohort = VIEW_COHORT) -> list[Step]:
+    """Turn a transcript into steps: one message of one type to or from each client is a step.
 
     bodies, if given, holds the body of every server-to-client message, in the same order.
     """
@@ -177,16 +191,16 @@ def group_steps(transcript, bodies=None) -> list[Step]:
         for entry in run:
             waiting.append((entry, next(bodies) if from_server and bodies is not None else None))
         while waiting:
-            members = _same_kind(waiting, from_server)
-            steps.append(_make_step([waiting[i] for i in members], from_server))
+            members = _same_kind(waiting, from_server, cohort)
+            steps.append(_make_step([waiting[i] for i in members], from_server, cohort))
             waiting = [item for i, item in enumerate(waiting) if i not in members]
     return steps
 
 
-def _same_kind(waiting, from_server: bool) -> list[int]:
+def _same_kind(waiting, from_server: bool, cohort: Cohort) -> list[int]:
     """Return the positions of the messages that form one step with the first message.
 
-    These are five, one for each client, or else only the first message itself.
+    These are one for each client, or else only the first message itself.
     """
     _, _, first_type, first_size = waiting[0][0]
     position_of = {}  # client name -> position of its first matching message
@@ -194,14 +208,14 @@ def _same_kind(waiting, from_server: bool) -> list[int]:
         # A step shows one size, so messages of different sizes stay apart.
         if (msg_type, size) == (first_type, first_size):
             position_of.setdefault(receiver if from_server else sender, i)
-    return list(position_of.values()) if len(position_of) == N_CLIENTS else [0]
+    return list(position_of.values()) if len(position_of) == cohort.n else [0]
 
 
-def _make_step(members, from_server: bool) -> Step:
-    """Build the step for one message or for a group of five."""
+def _make_step(members, from_server: bool, cohort: Cohort) -> Step:
+    """Build the step for one message or for a group of one message per client."""
     (sender, receiver, msg_type, size), _ = members[0]
     same_bytes = None
-    if len(members) == N_CLIENTS:
+    if len(members) == cohort.n:
         if from_server:
             receiver = CLIENTS
             bodies = [body for _, body in members]
@@ -228,7 +242,7 @@ def format_steps(steps) -> str:
 def steps_to_svg(steps, title: str) -> str:
     """Return the steps as a complete SVG picture, from top to bottom."""
     x_of = {SERVER: SERVER_X}
-    for client_id in CLIENT_IDS:
+    for client_id in VIEW_COHORT.ids:
         x_of[client_name(client_id)] = SERVER_X + client_id * LIFELINE_GAP
     height = FIRST_ROW_Y + ROW_HEIGHT * len(steps)
 
@@ -267,7 +281,7 @@ def _draw_step(row: int, step: Step, x_of: dict[str, int]) -> list[str]:
         _text(LABEL_X, y - 2, f"{row + 1}. {step.message}", size=14, bold=True, colour=colour),
         _text(LABEL_X, y + 14, details, size=12, colour=colour),
     ]
-    all_clients = [client_name(client_id) for client_id in CLIENT_IDS]
+    all_clients = [client_name(client_id) for client_id in VIEW_COHORT.ids]
     senders = all_clients if step.sender == CLIENTS else [step.sender]
     receivers = all_clients if step.receiver == CLIENTS else [step.receiver]
     for sender in senders:

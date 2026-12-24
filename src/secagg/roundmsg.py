@@ -6,27 +6,40 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from secagg.cohort import Cohort
 from secagg.errors import ProtocolError
 from secagg.params import (
     ACTIVATION_RELU,
     BATCH_SIZE,
-    CLIENT_IDS,
+    D,
     LOSS_SOFTMAX_CROSS_ENTROPY,
     MAX_LOCAL_STEPS,
-    N_CLIENTS,
     N_HIDDEN,
     N_IN,
     N_OUT,
-    ROUNDMSG_BYTES,
-    ROUNDMSG_HEADER_BYTES,
     ROUNDMSG_MAGIC,
     WEIGHT_LIMIT,
 )
 
-# magic, round, client count, ids, inputs, hidden, outputs, activation, loss,
-# learning rate, local steps, batch size. ">" means big-endian with no padding.
-HEADER = struct.Struct(f">{len(ROUNDMSG_MAGIC)}sQB{N_CLIENTS}sIIIBBdII")
-assert HEADER.size == ROUNDMSG_HEADER_BYTES
+
+def header(cohort: Cohort) -> struct.Struct:
+    """Return the layout of the header for this number of clients.
+
+    magic, round, client count, ids, inputs, hidden, outputs, activation, loss, learning rate,
+    local steps, batch size. ">" means big-endian with no padding. The ids take one byte each,
+    so the header has 51 + n bytes: 56 for five clients, as before.
+    """
+    return struct.Struct(f">{len(ROUNDMSG_MAGIC)}sQB{cohort.n}sIIIBBdII")
+
+
+def header_bytes(cohort: Cohort) -> int:
+    """Return the length of the header: 51 + n."""
+    return header(cohort).size
+
+
+def roundmsg_bytes(cohort: Cohort) -> int:
+    """Return the length of a whole round message: 51 + n + 8 D (203,656 for five)."""
+    return header_bytes(cohort) + 8 * D
 
 # W1, b1, W2, b2 in the order they appear in the message.
 SHAPES = ((N_HIDDEN, N_IN), (N_HIDDEN,), (N_OUT, N_HIDDEN), (N_OUT,))
@@ -49,7 +62,7 @@ class RoundMessage:
     local_steps: int  # no default, so that nobody can forget to pass it on
 
 
-def encode(msg: RoundMessage) -> bytes:
+def encode(msg: RoundMessage, cohort: Cohort) -> bytes:
     """Build the fixed byte layout of section 5 from a RoundMessage.
 
     Only the server side builds messages. It does not check the learning rate, the
@@ -63,11 +76,11 @@ def encode(msg: RoundMessage) -> bytes:
     for array, shape in zip(weights, SHAPES):
         if array.dtype != np.float64 or array.shape != shape:
             raise ValueError("weights must be float64 arrays of the model shapes")
-    header = HEADER.pack(
+    packed = header(cohort).pack(
         ROUNDMSG_MAGIC,
         msg.round_no,
-        N_CLIENTS,
-        bytes(CLIENT_IDS),
+        cohort.n,
+        bytes(cohort.ids),
         N_IN,
         N_HIDDEN,
         N_OUT,
@@ -78,24 +91,25 @@ def encode(msg: RoundMessage) -> bytes:
         BATCH_SIZE,
     )
     # tobytes() writes row by row, which is the order the layout requires.
-    return header + b"".join(array.astype(">f8").tobytes() for array in weights)
+    return packed + b"".join(array.astype(">f8").tobytes() for array in weights)
 
 
-def parse(data: bytes, expected_round: int) -> RoundMessage:
+def parse(data: bytes, expected_round: int, cohort: Cohort) -> RoundMessage:
     """Check a received round message rule by rule and return its contents.
 
-    Any broken rule raises ProtocolError, so nothing is partly accepted.
+    `cohort` is the client's own, from its roster (DS-28). Any broken rule raises
+    ProtocolError, so nothing is partly accepted.
     """
-    # The length is fixed, so there can be no trailing or missing bytes.
-    if len(data) != ROUNDMSG_BYTES:
+    # The length is fixed for the number, so there can be no trailing or missing bytes.
+    if len(data) != roundmsg_bytes(cohort):
         raise ProtocolError("round message has the wrong length")
     (magic, round_no, count, ids, n_in, n_hidden, n_out, activation, loss,
-     learning_rate, local_steps, batch_size) = HEADER.unpack_from(data)
+     learning_rate, local_steps, batch_size) = header(cohort).unpack_from(data)
     if magic != ROUNDMSG_MAGIC:
         raise ProtocolError("wrong magic")
     if round_no != expected_round:
         raise ProtocolError("wrong round number")
-    if count != N_CLIENTS or ids != bytes(CLIENT_IDS):
+    if count != cohort.n or ids != bytes(cohort.ids):
         raise ProtocolError("wrong participant list")  # DS-5
     if (n_in, n_hidden, n_out) != (N_IN, N_HIDDEN, N_OUT):
         raise ProtocolError("wrong model structure")
@@ -111,7 +125,7 @@ def parse(data: bytes, expected_round: int) -> RoundMessage:
         raise ProtocolError("wrong batch size")
 
     weights = []
-    offset = ROUNDMSG_HEADER_BYTES
+    offset = header_bytes(cohort)
     for shape in SHAPES:
         size = int(np.prod(shape))
         # astype makes a native float64 copy that does not share memory with data.

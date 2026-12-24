@@ -15,7 +15,7 @@ import numpy as np
 from secagg.encoding import decode_sum
 from secagg.local import run_round
 from secagg.model import compute_update, flatten, forward, loss, unflatten
-from secagg.params import DEFAULT_LOCAL_STEPS, MAX_LOCAL_STEPS, N_CLIENTS, SCALE
+from secagg.params import DEFAULT_LOCAL_STEPS, MAX_LOCAL_STEPS, SCALE
 
 # Largest difference per weight after one round, if nothing was clipped (section 8): a client
 # rounds a value by at most half a step of 1 / SCALE, and an average of errors is no larger.
@@ -114,14 +114,14 @@ def check_rounds(
     return RoundCheck(largest_error, largest_update)
 
 
-def weights_from_sums(weights, raw_sums, counts=None) -> list[tuple]:
+def weights_from_sums(weights, raw_sums, counts) -> list[tuple]:
     """Return the weights after each sum, computed the way the server does it.
 
-    counts gives the number of updates in each sum. It is needed only if clients were missing
-    (section 12b); without it every sum has five.
+    counts gives the number of updates in each sum: the number of clients, or fewer if some
+    were missing (section 12b). It has no default, so that nobody can get five by accident.
     """
     raw_sums = list(raw_sums)
-    counts = [N_CLIENTS] * len(raw_sums) if counts is None else list(counts)
+    counts = list(counts)
     if len(counts) != len(raw_sums):
         raise ValueError("there must be one count for each sum")
     models = []
@@ -133,7 +133,13 @@ def weights_from_sums(weights, raw_sums, counts=None) -> list[tuple]:
 
 
 def history_from_sums(weights, raw_sums, samples, counts=None) -> TrainingHistory:
-    """Rebuild the history of a protected run from its starting weights and its sums."""
+    """Rebuild the history of a protected run from its starting weights and its sums.
+
+    counts None means one update from the owner of every sample in each sum.
+    """
+    raw_sums = list(raw_sums)
+    if counts is None:
+        counts = [len(samples)] * len(raw_sums)
     return _history([weights, *weights_from_sums(weights, raw_sums, counts)], samples)
 
 

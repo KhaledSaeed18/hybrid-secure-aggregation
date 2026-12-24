@@ -1,6 +1,6 @@
-"""One server and five clients as real processes: starting, watching and stopping them.
+"""One server and its clients as real processes: starting, watching and stopping them.
 
-run_processes returns when all six have ended by themselves. On every other way out, a
+run_processes returns when all of them have ended by themselves. On every other way out, a
 signal included, it stops the ones that still run.
 """
 
@@ -16,7 +16,6 @@ import time
 
 from secagg.errors import DemoError
 from secagg.handover import LISTENING_LINE
-from secagg.params import CLIENT_IDS
 
 SCRIPTS = pathlib.Path(__file__).resolve().parents[2] / "scripts"
 SERVER = "server"
@@ -31,10 +30,11 @@ def run_processes(
     server_arguments, client_options, home, passwords, python, deadline, echo,
     *, server_password=None,
 ) -> list[str]:
-    """Run one server and five clients to their end. Return the lines the server printed.
+    """Run one server and its clients to their end. Return the lines the server printed.
 
     server_password is given only if the server signs, because only then does it read one.
-    client_options maps a client id to its command-line options, if it has any.
+    client_options maps the id of every client to its further command-line options: one
+    client process is started for each key.
     No process is left when this function ends, also when it ends with an exception.
     """
     processes = {}  # name -> process
@@ -59,10 +59,10 @@ def run_processes(
 
 
 def _start_clients(processes, python, port, home, passwords, client_options) -> None:
-    """Start the five clients and give each one its own password."""
-    for client_id in CLIENT_IDS:
+    """Start the clients and give each one its own password."""
+    for client_id in sorted(client_options):
         arguments = ["--id", str(client_id), "--port", port, "--home", str(home),
-                     *client_options.get(client_id, [])]
+                     *client_options[client_id]]
         process = _start(processes, f"client {client_id}", python, "run_client.py", arguments)
         _send_password(process, passwords[client_id])
 

@@ -1,10 +1,10 @@
 """What a scenario has shown: the comparison of the numbers and the expected results.
 
-The demonstration with six processes and the web page both use it, so they cannot judge the
+The demonstration with real processes and the web page both use it, so they cannot judge the
 same round differently (design specification, section 11).
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -15,9 +15,9 @@ from secagg.attack import (
     reconstruct_input,
     recover_target_update,
 )
+from secagg.cohort import Cohort
 from secagg.data import default_sample
 from secagg.encoding import add_mod
-from secagg.params import CLIENT_IDS, N_CLIENTS, THRESHOLD
 from secagg.scenarios import LEARNING_RATE, SCENARIOS
 
 # The rebuilt pixels differ from the real ones only by the rounding of the fixed-point
@@ -38,9 +38,13 @@ class ScenarioResult:
     reconstructed: np.ndarray | None = None  # the rebuilt 784 values, when available
     evidence_records: int | None = None  # valid records written; None if not signed
     survivors: tuple[int, ...] | None = None  # updates in the sum; None without recovery or sum
+    # Required: the expected numbers depend on it, and a forgotten value must not mean five.
+    cohort: Cohort = field(kw_only=True)
 
 
-def compare(name: str, target_id: int, uploads: int, survivors, sums, updates) -> ScenarioResult:
+def compare(
+    name: str, target_id: int, uploads: int, survivors, sums, updates, cohort: Cohort
+) -> ScenarioResult:
     """Compare the server's sum with the updates the clients really used.
 
     sums holds the raw sum of every round, or None for an aborted one. updates holds, for
@@ -50,12 +54,14 @@ def compare(name: str, target_id: int, uploads: int, survivors, sums, updates) -
     The comparisons are exact integer equalities, with no tolerance (section 8).
     """
     scenario = SCENARIOS[name]
-    result = ScenarioResult(name, completed=False, uploads=uploads, survivors=survivors)
+    result = ScenarioResult(
+        name, completed=False, uploads=uploads, survivors=survivors, cohort=cohort
+    )
     raw_sum = sums[-1]
     if raw_sum is None:
         return result  # the round was aborted
     result.completed = True
-    counted = [updates[-1][client_id] for client_id in survivors or CLIENT_IDS]
+    counted = [updates[-1][client_id] for client_id in survivors or cohort.ids]
     result.sum_equals_true_sum = np.array_equal(raw_sum, add_mod(counted))
 
     found = found_by_attack(scenario.attack, sums)
@@ -95,18 +101,19 @@ def as_expected(result: ScenarioResult, target_id: int = 1) -> bool:
     The target matters only for recovery-difference, where it is the client left out.
     """
     scenario = SCENARIOS[result.scenario]
+    cohort = result.cohort
     if scenario.signed:
         # Section 12a: every client can prove the attack, and an honest server leaves nothing.
-        expected_records = 0 if scenario.attack is None else N_CLIENTS
+        expected_records = 0 if scenario.attack is None else cohort.n
         if result.evidence_records != expected_records:
             return False
     if scenario.recovery and result.completed:
-        if result.survivors != scenario.expected_survivors(target_id):
+        if result.survivors != scenario.expected_survivors(cohort, target_id):
             return False
     if scenario.attack == DIFFERENCE:
         # The limit that section 12b states: this is expected to work.
         return (
-            result.uploads == N_CLIENTS - 1
+            result.uploads == cohort.n - 1
             and result.sum_equals_true_sum is True
             and result.sum_equals_target_update is True
             and result.reconstruction_error <= MAX_RECONSTRUCTION_ERROR
@@ -114,8 +121,8 @@ def as_expected(result: ScenarioResult, target_id: int = 1) -> bool:
     if scenario.attack is not None and scenario.defence_b:
         # The fingerprints differ, so every client stops before it uploads.
         return not result.completed and result.uploads == 0
-    expected_uploads = len(scenario.expected_survivors(target_id))
-    if expected_uploads < THRESHOLD:
+    expected_uploads = len(scenario.expected_survivors(cohort, target_id))
+    if expected_uploads < cohort.threshold:
         # The server may give up before the last upload arrives, so their number can vary.
         return not result.completed and result.uploads <= expected_uploads
     if not result.completed or result.uploads != expected_uploads:

@@ -1,8 +1,9 @@
 """Shamir secret sharing over the integers modulo q (specification, section 12b).
 
-A secret is the constant term of a random polynomial of degree 2. Three points fix such a
-polynomial, so any three shares give the secret. With two shares every secret is still
-possible, and all are equally likely.
+A secret is the constant term of a random polynomial of degree t - 1, with t the threshold of
+the cohort (DS-29: 3 for three to five clients, 4 for six or seven). t points fix such a
+polynomial, so any t shares give the secret. With t - 1 shares every secret is still possible,
+and all are equally likely.
 
 q = (p - 1) / 2 is prime, so every number except 0 has an inverse modulo q, which the
 interpolation needs. It is also the order of the generator, so a DH exponent may be reduced
@@ -11,19 +12,20 @@ modulo q before it is shared: 2^(x mod q) = 2^x modulo p.
 
 import secrets
 
+from secagg.cohort import Cohort
 from secagg.errors import ProtocolError
 from secagg.group15 import Q
-from secagg.params import CLIENT_IDS, SHARE_BYTES, THRESHOLD
+from secagg.params import SHARE_BYTES
 
 
-def split(secret: int) -> dict[int, bytes]:
+def split(secret: int, cohort: Cohort) -> dict[int, bytes]:
     """Return one share of 384 bytes for each client: the value of the polynomial at its id."""
     if not 0 <= secret < Q:
         raise ValueError("the secret must be a number from 0 to q - 1")
     # Uniform below q, zero included. Any smaller range would tell something about the secret.
-    coefficients = [secret] + [secrets.randbelow(Q) for _ in range(THRESHOLD - 1)]
+    coefficients = [secret] + [secrets.randbelow(Q) for _ in range(cohort.threshold - 1)]
     shares = {}
-    for x in CLIENT_IDS:  # never 0: the value at 0 is the secret itself
+    for x in cohort.ids:  # never 0: the value at 0 is the secret itself
         value = sum(c * x**power for power, c in enumerate(coefficients)) % Q
         shares[x] = value.to_bytes(SHARE_BYTES, "big")
     return shares
@@ -39,17 +41,18 @@ def check_share(share: bytes) -> int:
     return value
 
 
-def combine(shares: dict[int, bytes]) -> int:
-    """Rebuild the secret from at least three shares, given by client id.
+def combine(shares: dict[int, bytes], cohort: Cohort) -> int:
+    """Rebuild the secret from at least t shares, given by client id.
 
-    DS-22: three shares fix the polynomial, and every further share must lie on it. With
-    exactly three there is nothing to compare, so the caller must check the secret itself.
+    DS-22: t shares fix the polynomial, and every further share must lie on it. With
+    exactly t there is nothing to compare, so the caller must check the secret itself.
     ValueError: too few shares or a wrong id. ProtocolError: a share that cannot be right.
     """
-    if len(shares) < THRESHOLD or not set(shares) <= set(CLIENT_IDS):
-        raise ValueError(f"at least {THRESHOLD} shares of clients 1 to 5 are needed")
+    threshold = cohort.threshold
+    if len(shares) < threshold or not all(map(cohort.has, shares)):
+        raise ValueError(f"at least {threshold} shares of clients 1 to {cohort.n} are needed")
     points = [(x, check_share(shares[x])) for x in sorted(shares)]
-    base, further = points[:THRESHOLD], points[THRESHOLD:]
+    base, further = points[:threshold], points[threshold:]
     for x, y in further:
         if _value_at(base, x) != y:
             raise ProtocolError("the shares do not belong to one secret")

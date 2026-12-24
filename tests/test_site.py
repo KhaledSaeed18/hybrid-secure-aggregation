@@ -9,7 +9,10 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from secagg import site
-from secagg.params import CLIENT_IDS, D
+from secagg.params import D
+from secagg.trace import VIEW_COHORT
+
+CLIENT_IDS = VIEW_COHORT.ids  # the site always shows five clients
 from secagg.replay import catalogue
 from secagg.scenarios import SCENARIOS
 from secagg.site import FILES, INDEX, LICENCES, PAGE_DIRECTORY, ROUNDS, index, record_site

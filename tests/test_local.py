@@ -65,9 +65,9 @@ def honest(signing_keys, roster):
     return server, clients, outcome, seen_by_tamper
 
 
-@pytest.mark.parametrize("ids", [(1, 2, 3, 4), (1, 2, 3, 4, 5, 6)])
-def test_a_round_needs_exactly_the_clients_1_to_5(signing_keys, roster, ids):
-    """local.py: clients holds exactly ids 1..5."""
+@pytest.mark.parametrize("ids", [(1, 2, 3, 4, 5, 6), (0, 1, 2)])
+def test_a_round_takes_only_ids_of_the_servers_clients(signing_keys, roster, ids):
+    """local.py: clients holds ids of the server's cohort, or some of them."""
     server, clients = make_parties(signing_keys, roster)
     wrong = {i: clients.get(i, clients[1]) for i in ids}
     with pytest.raises(ValueError):

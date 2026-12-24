@@ -10,7 +10,6 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from secagg.client import ClientState
-from secagg.params import CLIENT_IDS
 from secagg.server import ServerState
 from secagg.wire import MsgType
 
@@ -48,12 +47,17 @@ def run_round(
     send its first message of that type: neither this message nor a later one is sent, and
     nothing reaches it any more. With connections_close the server learns of it at once, as
     from a closed connection. Without, only its time limit can end the waiting.
+
+    clients holds the ids of the server's cohort, or some of them: an id that is missing stands
+    for a client that is gone from the start, and messages to it are dropped. The rosters of
+    the clients may name another number than the server; that is how a disagreement is played.
     """
     dropouts = dropouts or {}
-    if not set(dropouts) <= set(CLIENT_IDS):
-        raise ValueError("only the clients 1..5 can drop out")
-    if set(clients) != set(CLIENT_IDS):
-        raise ValueError("clients must hold exactly the ids 1..5")
+    ids = set(server.cohort.ids)
+    if not set(dropouts) <= ids:
+        raise ValueError(f"only the clients 1 to {server.cohort.n} can drop out")
+    if not set(clients) <= ids:
+        raise ValueError(f"clients must hold ids of the server's {server.cohort.n} clients")
     return _LocalRound(server, clients, tamper, dropouts, connections_close).run(round_no)
 
 
@@ -127,7 +131,7 @@ class _LocalRound:
                 self._queue_from_server(self.server.handle(client_id, msg_type, body))
 
     def _deliver_to_client(self, client_id, msg_type, body) -> None:
-        if client_id in self.dropped:
+        if client_id in self.dropped or client_id not in self.clients:
             return
         if self.tamper is not None:
             body = self.tamper(client_id, msg_type, body)

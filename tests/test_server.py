@@ -17,6 +17,9 @@ from secagg.model import flatten, init_weights
 from secagg.roundmsg import RoundMessage, encode, parse
 from secagg.server import Server, ServerState
 from secagg.wire import MsgType, vector_to_bytes
+from secagg.cohort import Cohort
+
+FIVE = Cohort(5)  # the default number of clients
 
 D = 25_450
 IDS = (1, 2, 3, 4, 5)
@@ -152,7 +155,7 @@ def test_the_honest_round_message_is_the_same_for_all_clients():
     """server.py: the honest server returns the same bytes for everyone."""
     server = make_server()
     server.start_round(ROUND)
-    expected = encode(RoundMessage(ROUND, LEARNING_RATE, *init_weights(1), local_steps=1))
+    expected = encode(RoundMessage(ROUND, LEARNING_RATE, *init_weights(1), local_steps=1), FIVE)
     for client_id in IDS:
         assert server.round_message_for(client_id) == expected
 
@@ -161,7 +164,7 @@ def test_the_honest_round_message_parses_with_the_values_of_the_server():
     """Design section 5: the round message holds the round, learning rate and weights."""
     server = make_server()
     server.start_round(ROUND)
-    message = parse(server.round_message_for(1), ROUND)
+    message = parse(server.round_message_for(1), ROUND, FIVE)
     assert message.learning_rate == LEARNING_RATE
     parsed = flatten(message.W1, message.b1, message.W2, message.b2)
     assert np.array_equal(parsed, flatten(*init_weights(1)))
@@ -455,7 +458,7 @@ def round_messages(server):
 
 def signed_by_server(body, public_key):
     """Whether the last 384 bytes sign the rest of a ROUND_MSG body for this key list."""
-    t = key_list_hash(ROUND, {c: advert(c)[9:393] for c in IDS})
+    t = key_list_hash(ROUND, {c: advert(c)[9:393] for c in IDS}, FIVE)
     h = hashlib.sha256(body[:-384]).digest()
     return verify_model(ROUND, t, h, body[-384:], public_key)
 

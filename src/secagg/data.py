@@ -6,7 +6,7 @@ every run uses exactly the same inputs.
 
 import numpy as np
 
-from secagg.params import CLIENT_IDS
+from secagg.params import MAX_CLIENTS
 
 IMAGE_SIDE = 28  # 28 x 28 = 784, the number of model inputs
 CELL_SIDE = 4    # one font cell becomes a 4 x 4 block of pixels
@@ -112,6 +112,6 @@ def default_sample(client_id: int) -> tuple[np.ndarray, int]:
 
     Different digits make it visible whose input an attack has recovered.
     """
-    if client_id not in CLIENT_IDS:
-        raise ValueError("client id must be 1..5")
+    if type(client_id) is not int or not 1 <= client_id <= MAX_CLIENTS:
+        raise ValueError(f"client id must be 1 to {MAX_CLIENTS}")
     return digit_image(client_id), client_id
