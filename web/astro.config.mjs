@@ -1,6 +1,10 @@
 import { defineConfig } from "astro/config";
+import { unified } from "@astrojs/markdown-remark";
 import starlight from "@astrojs/starlight";
+import rehypeKatex from "rehype-katex";
+import remarkMath from "remark-math";
 import { docsPolicy } from "./scripts/docs-policy.mjs";
+import { sidebar } from "./src/sidebar.mjs";
 import { ADDRESS, REPOSITORY } from "./src/site.mjs";
 
 export default defineConfig({
@@ -10,6 +14,13 @@ export default defineConfig({
   // Keep the spaces of the pages exactly as they are written.
   compressHTML: false,
   prefetch: false,
+  // Formulas are written as $...$ and become HTML and MathML during the build.
+  markdown: {
+    processor: unified({
+      remarkPlugins: [remarkMath],
+      rehypePlugins: [[rehypeKatex, { strict: "error", throwOnError: true }]],
+    }),
+  },
   vite: {
     // No script inside a page: the content security policy would block it.
     build: { assetsInlineLimit: 0 },
@@ -26,20 +37,9 @@ export default defineConfig({
         replacesTitle: true,
       },
       favicon: "/favicon.svg",
-      customCss: ["./src/styles/docs.css"],
+      customCss: ["katex/dist/katex.min.css", "./src/styles/docs.css"],
       social: [{ icon: "github", label: "Source code on GitHub", href: REPOSITORY }],
-      sidebar: [
-        { label: "Overview", slug: "docs" },
-        { label: "Simulation", link: "/simulation.html" },
-        {
-          label: "Reference",
-          items: [
-            { label: "Protocol design", slug: "docs/reference/design-spec" },
-            { label: "Security properties", slug: "docs/reference/security" },
-            { label: "Module interfaces", slug: "docs/reference/interfaces" },
-          ],
-        },
-      ],
+      sidebar,
     }),
     docsPolicy(),
   ],

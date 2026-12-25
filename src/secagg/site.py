@@ -28,6 +28,8 @@ _TYPES = {
     ".jpg": "image/jpeg",
     ".webp": "image/webp",
     ".woff2": "font/woff2",
+    ".woff": "font/woff",
+    ".ttf": "font/ttf",
     ".wasm": "application/wasm",
 }
 

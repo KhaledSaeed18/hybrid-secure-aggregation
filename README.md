@@ -3,7 +3,7 @@
 # Hybrid Secure Aggregation for Federated Learning with a Guard Against Model Inconsistency
 
 [![Web site](https://img.shields.io/website?url=https%3A%2F%2Fsecagg.khaledsaeed.tech&label=web%20site&up_message=online&down_message=offline&style=flat-square&labelColor=041E13&up_color=2F7550)](https://secagg.khaledsaeed.tech/)
-[![Tests: 3,767](https://img.shields.io/badge/tests-3%2C767-2F7550?style=flat-square&labelColor=041E13)](#run-the-tests)
+[![Tests: 3,769](https://img.shields.io/badge/tests-3%2C769-2F7550?style=flat-square&labelColor=041E13)](#run-the-tests)
 [![Python 3.15](https://img.shields.io/badge/python-3.15-2F7550?style=flat-square&labelColor=041E13&logo=python&logoColor=9FDDB8)](#install)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-2F7550?style=flat-square&labelColor=041E13)](LICENSE)
 [![Paper: arXiv 2111.07380](https://img.shields.io/badge/paper-arXiv%3A2111.07380-2F7550?style=flat-square&labelColor=041E13)](https://arxiv.org/abs/2111.07380)
@@ -31,6 +31,8 @@ It is a hybrid cryptographic application:
 | Symmetric | AES-256-GCM | With dropout recovery: encrypts the secret shares on their way |
 | Hash | SHA-256, HKDF | Fingerprint of the round message; derivation of the AES keys |
 | Secret sharing | Shamir, 3 of 5 (t of n in general) | With dropout recovery: any t clients can help to remove the masks of a missing one |
+
+**The [documentation](https://secagg.khaledsaeed.tech/docs.html)** explains all of this from the beginning: federated learning, the mathematics and every algorithm with small numbers, the protocol message by message, the attacks, the defences, the tests and the limits. It needs no knowledge of cryptography or machine learning.
 
 The full design, with every byte layout and the reason for each parameter, is in [docs/design-spec.md](docs/design-spec.md). The security argument (what is protected, under which assumptions, and what is not) is in [docs/security.md](docs/security.md).
 
@@ -109,7 +111,7 @@ Add `--attack suppression --target 1` to the server for an attacked round, and `
 
 ## The web site and its simulation
 
-**[secagg.khaledsaeed.tech](https://secagg.khaledsaeed.tech/)** explains the project, has a simulation of all 19 scenarios, and holds the documentation. The simulation shows recordings of real rounds, made with the code of this repository. The same site runs on your own computer, where every round is new. Build its pages once, with [Node.js](https://nodejs.org) 22.23.4 or later:
+**[secagg.khaledsaeed.tech](https://secagg.khaledsaeed.tech/)** explains the project, has a simulation of all 19 scenarios, and holds the [documentation](https://secagg.khaledsaeed.tech/docs.html). The simulation shows recordings of real rounds, made with the code of this repository. The same site runs on your own computer, where every round is new. Build its pages once, with [Node.js](https://nodejs.org) 22.23.4 or later:
 
 ```bash
 npm --prefix web ci
@@ -131,9 +133,9 @@ The simulation shows any scenario step by step, with one training step per clien
 
 The arrow keys move one step, the space bar plays and pauses, and End jumps to the result. Pointing at a client shows its four masks, and pressing it (Enter, a click or a tap) keeps them in front. `scripts/build_site.py DIRECTORY` records all rounds and writes the site with the built pages as plain files. A workflow does this for every push and publishes the result.
 
-The pages are an [Astro](https://astro.build) project in `web/`, and the documentation uses its theme [Starlight](https://starlight.astro.build). The reference pages are made from the files in `docs/` at every build.
+The pages are an [Astro](https://astro.build) project in `web/`, and the documentation uses its theme [Starlight](https://starlight.astro.build). Its pages are Markdown files in `web/src/content/docs/docs/`. The reference pages are made from the files in `docs/` at every build.
 
-The icons are from [Lucide](https://lucide.dev) (ISC licence) and the GitHub mark is from [Octicons](https://github.com/primer/octicons) (MIT); both texts are in `web/public/icons-license.txt`. The typeface is [Familjen Grotesk](https://github.com/Familjen-Sthlm/Familjen-Grotesk) (SIL Open Font License, `web/public/familjen-grotesk-license.txt`).
+The icons are from [Lucide](https://lucide.dev) (ISC licence) and the GitHub mark is from [Octicons](https://github.com/primer/octicons) (MIT); both texts are in `web/public/icons-license.txt`. The typeface is [Familjen Grotesk](https://github.com/Familjen-Sthlm/Familjen-Grotesk) (SIL Open Font License, `web/public/familjen-grotesk-license.txt`). The formulas are drawn with [KaTeX](https://katex.org) (MIT, its fonts under the SIL Open Font License, `web/public/katex-license.txt`).
 
 ## Evidence against the server
 
@@ -230,7 +232,7 @@ Eight clients could reach a sum of exactly 2^31, which would decode wrongly. Wit
 
 ```
 src/secagg/    the protocol code
-tests/         3,767 tests, about one file per module, plus fuzz, hostile-peer and property suites
+tests/         3,769 tests, about one file per module, plus fuzz, hostile-peer and property suites
 web/           the pages of the web site and the documentation (Astro)
 scripts/       key setup, the server, the client, the demonstration, training,
                the evidence check, the round view, the web site
@@ -248,4 +250,4 @@ Corrections, tests and questions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## Licence
 
-[MIT](LICENSE). The icons and the typeface keep their own licences, which are stored next to them.
+[MIT](LICENSE). The icons, the typeface and the formula fonts keep their own licences, which are in `web/public/`.

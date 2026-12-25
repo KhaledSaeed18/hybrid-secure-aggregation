@@ -43,3 +43,49 @@
   --sl-color-blue: #2f7550;
   --sl-color-blue-high: #235c3e;
 }
+
+/* The figures are drawn in dark ink on white, so they keep a white ground in the dark theme. */
+.sl-markdown-content figure {
+  margin-block: 1.75rem;
+}
+
+.sl-markdown-content figure img {
+  width: 100%;
+  max-width: 44rem;
+  height: auto;
+  margin-inline: auto;
+  padding: 1rem;
+  border: 1px solid var(--sl-color-gray-5);
+  border-radius: 0.5rem;
+  background: #ffffff;
+}
+
+.sl-markdown-content figure img[src$=".jpg"] {
+  padding: 0;
+}
+
+.sl-markdown-content figcaption {
+  max-width: 44rem;
+  margin: 0.6rem auto 0;
+  color: var(--sl-color-gray-3);
+  font-size: var(--sl-text-sm);
+  text-align: center;
+}
+
+/* A long formula scrolls by itself and does not widen the page on a phone. */
+.sl-markdown-content .katex-display {
+  overflow: auto hidden;
+  padding-block: 0.25rem;
+}
+
+/* A formula has a hidden copy for screen readers. It must scroll with its table or formula. */
+.sl-markdown-content :is(table, .katex-display) {
+  position: relative;
+}
+
+/* On a phone a wide table scrolls. Its text column stays wide enough to read. */
+@media (max-width: 50rem) {
+  .sl-markdown-content td:last-child:not(:first-child, :nth-child(2)) {
+    min-width: 11rem;
+  }
+}

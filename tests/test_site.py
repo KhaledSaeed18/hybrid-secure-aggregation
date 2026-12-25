@@ -55,6 +55,12 @@ def built(name):
     return (PAGE_DIRECTORY / name).read_text(encoding="utf-8")
 
 
+def documentation():
+    """Every page of the documentation, by its address."""
+    return ["docs.html", *sorted(name for name in files()
+                                 if name.startswith("docs/") and name.endswith(".html"))]
+
+
 def all_scripts():
     return "\n".join(script(name) for name in SCRIPTS)
 
@@ -148,7 +154,7 @@ def test_the_script_leaves_an_existing_directory_alone(tmp_path):
 def test_the_addresses_of_the_pages_stay():
     names = files()
     assert {*PAGES, *DOCS, "404.html", "social.jpg", "icons-license.txt",
-            "familjen-grotesk-license.txt"} <= set(names)
+            "familjen-grotesk-license.txt", "katex-license.txt"} <= set(names)
     assert not any(name.startswith("rounds/") for name in names)
     assert "application/octet-stream" not in {
         kind for name, kind in names.items() if not name.startswith("pagefind/")}
@@ -220,8 +226,33 @@ def test_what_a_page_refers_to_exists(page):
         elif address and not address.startswith("https://"):
             name = address.removeprefix("./").removeprefix("/") or "index.html"
             assert name in files(), address
-            if part and name in DOCS:
+            if part and name in documentation():
                 assert f'id="{part}"' in built(name), f"{address}#{part}"
+
+
+@needs_build
+def test_every_page_of_the_documentation_passes_the_same_checks():
+    """The tests above name four pages. The others are checked here, in one test."""
+    others = set(documentation()) - set(DOCS)
+    assert len(others) == len(list((WEB / "src/content/docs/docs").rglob("*.md"))) - len(DOCS)
+    for page in sorted(others):
+        test_a_page_loads_nothing_from_another_origin(page)
+        test_a_page_of_the_documentation_allows_only_its_own_scripts(page)
+        test_what_a_page_refers_to_exists(page)
+
+
+@needs_build
+def test_the_documentation_leaves_nothing_out():
+    """Every page has a place in the sidebar, and every figure stands on a page with a text."""
+    pages = {page: built(page) for page in documentation()}
+    sidebar = re.search(r'<nav class="sidebar.*?</nav>', pages["docs.html"], re.DOTALL)[0]
+    assert set(re.findall(r'href="/(docs[^"#]*)"', sidebar)) == set(pages)
+    pictures = re.findall(r'<img src="/(figures/[^"]+)"[^>]* alt="([^"]*)"', "".join(pages.values()))
+    pictures += [(name, alt) for alt, name in re.findall(
+        r'<img alt="([^"]*)" src="/(figures/[^"]+)"', "".join(pages.values()))]
+    assert {name for name, _ in pictures} == {name for name in files()
+                                              if name.startswith("figures/")}
+    assert all(alt for _, alt in pictures)
 
 
 @needs_build

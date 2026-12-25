@@ -44,7 +44,7 @@ npm --prefix web run dev
 
 `run_web.py` alone shows the last build. Restart it after a new one.
 
-A new page of the documentation is a Markdown file in `web/src/content/docs/docs/`, with a line in the `sidebar` of `web/astro.config.mjs`. The reference pages are copies of the files in `docs/`: change those, not the copies.
+The documentation is in `web/src/content/docs/docs/`, one Markdown file for each page. A new page also needs its place in `web/src/sidebar.mjs`. Formulas are written in LaTeX between `$` signs, and a mistake in one stops the build. Figures are in `web/public/figures/` and need a text alternative. Links between pages have the form `/docs/folder/page.html#heading`; the tests check that every link, heading and figure exists. The reference pages are copies of the files in `docs/`: change those, not the copies. If you change what the program does, change the pages that describe it as well.
 
 ## Rules for the code
 

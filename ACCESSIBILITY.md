@@ -9,6 +9,7 @@ The [web site](https://secagg.khaledsaeed.tech/), its simulation and its documen
 - **The result in words.** The simulation writes what the server can read as text, in a region that screen readers announce when it changes.
 - **Motion.** If your system asks for reduced motion, the pages do not animate.
 - **Contrast.** Main text and buttons have a contrast of at least 5.5 to 1.
+- **Formulas and figures.** A formula in the documentation has a second form, MathML, that a screen reader can read. Every figure has a text alternative, and the page around it says the same in words or in a table.
 - **Text size.** The pages fit without sideways scrolling at 200% zoom on a window 1,280 pixels wide, and on screens from 320 pixels. The drawing has its own layout for phones and for tablets. The buttons for a finger are at least 40 pixels wide and high.
 
 ## Known limits
@@ -17,7 +18,7 @@ The [web site](https://secagg.khaledsaeed.tech/), its simulation and its documen
 - Which masks belong to a client is shown by lines only. A screen reader learns that the button is pressed, but not where the lines go. Every client shares one mask with each of the other four.
 - On a phone held sideways, or a screen 320 pixels wide, the smallest words inside the drawing are about 10 pixels high. The text next to it or below it says the same about the result.
 - The simulation needs JavaScript. The overview can be read without it.
-- The documentation is newer than the rest and has had only a short check: its layout on a computer and a phone, its light and dark colours, and its search. The search needs JavaScript.
+- The documentation is newer than the rest and has had only a short check: its layout on a computer and a phone, its light and dark colours, and its search. The search needs JavaScript. On a phone, wide tables, long formulas and code scroll sideways by themselves, and the text inside the figures is small.
 - The site has not been tested by people who use a screen reader every day.
 
 ## Where it was checked
