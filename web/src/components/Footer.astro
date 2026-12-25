@@ -1,0 +1,35 @@
+---
+import { REPOSITORY } from "../site.mjs";
+---
+<footer>
+  <div>
+    <p class="claim">Five parts. Only their sum can be read.</p>
+    <ul class="links">
+      <li>This site
+        <ul>
+          <li><a href="./">Home</a></li>
+          <li><a href="simulation.html">Simulation</a></li>
+          <li><a href="docs.html">Documentation</a></li>
+          <li><a href={`${REPOSITORY}/blob/main/ACCESSIBILITY.md`}>Accessibility</a></li>
+        </ul>
+      </li>
+      <li>The project
+        <ul>
+          <li><a href={REPOSITORY}>Source code</a></li>
+          <li><a href="docs/reference/design-spec.html">Protocol design</a></li>
+          <li><a href="docs/reference/security.html">Security properties</a></li>
+          <li><a href={`${REPOSITORY}/blob/main/LICENSE`}>Licence</a></li>
+        </ul>
+      </li>
+      <li>Take part
+        <ul>
+          <li><a href={`${REPOSITORY}/issues/new?template=bug.yml`}>Report a problem</a></li>
+          <li><a href={`${REPOSITORY}/issues/new?template=idea.yml`}>Request a feature</a></li>
+          <li><a href={`${REPOSITORY}/blob/main/CONTRIBUTING.md`}>Contribute</a></li>
+          <li><a href={`${REPOSITORY}/blob/main/SECURITY.md`}>Report a weakness</a></li>
+          <li><a href={`${REPOSITORY}/issues`}>All issues</a></li>
+        </ul>
+      </li>
+    </ul>
+  </div>
+</footer>

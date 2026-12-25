@@ -1,4 +1,10 @@
-"""site.py, the pages and build_site.py (design section 12c, rules DS-25 to DS-27)."""
+"""site.py, the pages and build_site.py (design section 12c, rules DS-25 to DS-27).
+
+The tests of the finished pages need a build (npm run build in the directory web). Without one
+they are skipped. The workflow that publishes the site always builds first.
+"""
+import base64
+import hashlib
 import json
 import re
 import subprocess
@@ -15,23 +21,42 @@ from secagg.trace import VIEW_COHORT
 CLIENT_IDS = VIEW_COHORT.ids  # the site always shows five clients
 from secagg.replay import catalogue
 from secagg.scenarios import SCENARIOS
-from secagg.site import FILES, INDEX, LICENCES, PAGE_DIRECTORY, ROUNDS, index, record_site
-from secagg.webserver import HEADERS
+from secagg.site import INDEX, PAGE_DIRECTORY, ROUNDS, files, index, record_site
+from secagg.webserver import POLICY
 from secagg.wire import MsgType
 
 REPOSITORY = Path(__file__).resolve().parent.parent
+WEB = REPOSITORY / "web"
 PAGES = ("index.html", "simulation.html")
+DOCS = ("docs.html", "docs/reference/design-spec.html", "docs/reference/interfaces.html",
+        "docs/reference/security.html")
 GITHUB = "https://github.com/KhaledSaeed18"
 ADDRESS = "https://secagg.khaledsaeed.tech/"
-TEXT_FILES = [name for name, kind in FILES.items() if kind.startswith(("text/", "image/svg"))]
+SCRIPTS = sorted(path.name for path in (WEB / "src/scripts").iterdir())
+STYLES = ("style.css", "home.css", "simulation.css")
+
+needs_build = pytest.mark.skipif(not (PAGE_DIRECTORY / "index.html").is_file(),
+                                 reason="the web pages are not built")
 
 
-def page_file(name):
+def script(name):
+    return (WEB / "src/scripts" / name).read_text(encoding="utf-8")
+
+
+def style(name):
+    return (WEB / "src/styles" / name).read_text(encoding="utf-8")
+
+
+def public(name):
+    return (WEB / "public" / name).read_text(encoding="utf-8")
+
+
+def built(name):
     return (PAGE_DIRECTORY / name).read_text(encoding="utf-8")
 
 
 def all_scripts():
-    return "\n".join(page_file(name) for name in FILES if name.endswith(".js"))
+    return "\n".join(script(name) for name in SCRIPTS)
 
 
 # --- the rounds and their recording
@@ -61,26 +86,44 @@ def quick_replay(monkeypatch):
     return wrong
 
 
-def test_the_recording_is_the_whole_site(quick_replay, tmp_path):
+@pytest.fixture
+def small_build(monkeypatch, tmp_path_factory):
+    """Replace the built pages by two files, so that these tests need no Node.js."""
+    directory = tmp_path_factory.mktemp("dist")
+    (directory / "docs").mkdir()
+    for name in ("index.html", "docs/page.html"):
+        (directory / name).write_text(name)
+    monkeypatch.setattr(site, "PAGE_DIRECTORY", directory)
+
+
+def test_the_recording_is_the_whole_site(quick_replay, small_build, tmp_path):
     record_site(tmp_path / "new" / "site", "2026-12-23")
     root = tmp_path / "new" / "site"
-    files = {str(path.relative_to(root)) for path in root.rglob("*") if path.is_file()}
-    assert files == {*FILES, *ROUNDS, INDEX, *LICENCES}
-    for name in FILES:
-        assert (root / name).read_bytes() == (PAGE_DIRECTORY / name).read_bytes()
+    written = {path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()}
+    assert written == {"index.html", "docs/page.html", *ROUNDS, INDEX}
+    for name in files():
+        assert (root / name).read_text() == name
     for name, wanted in ROUNDS.items():
         assert json.loads((root / name).read_text())["ran"] == list(wanted)
     assert json.loads((root / INDEX).read_text()) == index("2026-12-23")
 
 
-def test_a_wrong_round_gives_no_site(quick_replay, tmp_path):
+def test_a_wrong_round_gives_no_site(quick_replay, small_build, tmp_path):
     quick_replay.add("attack-both")
     with pytest.raises(ValueError, match="attack-both-1.json"):
         record_site(tmp_path / "site", "2026-12-23")
     assert list(tmp_path.iterdir()) == []
 
 
-def test_a_recorded_round_is_a_real_one(monkeypatch, tmp_path):
+def test_without_a_build_no_round_runs(monkeypatch, tmp_path):
+    monkeypatch.setattr(site, "PAGE_DIRECTORY", tmp_path / "none")
+    monkeypatch.setattr(site, "replay", lambda *wanted: pytest.fail("a round has run"))
+    with pytest.raises(ValueError, match="npm run build"):
+        record_site(tmp_path / "site", "2026-12-23")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_recorded_round_is_a_real_one(monkeypatch, small_build, tmp_path):
     name = "rounds/attack-3.json"
     monkeypatch.setattr(site, "ROUNDS", {name: ROUNDS[name]})
     record_site(tmp_path / "site", "2026-12-23")
@@ -101,101 +144,150 @@ def test_the_script_leaves_an_existing_directory_alone(tmp_path):
 # --- the pages
 
 
-def test_every_file_of_the_pages_is_part_of_the_site():
-    names = {path.name for path in PAGE_DIRECTORY.iterdir()}
-    assert names == {*FILES, *LICENCES}
+@needs_build
+def test_the_addresses_of_the_pages_stay():
+    names = files()
+    assert {*PAGES, *DOCS, "404.html", "social.jpg", "icons-license.txt",
+            "familjen-grotesk-license.txt"} <= set(names)
+    assert not any(name.startswith("rounds/") for name in names)
+    assert "application/octet-stream" not in {
+        kind for name, kind in names.items() if not name.startswith("pagefind/")}
 
 
-def test_the_pages_load_nothing_from_another_origin():
-    """A full address stands only in a link to follow and in the data for link previews."""
-    for name in TEXT_FILES:
-        text = re.sub(r'<a (class="[\w ]+" )?href="https://[^"]+"', "<a", page_file(name))
-        text = re.sub(rf'<meta property="og:(url|image)" content="{ADDRESS}[\w.]*">', "", text)
+def test_the_sources_load_nothing_from_another_origin():
+    for text in (*map(script, SCRIPTS), *map(style, (*STYLES, "docs.css")), public("icons.svg")):
         addresses = re.findall(r"(?:https?:)?//[\w.-]+\.\w+[\w./-]*", text)
-        assert set(addresses) <= {"http://www.w3.org/2000/svg"}, name
+        assert set(addresses) <= {"http://www.w3.org/2000/svg"}
         assert "@import" not in text
-        assert set(re.findall(r"url\(([^)]*)\)", text)) <= {f'"{file}"' for file in FILES}
+        for file in re.findall(r"url\(([^)]*)\)", text):
+            assert (WEB / "public" / file.strip('"/')).is_file()
 
 
+@needs_build
+@pytest.mark.parametrize("page", (*PAGES, *DOCS, "404.html"))
+def test_a_page_loads_nothing_from_another_origin(page):
+    """A full address stands only in a link to follow and in the data about the page."""
+    text = built(page)
+    loaded = re.findall(r'<(?:script|img|iframe|source)\b[^>]*\ssrc="([^"]+)"', text)
+    loaded += re.findall(
+        r'<link(?=[^>]*rel="(?:stylesheet|preload|modulepreload|icon)")[^>]*href="([^"]+)"', text)
+    assert loaded and not [address for address in loaded if re.match(r"\w+:|//", address)]
+    for address in loaded:
+        assert address.removeprefix("/") in files()
+
+
+@needs_build
 @pytest.mark.parametrize("page", PAGES)
 def test_a_page_carries_the_policy_itself(page):
     """A static host does not send it. A page cannot set frame-ancestors, only a header can."""
-    policy = re.search(r'Content-Security-Policy" content="([^"]+)"', page_file(page))[1]
-    assert f"{policy}; frame-ancestors 'none'" == HEADERS["Content-Security-Policy"]
+    policy = re.search(r'Content-Security-Policy" content="([^"]+)"', built(page))[1]
+    assert f"{policy}; frame-ancestors 'none'" == POLICY
 
 
+@needs_build
+@pytest.mark.parametrize("page", (*DOCS, "404.html"))
+def test_a_page_of_the_documentation_allows_only_its_own_scripts(page):
+    text = built(page)
+    [policy] = re.findall(r'Content-Security-Policy" content="([^"]+)"', text)
+    code = re.findall(r"<script(?![^>]*\ssrc=)[^>]*>(.*?)</script>", text, re.DOTALL)
+    hashes = {base64.b64encode(hashlib.sha256(part.encode()).digest()).decode() for part in code}
+    assert set(re.findall(r"'sha256-([^']+)'", policy)) == hashes and hashes
+    assert policy.startswith("default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-")
+    assert "'unsafe-inline'" not in policy.partition("; style-src")[0]
+    assert "http" not in policy and "*" not in policy
+    # The policy counts from where it stands, so it must come before the first script.
+    assert text.index("Content-Security-Policy") < text.index("<script")
+
+
+@needs_build
 @pytest.mark.parametrize("page", PAGES)
 def test_a_page_has_no_inline_code(page):
     """The content security policy would block it."""
-    text = page_file(page)
+    text = built(page)
     assert len(re.findall(r"<script", text)) == len(re.findall(
-        r'<script src="[\w.]+" type="module"></script>', text)) == 1
+        r'<script type="module" src="/_astro/[^"]+"></script>', text)) == 1
     assert "<style" not in text and " style=" not in text and not re.search(r"\son\w+=", text)
     assert "innerHTML" not in all_scripts() and "eval(" not in all_scripts()
 
 
-@pytest.mark.parametrize("page", PAGES)
+@needs_build
+@pytest.mark.parametrize("page", (*PAGES, *DOCS))
 def test_what_a_page_refers_to_exists(page):
-    """All addresses are relative, because the public site may lie in a subdirectory."""
-    for address in re.findall(r'(?:href|src)="([^"#]+)', page_file(page)):
-        address = address.replace("&amp;", "&")
-        if not address.startswith("https://"):
-            assert address == "./" or address in FILES
-        elif address.startswith(f"{GITHUB}/hybrid-secure-aggregation/blob/main/"):
+    for address in re.findall(r'(?:href|src)="([^"]+)"', built(page)):
+        address, _, part = address.replace("&amp;", "&").partition("#")
+        if address.startswith(f"{GITHUB}/hybrid-secure-aggregation/blob/main/"):
             assert (REPOSITORY / address.partition("/blob/main/")[2]).is_file()
+        elif address and not address.startswith("https://"):
+            name = address.removeprefix("./").removeprefix("/") or "index.html"
+            assert name in files(), address
+            if part and name in DOCS:
+                assert f'id="{part}"' in built(name), f"{address}#{part}"
 
 
+@needs_build
+def test_the_documents_of_the_repository_are_pages():
+    """web/scripts/sync-docs.mjs copies them for every build."""
+    for name in ("design-spec", "security", "interfaces"):
+        title = (REPOSITORY / f"docs/{name}.md").read_text().partition("\n")[0].removeprefix("# ")
+        page = built(f"docs/reference/{name}.html")
+        assert re.search(rf"<h1[^>]*>\s*{re.escape(title)}\s*</h1>", page)
+
+
+@needs_build
 @pytest.mark.parametrize("page", PAGES)
 def test_a_link_to_a_page_has_a_preview(page):
     """Other sites read these lines, and they need the full address of the picture."""
-    text = page_file(page)
+    text = built(page)
     own = "" if page == "index.html" else page
     assert f'property="og:url" content="{ADDRESS}{own}"' in text
     picture = re.search(rf'property="og:image" content="{ADDRESS}([\w.]+)"', text)[1]
-    assert FILES[picture] == "image/jpeg"
+    assert files()[picture] == "image/jpeg"
 
 
+@needs_build
 @pytest.mark.parametrize("page", PAGES)
 def test_the_logo_has_five_bars_and_its_masks_cancel(page):
-    logo = re.search(r'<a class="logo".*?</a>', page_file(page), re.DOTALL)[0]
+    logo = re.search(r'<a class="logo".*?</a>', built(page), re.DOTALL)[0]
     assert len(re.findall(r'<path d="', logo)) == len(CLIENT_IDS)
     masks = re.findall(r"\.logo:hover path:nth-child\((\d)\) .*?\((-?\d+)px\)",
-                       page_file("style.css"))
+                       style("style.css"))
     assert [int(bar) for bar, _ in masks] == list(CLIENT_IDS)
     assert sum(int(mask) for _, mask in masks) == 0
 
 
+@needs_build
 @pytest.mark.parametrize("page", PAGES)
 def test_the_drawing_does_not_hide_its_buttons(page):
     """role="img" would tell a screen reader that there is nothing to use inside."""
-    assert re.search(r'<svg id="stage"[^>]* role="(\w+)"', page_file(page))[1] == "group"
+    assert re.search(r'<svg id="stage"[^>]* role="(\w+)"', built(page))[1] == "group"
 
 
 def test_the_masks_of_a_client_need_no_mouse():
-    stage = page_file("stage.js")
+    stage = script("stage.js")
     for needed in ('role: "button"', "tabindex: 0", '"aria-label"', '"aria-pressed"',
                    'addEventListener("click"', 'addEventListener("keydown"'):
         assert needed in stage
-    assert "#stage .client:focus-visible .ring" in page_file("style.css")
+    assert "#stage .client:focus-visible .ring" in style("style.css")
     # The space bar on a client must not also start the round.
-    assert 'matches("button, [role=button]")' in page_file("simulation.js")
+    assert 'matches("button, [role=button]")' in script("simulation.js")
 
 
 def test_the_drawing_has_a_layout_for_every_screen():
-    drawing = page_file("stage.js")
+    drawing = script("stage.js")
     layouts = re.findall(r"^  (\w+): \{\n    width: (\d+), height: (\d+)", drawing, re.M)
     assert [name for name, _, _ in layouts] == ["wide", "medium", "tall"]
     # Before a script runs, the first page keeps room for the drawing in the right shape, and it
     # changes the shape at the same width as the script.
-    style = page_file("home.css")
+    home = style("home.css")
     sizes = {name: f"aspect-ratio: {width} / {height}" for name, width, height in layouts}
     phone = re.search(r'PHONE = matchMedia\("(.+?)"\)', drawing)[1]
-    assert sizes["wide"] in style
-    assert f"@media {phone} {{ #stage {{ {sizes['tall']}; }} }}" in style
+    assert sizes["wide"] in home
+    assert f"@media {phone} {{ #stage {{ {sizes['tall']}; }} }}" in home
 
 
+@needs_build
 def test_every_link_into_the_repository_leads_to_a_file():
-    text = "".join(page_file(page) for page in PAGES)
+    text = "".join(built(page) for page in PAGES)
     files = re.findall(rf'href="{GITHUB}/hybrid-secure-aggregation/blob/main/([^"#]+)"', text)
     forms = re.findall(r'/issues/new\?template=([^"&]+)"', text)
     assert files and forms
@@ -203,46 +295,42 @@ def test_every_link_into_the_repository_leads_to_a_file():
         assert (REPOSITORY / name).is_file(), name
 
 
+@needs_build
 def test_every_link_to_a_round_leads_to_one():
-    links = re.findall(r'href="simulation\.html(#[^"]+)"', page_file("index.html"))
+    links = re.findall(r'href="simulation\.html(#[^"]+)"', built("index.html"))
     for link in links:
         wanted = parse_qs(urlsplit(link.replace("&amp;", "&")).fragment)
         name = f"rounds/{wanted['scenario'][0]}-{wanted['target'][0]}.json"
         assert name in ROUNDS
-    shown = re.findall(r'data-round="([\w-]+)"', page_file("index.html"))
+    shown = re.findall(r'data-round="([\w-]+)"', built("index.html"))
     assert len(links) == 7 and shown == ["attack", "attack-defence-a", "attack-defence-b"]
 
 
+@needs_build
 def test_the_numbers_on_the_first_page():
-    text = page_file("index.html")
+    text = built("index.html")
     assert f"{D:,} numbers" in text and f"All {len(SCENARIOS)} scenarios" in text
 
 
-@pytest.mark.parametrize("page, script", [("index.html", "home.js"),
-                                          ("simulation.html", "simulation.js")])
-def test_every_element_that_a_script_asks_for_exists(page, script):
-    ids = re.findall(r'\bid="([\w-]+)"', page_file(page))
-    wanted = set(re.findall(r'\$\("([\w-]+)"\)', page_file(script) + page_file("stage.js")))
+@needs_build
+@pytest.mark.parametrize("page, name", [("index.html", "home.js"),
+                                        ("simulation.html", "simulation.js")])
+def test_every_element_that_a_script_asks_for_exists(page, name):
+    ids = re.findall(r'\bid="([\w-]+)"', built(page))
+    wanted = set(re.findall(r'\$\("([\w-]+)"\)', script(name) + script("stage.js")))
     assert len(ids) == len(set(ids)) and wanted <= set(ids)
-
-
-@pytest.mark.parametrize("page, script", [("index.html", "home.js"),
-                                          ("simulation.html", "simulation.js")])
-def test_a_page_loads_its_modules_early(page, script):
-    """Otherwise the browser learns of them only when it has read the script."""
-    early = re.findall(r'<link rel="modulepreload" href="([^"]+)">', page_file(page))
-    assert early == re.findall(r'from "\./([^"]+)";', page_file(script))
 
 
 def test_the_scripts_import_only_files_of_the_site():
     imports = re.findall(r'^import .* from "\./([^"]+)";$', all_scripts(), re.MULTILINE)
-    assert imports and set(imports) <= set(FILES)
+    assert imports and set(imports) <= set(SCRIPTS)
     assert len(imports) == len(re.findall(r"^\s*import\b|\bimport\(", all_scripts(), re.MULTILINE))
 
 
+@needs_build
 def test_the_icons_are_exactly_those_that_the_site_uses():
-    icons = re.findall(r'<symbol id="icon-([\w-]+)"', page_file("icons.svg"))
-    pages = "".join(page_file(page) for page in PAGES)
+    icons = re.findall(r'<symbol id="icon-([\w-]+)"', public("icons.svg"))
+    pages = "".join(built(page) for page in PAGES)
     used = set(re.findall(r'href="#icon-([\w-]+)"', pages))
     words = set(re.findall(r'"([\w-]+)"', all_scripts()))
     assert len(icons) == len(set(icons)) and used <= set(icons)
@@ -252,7 +340,7 @@ def test_the_icons_are_exactly_those_that_the_site_uses():
 
 
 def test_every_message_has_an_icon():
-    table = re.search(r"MESSAGE_ICONS = \{(.*?)\};", page_file("stage.js"), re.DOTALL)[1]
+    table = re.search(r"MESSAGE_ICONS = \{(.*?)\};", script("stage.js"), re.DOTALL)[1]
     chosen = dict(re.findall(r'(\w+): "([\w-]+)"', table))
     assert set(chosen) == {kind.name for kind in MsgType} - {"HELLO"}  # sent before the round
-    assert all(f'id="icon-{name}"' in page_file("icons.svg") for name in chosen.values())
+    assert all(f'id="icon-{name}"' in public("icons.svg") for name in chosen.values())

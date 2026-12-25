@@ -22,11 +22,29 @@ python3 -m venv .venv
 
 The web site is built with Python 3.15, so that is the version to use if you have a choice. The versions in `requirements.txt` are pinned on purpose; please do not raise them as part of another change.
 
-To see a change to the web pages:
+The web pages are an [Astro](https://astro.build) project in `web/` and need Node.js 22.23.4 or later. Build them once, or the tests of the finished pages are skipped:
 
 ```bash
-.venv/bin/python scripts/run_web.py --open
+npm --prefix web ci
 ```
+
+```bash
+npm --prefix web run build
+```
+
+To see every change to a page at once, start the program, which answers with the rounds, and in a second terminal the development server:
+
+```bash
+.venv/bin/python scripts/run_web.py
+```
+
+```bash
+npm --prefix web run dev
+```
+
+`run_web.py` alone shows the last build. Restart it after a new one.
+
+A new page of the documentation is a Markdown file in `web/src/content/docs/docs/`, with a line in the `sidebar` of `web/astro.config.mjs`. The reference pages are copies of the files in `docs/`: change those, not the copies.
 
 ## Rules for the code
 
@@ -48,7 +66,7 @@ A pull request updates everything that its change makes out of date:
 | A module's functions | `docs/interfaces.md` |
 | A script, an option or a scenario | `README.md`, the web pages |
 | The set-up, the tests or a rule | `README.md` (also the badges), this file |
-| The web pages | `ACCESSIBILITY.md`, the picture in `docs/figures/` |
+| The web pages (`web/`) | `ACCESSIBILITY.md`, the picture in `docs/figures/` |
 | What is or is not protected | `docs/security.md`, `SECURITY.md`, `README.md` |
 
 ## Pull requests

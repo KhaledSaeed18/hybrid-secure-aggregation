@@ -4,6 +4,7 @@ It serves the fixed files of the site and runs its rounds on 127.0.0.1. It has n
 """
 
 import json
+import re
 import select
 import socket
 import socketserver
@@ -12,19 +13,35 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from secagg.replay import replay
-from secagg.site import FILES, INDEX, PAGE_DIRECTORY, ROUNDS, index
+from secagg.site import INDEX, PAGE_DIRECTORY, ROUNDS, files, index
 
 HOST = "127.0.0.1"
+# Nothing from another origin, no inline script, and no frame around a page. The pages draw their
+# small pictures themselves and use them as data: images. The font is their own.
+POLICY = (
+    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+    "img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; "
+    "frame-ancestors 'none'"
+)
+# A page of the documentation has small inline scripts and carries its own policy, which names the
+# hash of each (web/scripts/docs-policy.mjs). A browser applies both policies, so this one adds
+# only what a page cannot say itself.
+DOCS_POLICY = "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+# The search of the documentation is WebAssembly in a worker, and a worker has the policy of its file.
+SEARCH_POLICY = POLICY.replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'")
 HEADERS = {
-    # Nothing from another origin, no inline script, and no frame around a page. The pages
-    # draw their small pictures themselves and use them as data: images. The font is their own.
-    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; "
-    "connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; "
-    "form-action 'none'; frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "Cache-Control": "no-store",
 }
+
+
+def policy(name: str) -> str:
+    """Return the content security policy for the answer to a name."""
+    if name.startswith("pagefind/"):
+        return SEARCH_POLICY
+    is_docs = name in ("docs.html", "404.html") or re.fullmatch(r"docs/.+\.html", name)
+    return DOCS_POLICY if is_docs else POLICY
 
 
 class PageServer(ThreadingHTTPServer):
@@ -33,6 +50,7 @@ class PageServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, port: int):
+        self.files = files()  # fixed from here on
         super().__init__((HOST, port), PageHandler)
         self.round_lock = threading.Lock()
         names = (HOST, "localhost")
@@ -64,8 +82,9 @@ class PageHandler(BaseHTTPRequestHandler):
             return self._send_json(403, {"error": "request from another site"})
         # The path is looked up in fixed lists and never becomes a file name by itself.
         name = self.path.partition("?")[0].removeprefix("/") or "index.html"
-        if name in FILES:
-            return self._send(200, FILES[name], (PAGE_DIRECTORY / name).read_bytes())
+        if name in self.server.files:
+            body = (PAGE_DIRECTORY / name).read_bytes()
+            return self._send(200, self.server.files[name], body, policy(name))
         if name == INDEX:
             return self._send_json(200, index())
         if name in ROUNDS:
@@ -84,10 +103,12 @@ class PageHandler(BaseHTTPRequestHandler):
     def _send_json(self, status: int, content) -> None:
         self._send(status, "application/json", json.dumps(content).encode())
 
-    def _send(self, status: int, content_type: str, body: bytes) -> None:
+    def _send(self, status: int, content_type: str, body: bytes,
+              content_policy: str = POLICY) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Security-Policy", content_policy)
         for name, value in HEADERS.items():
             self.send_header(name, value)
         self.end_headers()

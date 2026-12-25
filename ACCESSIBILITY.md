@@ -1,6 +1,6 @@
 # Accessibility
 
-The [web site](https://secagg.khaledsaeed.tech/) and its simulation should be usable by everyone, with or without a mouse, and whether or not a person can see colours or motion. The aim is WCAG 2.2, level AA. The site has been checked by hand and with scripts. This page does not claim full conformance.
+The [web site](https://secagg.khaledsaeed.tech/), its simulation and its documentation should be usable by everyone, with or without a mouse, and whether or not a person can see colours or motion. The aim is WCAG 2.2, level AA. The site has been checked by hand and with scripts. This page does not claim full conformance.
 
 ## What works
 
@@ -17,6 +17,7 @@ The [web site](https://secagg.khaledsaeed.tech/) and its simulation should be us
 - Which masks belong to a client is shown by lines only. A screen reader learns that the button is pressed, but not where the lines go. Every client shares one mask with each of the other four.
 - On a phone held sideways, or a screen 320 pixels wide, the smallest words inside the drawing are about 10 pixels high. The text next to it or below it says the same about the result.
 - The simulation needs JavaScript. The overview can be read without it.
+- The documentation is newer than the rest and has had only a short check: its layout on a computer and a phone, its light and dark colours, and its search. The search needs JavaScript.
 - The site has not been tested by people who use a screen reader every day.
 
 ## Where it was checked

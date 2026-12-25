@@ -125,7 +125,7 @@ li + li { margin-top: 0.5rem; }
 footer {
   margin-top: 7rem;
   color: var(--paper);
-  background: var(--night) url("masked.webp") right center / auto 100% no-repeat;
+  background: var(--night) url("/masked.webp") right center / auto 100% no-repeat;
 }
 footer div { display: grid; align-content: space-between; min-height: 24rem; padding-block: 3rem 2rem; }
 footer .claim {

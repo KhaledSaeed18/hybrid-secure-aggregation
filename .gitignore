@@ -16,3 +16,9 @@ site/
 
 # Operating system
 .DS_Store
+
+# The web pages: packages, build, and the copies of docs/
+web/node_modules/
+web/dist/
+web/.astro/
+web/src/content/docs/docs/reference/

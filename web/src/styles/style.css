@@ -3,7 +3,7 @@
 
 @font-face {
   font-family: "Familjen Grotesk";
-  src: url("familjen-grotesk.woff2") format("woff2");
+  src: url("/familjen-grotesk.woff2") format("woff2");
   font-weight: 400 700;
   font-display: swap;
 }
@@ -121,12 +121,18 @@ nav .logo, nav .logo:hover { margin-right: 1rem; padding: 0; color: var(--good);
 .logo:hover path:nth-child(4) { transform: translateX(7px); }
 .logo:hover path:nth-child(5) { transform: translateX(-4px); }
 
+@media (max-width: 30rem) {
+  nav a > .icon { display: none; }  /* the words are enough, and the bar stays one line */
+}
 @media (max-width: 24rem) {
+  nav a { padding-inline: 0.5rem; }
   nav .logo, nav .logo:hover { margin-right: 0.25rem; }
   .logo svg { height: 1.5rem; }
 }
 @media (max-width: 22rem) {
   nav { padding-inline: 1rem; }
+  nav a { padding-inline: 0.35rem; }
+  .logo svg { height: 1.35rem; }
 }
 
 /* The drawing. Its sizes are in the units of the viewBox. */

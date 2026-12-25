@@ -1,0 +1,37 @@
+---
+// The frame of the home page and of the simulation. The documentation has the frame of Starlight.
+import TopBar from "../components/TopBar.astro";
+import { ADDRESS } from "../site.mjs";
+
+const { page, path = "", title, description, preview, viewport = "" } = Astro.props;
+
+// The same policy as in webserver.py. The development server of Astro needs inline code.
+const POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'";
+---
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content={`width=device-width, initial-scale=1${viewport}`}>
+  {import.meta.env.PROD && <meta http-equiv="Content-Security-Policy" content={POLICY}>}
+  <title>{title}</title>
+  <meta name="description" content={description}>
+  <meta name="theme-color" content="#2f7550">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="secagg">
+  <meta property="og:title" content={preview.title}>
+  <meta property="og:description" content={preview.description}>
+  <meta property="og:url" content={`${ADDRESS}/${path}`}>
+  <meta property="og:image" content={`${ADDRESS}/social.jpg`}>
+  <meta property="og:image:alt" content="Five green glass bars that together read as a sum sign">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="favicon.ico" sizes="32x32">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="preload" href="familjen-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+</head>
+<body>
+  <TopBar current={page}><slot name="bar" /></TopBar>
+  <slot />
+</body>
+</html>

@@ -1,0 +1,126 @@
+---
+import Page from "../layouts/Page.astro";
+import Footer from "../components/Footer.astro";
+import "../styles/style.css";
+import "../styles/home.css";
+---
+<Page
+  page="home"
+  title="secagg: a server that can add, but not read"
+  description="Secure aggregation for federated learning, built from standard cryptography, broken with a published attack, and defended. With a simulation of every message."
+  preview={{
+    title: "A server that can add, but not read",
+    description: "Secure aggregation for federated learning, built from standard cryptography, broken with a published attack, and defended.",
+  }}
+>
+  <main>
+    <header>
+      <div>
+        <h1>A server that can add, but not read</h1>
+        <p>In federated learning, many parties train one model without handing over their data. But the updates they send instead can still give that data away.</p>
+        <p>This project lets a server learn the sum of the private updates of three to seven clients and nothing about any single one. Then it plays the dishonest server, breaks its own protocol with a published attack, and defends it.</p>
+        <p class="actions">
+          <a class="button strong" href="simulation.html"><svg class="icon" aria-hidden="true"><use href="#icon-play"/></svg>Open the simulation</a>
+          <a class="button" href="https://github.com/KhaledSaeed18/hybrid-secure-aggregation"><svg class="icon filled" viewBox="0 0 16 16" aria-hidden="true"><use href="#github-mark"/></svg>See the code</a>
+        </p>
+      </div>
+      <img src="sum.webp" width="1000" height="1000" alt="Five separate bars of green glass, one above the other. Together they read as a sum sign.">
+    </header>
+
+    <figure id="round">
+      <svg id="stage" viewBox="0 0 960 590" role="group" aria-labelledby="stage-title">
+        <title id="stage-title">Five clients hold private images. Their uploads look like noise, and the server gets only the exact sum.</title>
+      </svg>
+      <figcaption id="round-words">A real round of the program with an honest server. Each upload looks like noise, yet the sum of the five is exact.</figcaption>
+    </figure>
+
+    <section>
+      <h2>Masks that cancel</h2>
+      <div class="halves">
+        <div>
+          <p>Every two clients share a secret number. One of them adds it to its value, the other subtracts it. Each upload then looks random. In the sum, every secret appears once with a plus and once with a minus, so all of them disappear.</p>
+          <p>Try it with three clients. Change the private values or draw new masks, and compare the two sums.</p>
+          <p><button type="button" id="draw"><svg class="icon" aria-hidden="true"><use href="#icon-refresh-cw"/></svg>Draw new masks</button></p>
+          <p class="quiet">Calculated modulo 1,000, like a clock with 1,000 hours. The project does the same with 25,450 numbers for each client, modulo 2<sup>32</sup>.</p>
+        </div>
+        <div class="scroll">
+          <table id="masks">
+            <thead>
+              <tr><th scope="col">Client</th><th scope="col">Private value</th><th scope="col">Its two masks</th><th scope="col">Upload</th></tr>
+            </thead>
+            <tbody></tbody>
+            <tfoot>
+              <tr><th scope="row">Sum</th><td id="true-sum"></td><td></td><td id="server-sum"></td></tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>A dishonest server gets around the masks</h2>
+      <div class="halves">
+        <p>The server does not need to break the cryptography. It sends four of the clients a rigged model that makes their updates zero where it matters, and the fifth client a normal one. The masks still cancel, so the sum is now the update of that one client. From the update, the server rebuilds its private image.</p>
+        <p>The attack was published by <a href="https://arxiv.org/abs/2111.07380">Pasquini, Francati and Ateniese in 2022</a>. The same paper proposes the two defences that are built here. This is the same attack on client 3, three times:</p>
+      </div>
+      <div id="outcomes">
+        <article>
+          <h3>No defence</h3>
+          <div class="reading" data-round="attack"></div>
+          <p>The masks cancel, and the server has the image of client 3.</p>
+          <p><a href="simulation.html#scenario=attack&amp;target=3">Follow this round</a></p>
+        </article>
+        <article>
+          <h3>Defence A: tie the masks to the model</h3>
+          <div class="reading" data-round="attack-defence-a"></div>
+          <p>Each mask depends on the model that the client received. Two different models give two different masks, which no longer cancel. The server gets noise.</p>
+          <p><a href="simulation.html#scenario=attack-defence-a&amp;target=3">Follow this round</a></p>
+        </article>
+        <article>
+          <h3>Defence B: compare before sending</h3>
+          <div class="reading" data-round="attack-defence-b"></div>
+          <p>The clients first compare signed fingerprints of what they received. The fingerprints differ, so nobody uploads anything. The server gets nothing.</p>
+          <p><a href="simulation.html#scenario=attack-defence-b&amp;target=3">Follow this round</a></p>
+        </article>
+      </div>
+    </section>
+
+    <section>
+      <h2>Two kinds of cryptography, each with its own job</h2>
+      <p>The protection fails if either kind is taken away.</p>
+      <dl>
+        <div><dt>Diffie-Hellman, 3072 bits</dt><dd>gives every two clients a shared secret, although all their messages pass through the server.</dd></div>
+        <div><dt>RSA signatures, 3072 bits</dt><dd>prove who sent a key or a fingerprint, so the server cannot put itself in the middle.</dd></div>
+        <div><dt>AES-256</dt><dd>stretches a shared secret into a mask of 25,450 numbers. A second mode of it encrypts the stored private keys.</dd></div>
+        <div><dt>SHA-256 and HKDF</dt><dd>make the fingerprints and turn each shared secret into a key for one purpose only.</dd></div>
+      </dl>
+      <p>Two extensions go further. The server can be made to sign what it sends, and then a cheating server leaves <a href="simulation.html#scenario=attack-evidence&amp;target=3">evidence that anyone can check</a>. And a round can finish <a href="simulation.html#scenario=recovery-two-missing&amp;target=1">although two of the five clients are lost</a>.</p>
+    </section>
+
+    <section>
+      <h2>What the tests show</h2>
+      <ul>
+        <li>In an honest round, the server's result equals the true sum exactly, on all 25,450 numbers.</li>
+        <li>Without a defence, the attack rebuilds the image of the chosen client without a single wrong pixel.</li>
+        <li>All 19 scenarios end as the design predicts, each with separate programs for the server and every client that talk over a network connection, and so they do with every number of clients from three to seven for which a scenario is defined. The pictures and the simulation here always show five.</li>
+        <li>After 20 rounds of training (one step per client in each), the protected model agrees with an unprotected one to about seven decimal places.</li>
+        <li>More than 3,500 automated tests check this, also with forged, damaged and random messages.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>What it does not protect against</h2>
+      <ul>
+        <li>The defences stop three forms of one attack: a rigged model, a changed learning rate, or a changed number of training steps. Their authors call them heuristic, and this project claims no more.</li>
+        <li>A server that sends the same rigged model to every client is not noticed, and it can still <a href="simulation.html#scenario=same-model&amp;target=2">read some images out of the correct sum</a>. Nor is one that announces a false sum.</li>
+        <li>The sum itself says something about the values in it, and seven clients at most are a small crowd. Two runs with different numbers of clients reveal the updates of the extra ones.</li>
+        <li>With recovery from lost clients switched on, a server can <a href="simulation.html#scenario=recovery-difference&amp;target=3">learn one update from two rounds</a>. That is why it is off unless asked for.</li>
+        <li>Every client is assumed to follow the protocol. With recovery switched on, one client that helps the server is enough to expose the update of another client with five or seven clients, and two with four or six.</li>
+      </ul>
+      <p>It is a project for learning, not a product. Every byte format, choice and limit is written down in the <a href="docs/reference/design-spec.html">design</a> and the <a href="docs/reference/security.html">security properties</a>.</p>
+    </section>
+  </main>
+  <Footer />
+</Page>
+
+<script src="../scripts/home.js"></script>

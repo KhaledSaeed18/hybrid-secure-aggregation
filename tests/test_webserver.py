@@ -13,15 +13,43 @@ from pathlib import Path
 
 import pytest
 
-from secagg import webserver
-from secagg.site import FILES, PAGE_DIRECTORY, ROUNDS, index
-from secagg.webserver import create_server, page_url
+from secagg import site, webserver
+from secagg.site import ROUNDS, index
+from secagg.webserver import DOCS_POLICY, POLICY, SEARCH_POLICY, create_server, page_url
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "run_web.py"
 
 
+# A small build, so that these tests need no Node.js. Each file has its own name as its content.
+PAGES = {
+    "index.html": "text/html; charset=utf-8",
+    "simulation.html": "text/html; charset=utf-8",
+    "docs.html": "text/html; charset=utf-8",
+    "404.html": "text/html; charset=utf-8",
+    "docs/reference/security.html": "text/html; charset=utf-8",
+    "_astro/home.CcZ1.js": "text/javascript; charset=utf-8",
+    "_astro/style.B2-x.css": "text/css; charset=utf-8",
+    "icons.svg": "image/svg+xml",
+    "familjen-grotesk.woff2": "font/woff2",
+    "pagefind/wasm.en.pagefind": "application/octet-stream",
+}
+
+
 @pytest.fixture(scope="module")
-def server():
+def build(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("web") / "dist"
+    for name in PAGES:
+        (directory / name).parent.mkdir(parents=True, exist_ok=True)
+        (directory / name).write_text(name)
+    (directory.parent / "outside.txt").write_text("not part of the site")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(site, "PAGE_DIRECTORY", directory)
+        patch.setattr(webserver, "PAGE_DIRECTORY", directory)
+        yield directory
+
+
+@pytest.fixture(scope="module")
+def server(build):
     with create_server(0) as running:
         thread = threading.Thread(target=running.serve_forever, args=(0.05,))
         thread.start()
@@ -58,16 +86,38 @@ def test_it_listens_on_the_loopback_address_only(server):
     assert page_url(server) == f"http://127.0.0.1:{server.server_port}/"
 
 
-@pytest.mark.parametrize("name", FILES)
+@pytest.mark.parametrize("name", PAGES)
 def test_the_files_of_the_site(server, name):
     response, body = request(server, f"/{name}")
-    assert response.status == 200 and body == (PAGE_DIRECTORY / name).read_bytes()
-    assert response.getheader("Content-Type") == FILES[name]
+    assert response.status == 200 and body == name.encode()
+    assert response.getheader("Content-Type") == PAGES[name]
+
+
+def test_without_a_build_there_is_no_server(monkeypatch, tmp_path):
+    monkeypatch.setattr(site, "PAGE_DIRECTORY", tmp_path)
+    with pytest.raises(ValueError, match="npm run build"):
+        create_server(0)
+
+
+@pytest.mark.parametrize("name", [name for name in PAGES if name.endswith(".html")])
+def test_only_the_documentation_brings_its_own_policy(server, name):
+    """Its pages have inline scripts, so their own policy names the hash of each one."""
+    response, _ = request(server, f"/{name}")
+    own = name.startswith("docs") or name == "404.html"
+    assert response.getheader("Content-Security-Policy") == (DOCS_POLICY if own else POLICY)
+    assert "frame-ancestors 'none'" in DOCS_POLICY
+
+
+def test_only_the_search_may_run_webassembly(server):
+    """Its worker has the policy that comes with its own file, not that of the page."""
+    response, _ = request(server, "/pagefind/wasm.en.pagefind")
+    assert response.getheader("Content-Security-Policy") == SEARCH_POLICY
+    assert "'wasm-unsafe-eval'" in SEARCH_POLICY and "wasm" not in POLICY
 
 
 def test_the_bare_address_shows_the_first_page(server):
     _, body = request(server, "/")
-    assert body == (PAGE_DIRECTORY / "index.html").read_bytes()
+    assert body == b"index.html"
 
 
 @pytest.mark.parametrize("path", ["/", "/rounds/index.json", "/nothing"])
@@ -104,8 +154,8 @@ def test_each_name_runs_its_round(server, quick_replay, name):
 
 
 @pytest.mark.parametrize("path", [
-    "/page/index.html", "/../webserver.py", "/%2e%2e/webserver.py", "/style.css/",
-    "/icons-license.txt", "/~/.secagg/client1.key", "/rounds", "/rounds/",
+    "/page/index.html", "/../webserver.py", "/%2e%2e/webserver.py", "/icons.svg/",
+    "/../outside.txt", "/docs", "/docs/", "/_astro/", "/~/.secagg/client1.key", "/rounds", "/rounds/",
     "/rounds/unknown-1.json", "/rounds/attack-0.json", "/rounds/attack-6.json",
     "/rounds/attack.json", "/rounds/honest-2.json", "/rounds/../rounds/attack-1.json",
     "/rounds/attack-" + "9" * 5000 + ".json",
@@ -198,25 +248,27 @@ def test_no_round_runs_for_a_browser_that_has_left(server, quick_replay):
     assert quick_replay == [("honest", 1)]
 
 
-# --- the files of the page
-
-
 # --- the script
 
 
 # A shell starts its background jobs with Ctrl-C ignored, and a child process inherits that. This
-# puts the normal handling back, so the test does not depend on how pytest was started.
+# puts the normal handling back, so the test does not depend on how pytest was started. It also
+# replaces the build of the pages.
 WITH_CTRL_C = """
-import runpy, signal, sys
+import pathlib, runpy, signal, sys
 signal.signal(signal.SIGINT, signal.default_int_handler)
-sys.argv = sys.argv[1:]
+script, build = sys.argv[1:3]
+sys.path.insert(0, str(pathlib.Path(script).parents[1] / "src"))
+from secagg import site, webserver
+site.PAGE_DIRECTORY = webserver.PAGE_DIRECTORY = pathlib.Path(build)
+sys.argv = [script, *sys.argv[3:]]
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
 
 
-def test_run_web_serves_until_ctrl_c():
+def test_run_web_serves_until_ctrl_c(build):
     process = subprocess.Popen(
-        [sys.executable, "-B", "-c", WITH_CTRL_C, str(SCRIPT), "--port", "0"],
+        [sys.executable, "-B", "-c", WITH_CTRL_C, str(SCRIPT), str(build), "--port", "0"],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=os.environ.copy(),
     )
     try:
@@ -236,10 +288,12 @@ def test_run_web_serves_until_ctrl_c():
 
 
 @pytest.mark.parametrize("port", ["taken", "70000"])
-def test_run_web_reports_a_port_that_it_cannot_use(port):
+def test_run_web_reports_a_port_that_it_cannot_use(build, port):
     with socket.create_server(("127.0.0.1", 0)) as other:
         port = str(other.getsockname()[1]) if port == "taken" else port
-        done = subprocess.run([sys.executable, "-B", str(SCRIPT), "--port", port],
-                              capture_output=True, text=True, timeout=30)
+        done = subprocess.run(
+            [sys.executable, "-B", "-c", WITH_CTRL_C, str(SCRIPT), str(build), "--port", port],
+            capture_output=True, text=True, timeout=30,
+        )
     assert done.returncode == 1 and done.stdout == ""
     assert done.stderr.startswith("error: ") and done.stderr.count("\n") == 1

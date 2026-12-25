@@ -1,7 +1,8 @@
 """The web site: its pages, its rounds, and a recording of both (design section 12c, DS-27).
 
 The pages ask for a round by a fixed name such as rounds/attack-3.json. The local server answers
-with a new round, and the public site with a recorded one, so both run the same pages.
+with a new round, and the public site with a recorded one, so both run the same pages. The pages
+are an Astro project in the directory web, and this module uses what its build has written.
 """
 
 import json
@@ -12,25 +13,22 @@ from secagg.replay import catalogue, replay
 from secagg.scenarios import SCENARIOS
 from secagg.trace import VIEW_COHORT
 
-PAGE_DIRECTORY = pathlib.Path(__file__).resolve().parent / "page"
-LICENCES = ("icons-license.txt", "familjen-grotesk-license.txt")
-_TEXT = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
+PAGE_DIRECTORY = pathlib.Path(__file__).resolve().parents[2] / "web" / "dist"
 INDEX = "rounds/index.json"
-
-# The only files there are, with their types.
-FILES = {name: f"{_TEXT[pathlib.Path(name).suffix]}; charset=utf-8" for name in (
-    "index.html", "home.css", "home.js",
-    "simulation.html", "simulation.css", "simulation.js",
-    "style.css", "dom.js", "round.js", "rounds.js", "stage.js",
-)} | {
-    "icons.svg": "image/svg+xml",
-    "favicon.svg": "image/svg+xml",
-    "favicon.ico": "image/x-icon",
-    "apple-touch-icon.png": "image/png",
-    "familjen-grotesk.woff2": "font/woff2",
-    "sum.webp": "image/webp",
-    "masked.webp": "image/webp",
-    "social.jpg": "image/jpeg",  # for the previews of other sites that link here
+_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+    ".json": "application/json",
+    ".xml": "application/xml",
+    ".svg": "image/svg+xml",
+    ".ico": "image/x-icon",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".webp": "image/webp",
+    ".woff2": "font/woff2",
+    ".wasm": "application/wasm",
 }
 
 # Every round that can be asked for: its name, the scenario and the attacked client. Without an
@@ -42,6 +40,22 @@ ROUNDS = {
 }
 
 
+def files() -> dict[str, str]:
+    """Return the name and the content type of every file of the built pages.
+
+    Raises ValueError if the pages have not been built.
+    """
+    if not (PAGE_DIRECTORY / "index.html").is_file():
+        raise ValueError(
+            "the web pages are not built: run 'npm ci' and 'npm run build' in the directory web")
+    paths = sorted(path for path in PAGE_DIRECTORY.rglob("*") if path.is_file())
+    return {
+        path.relative_to(PAGE_DIRECTORY).as_posix():
+            _TYPES.get(path.suffix, "application/octet-stream")
+        for path in paths
+    }
+
+
 def index(recorded: str | None = None) -> dict:
     """Return the list of the scenarios. recorded is the date of a recording, None if live."""
     return {"recorded": recorded, "scenarios": catalogue()}
@@ -50,14 +64,17 @@ def index(recorded: str | None = None) -> dict:
 def record_site(directory: pathlib.Path, recorded: str) -> None:
     """Run every round once and write the whole site to a new directory.
 
-    Raises ValueError if a round does not end as the design predicts, and leaves no site then.
+    Raises ValueError if the pages are not built or a round does not end as the design predicts,
+    and leaves no site then.
     """
+    names = files()  # before the rounds, which take a minute
     rounds = {name: replay(*wanted) for name, wanted in ROUNDS.items()}
     wrong = [name for name, answer in rounds.items() if not answer["result"]["as_expected"]]
     if wrong:
         raise ValueError(f"not as the design predicts: {', '.join(wrong)}")
     directory.mkdir(parents=True)
-    for name in (*FILES, *LICENCES):
+    for name in names:
+        (directory / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(PAGE_DIRECTORY / name, directory / name)
     (directory / "rounds").mkdir()
     for name, answer in {INDEX: index(recorded), **rounds}.items():

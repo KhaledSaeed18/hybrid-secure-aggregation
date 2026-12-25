@@ -1,0 +1,45 @@
+/* The documentation in the colours and the typeface of the project (docs/brand/README.md). */
+
+@font-face {
+  font-family: "Familjen Grotesk";
+  src: url("/familjen-grotesk.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+:root {
+  --sl-font: "Familjen Grotesk", "Avenir Next", "Segoe UI";
+  --sl-color-accent-low: #17352a;
+  --sl-color-accent: #2f7550;
+  --sl-color-accent-high: #bfddcb;
+  --sl-color-white: #ffffff;
+  --sl-color-gray-1: #e0f0e6;
+  --sl-color-gray-2: #c3d1c9;
+  --sl-color-gray-3: #94a89c;
+  --sl-color-gray-4: #55665c;
+  --sl-color-gray-5: #2b4337;
+  --sl-color-gray-6: #0f2b1f;
+  --sl-color-black: #041e13;
+  /* The notes, which are blue otherwise */
+  --sl-color-blue-low: #17352a;
+  --sl-color-blue: #3f8562;
+  --sl-color-blue-high: #bfddcb;
+}
+
+:root[data-theme="light"] {
+  --sl-color-accent-low: #e0f0e6;
+  --sl-color-accent: #2f7550;
+  --sl-color-accent-high: #235c3e;
+  --sl-color-white: #17261e;
+  --sl-color-gray-1: #17261e;
+  --sl-color-gray-2: #2d3d34;
+  --sl-color-gray-3: #55665c;
+  --sl-color-gray-4: #6f8076;
+  --sl-color-gray-5: #a9bdb1;
+  --sl-color-gray-6: #e0f0e6;
+  --sl-color-gray-7: #f1f8f4;
+  --sl-color-black: #ffffff;
+  --sl-color-blue-low: #f1f8f4;
+  --sl-color-blue: #2f7550;
+  --sl-color-blue-high: #235c3e;
+}

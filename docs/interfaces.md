@@ -604,28 +604,28 @@ Both return only what `json.dumps` accepts. `replay` raises `ValueError` for an 
 ## site.py
 
 ```python
-PAGE_DIRECTORY                          # src/secagg/page/
-FILES: dict[str, str]                   # name of a file of the site -> its content type
-LICENCES: tuple[str, ...]               # licences of the icons and the typeface, copied with the site
+PAGE_DIRECTORY                          # web/dist/, written by npm run build
 ROUNDS: dict[str, tuple[str, int]]      # "rounds/attack-3.json" -> ("attack", 3); 67 names
 INDEX = "rounds/index.json"
+files() -> dict[str, str]                           # name of a built file -> its content type
 index(recorded: str | None = None) -> dict          # {"recorded": day or None, "scenarios": catalogue()}
 record_site(directory: Path, recorded: str) -> None # runs all rounds, writes the site as plain files
 ```
 
-A scenario with an attack has a round for each of the five targets, any other one a round with target 1. `record_site` raises `ValueError` and writes nothing if a round does not end as the design predicts, and `FileExistsError` if the directory exists.
+A scenario with an attack has a round for each of the five targets, any other one a round with target 1. `files` raises `ValueError` if the pages are not built. `record_site` does too, before any round runs. It also raises `ValueError` and writes nothing if a round does not end as the design predicts, and `FileExistsError` if the directory exists.
 
 ## webserver.py
 
 ```python
 create_server(port: int) -> ThreadingHTTPServer     # bound to 127.0.0.1; port 0 picks a free one
+policy(name: str) -> str                            # the content security policy of an answer
 page_url(server) -> str
 ```
 
 | Path | Answer |
 |---|---|
 | `/` | the first page, `index.html` |
-| `/` and a name of `FILES` | that file |
+| `/` and a name of `files()`, as it was when the server started | that file |
 | `/rounds/index.json` | `index()` as JSON |
 | `/` and a name of `ROUNDS` | `replay` of that scenario and target as JSON: a new round for every request |
 
@@ -633,11 +633,11 @@ Status 403 with `{"error": ...}` for a foreign `Host` or another site, 404 for a
 
 ## scripts/run_web.py
 
-`scripts/run_web.py [--port 8000] [--open]`: prints the address of the site and serves it until Ctrl-C, which ends it with status 0. `--open` also opens the browser. Status 1 with a one-line message if the port is taken or not a port.
+`scripts/run_web.py [--port 8000] [--open]`: prints the address of the site and serves it until Ctrl-C, which ends it with status 0. `--open` also opens the browser. Status 1 with a one-line message if the port is taken or not a port, or if the pages are not built.
 
 ## scripts/build_site.py
 
-`scripts/build_site.py DIRECTORY`: `record_site` with today's date, about one minute. Status 1 with a one-line message if the directory exists or a round is wrong. `.github/workflows/site.yml` runs it for every push to the main branch and publishes the result with GitHub Pages.
+`scripts/build_site.py DIRECTORY`: `record_site` with today's date, about one minute. Status 1 with a one-line message if the directory exists, the pages are not built or a round is wrong. `.github/workflows/site.yml` runs it for every push to the main branch and publishes the result with GitHub Pages.
 
 # Module Interfaces: the Same Model for Everyone
 

@@ -492,7 +492,7 @@ Limits, stated plainly:
 
 ## 12c. Extension: a web site for the demonstration
 
-The site has two pages. The first one explains the project. The second one is the simulation: the user picks a scenario and a client to attack, and watches the messages of the round, what each client sends, whether the pair masks cancel, and what the server can read from the sum. It always shows five clients; other numbers are for `run_demo.py` and `run_training.py`. Everything on it can be used with the keyboard alone. The drawing has three layouts, for wide screens, tablets and phones. `scripts/run_web.py` serves the site on this computer, and `scripts/build_site.py` writes it as plain files for the public site. It is a tool for looking, like the round view, and not part of the protocol: no protocol module knows about it, and it adds no library.
+The site has two pages and a documentation. The first page explains the project. The second one is the simulation: the user picks a scenario and a client to attack, and watches the messages of the round, what each client sends, whether the pair masks cancel, and what the server can read from the sum. It always shows five clients; other numbers are for `run_demo.py` and `run_training.py`. Everything on it can be used with the keyboard alone. The drawing has three layouts, for wide screens, tablets and phones. `scripts/run_web.py` serves the site on this computer, and `scripts/build_site.py` writes it as plain files for the public site. It is a tool for looking, like the round view, and not part of the protocol: no protocol module knows about it, and it adds no library.
 
 **What is shown is real.** Every round on the site is a round of the real clients and the real server through `run_round`: a new one for every request on this computer, a recorded one on the public site (DS-27). The picture of a client is its training sample. The picture of an upload is the first 784 numbers of the masked update that the server received. The picture on the server's side is the result of the attack's own reconstruction, also when a defence has made it useless. The verdict comes from the same function as that of `run_demo.py`.
 
@@ -502,9 +502,9 @@ The site has two pages. The first one explains the project. The second one is th
 
 - It listens on 127.0.0.1 only. There is no option for another address.
 - It answers only requests whose `Host` is its own address, so that a web site cannot reach it through a name that it points to 127.0.0.1 (DNS rebinding). A request that the browser marks as coming from another site is refused.
-- It knows a fixed list of paths, one for each file and one for each round (a scenario with an attacked client), and never turns a path of a request into a file name. It accepts GET only and reads no parameters.
+- It knows a fixed list of paths, one for each file of the built pages, listed once at the start, and one for each round (a scenario with an attacked client). It never turns a path of a request into a file name. It accepts GET only and reads no parameters.
 - One round runs at a time.
-- The pages load nothing from the internet, not even their typeface, and a content security policy forbids inline scripts and every other origin.
+- The pages load nothing from the internet, not even their typeface, and a content security policy forbids every other origin. On the first page and the simulation it also forbids inline scripts. A page of the documentation has a few small ones from its theme, so its policy names the SHA-256 hash of each and allows no other; the search there may run WebAssembly.
 
 **DS-27: the public site is a recording.** It consists of plain files, and no program of this project runs behind it. So there is nothing on it to attack that could reach a key, and nothing that a visitor sends is processed.
 
@@ -513,6 +513,8 @@ The site has two pages. The first one explains the project. The second one is th
 - The simulation says that the rounds are recordings, and from which day. A visitor who wants new rounds runs the program.
 - The site is built from the public repository after every change of its main branch, so it always shows the present code.
 - A static host sends no headers of its own choice. The pages therefore carry the content security policy themselves as well.
+
+**How the site is built.** The pages are an Astro project in `web/`. Astro is a tool of the build only: it writes plain files to `web/dist/`, and no framework runs in the browser. The documentation uses the theme Starlight, and its reference pages are made from `docs/*.md` at every build, so these files stay the only source. `run_web.py` and `build_site.py` use the finished files and stop with a message if there are none. The addresses `/` and `/simulation.html` are fixed, because links lead there.
 
 **How the simulation is built.** Small script files without a framework: `dom.js` (helpers), `rounds.js` (asks for rounds), `round.js` (one round and how far the reader has come), `stage.js` (the picture) and `simulation.js` (controls and words). The first page has its own `home.js` and uses the same picture. The picture is always computed from the round and the position alone, so every step can be reached from every other one, forwards and backwards. Movements only decorate a step: stopping one, or switching movement off in the system settings, never changes what is shown in the end. While the controls name another scenario than the picture, the picture is dimmed and locked. The icons are copies from the open-source set Lucide, stored in `icons.svg` with their licence beside them. The typeface is a file of the site as well. The logo, the colours and their meaning are described in [docs/brand/README.md](brand/README.md).
 
@@ -598,7 +600,8 @@ src/secagg/
   trace.py      the message flow of one round as a table and a picture
   replay.py     one round as plain data for the web page           (section 12c)
   site.py       the files and the rounds of the web site, and its recording   (section 12c)
-  webserver.py  the local web server; page/ holds the HTML, CSS and JavaScript   (section 12c)
+  webserver.py  the local web server   (section 12c)
+web/            the pages of the web site and the documentation, an Astro project   (section 12c)
 scripts/        setup_keys.py, run_server.py, run_client.py, run_demo.py,
                 run_training.py, verify_evidence.py, show_round.py, run_web.py,
                 build_site.py
