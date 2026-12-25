@@ -4,6 +4,7 @@ import starlight from "@astrojs/starlight";
 import rehypeKatex from "rehype-katex";
 import remarkMath from "remark-math";
 import { docsPolicy } from "./scripts/docs-policy.mjs";
+import { tableFrames } from "./scripts/table-frames.mjs";
 import { sidebar } from "./src/sidebar.mjs";
 import { ADDRESS } from "./src/site.mjs";
 
@@ -18,7 +19,7 @@ export default defineConfig({
   markdown: {
     processor: unified({
       remarkPlugins: [remarkMath],
-      rehypePlugins: [[rehypeKatex, { strict: "error", throwOnError: true }]],
+      rehypePlugins: [[rehypeKatex, { strict: "error", throwOnError: true }], tableFrames],
     }),
   },
   vite: {

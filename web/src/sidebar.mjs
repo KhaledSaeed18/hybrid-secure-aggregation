@@ -9,7 +9,6 @@ const group = (label, folder, names, collapsed = true) => ({
 export const sidebar = [
   { label: "Overview", slug: "docs" },
   "docs/start/five-minutes",
-  { label: "Simulation", link: "/simulation.html" },
   group("Foundations", "foundations", [
     "federated-learning", "neural-network", "updates-leak", "secure-aggregation",
     "model-inconsistency",
@@ -36,4 +35,6 @@ export const sidebar = [
   group("Guides", "guides", ["install", "scenarios", "by-hand", "simulation", "troubleshooting"]),
   group("Project", "project", ["status", "lessons", "future", "glossary", "references", "credits"]),
   group("Reference", "reference", ["design-spec", "security", "interfaces"]),
+  // Not a page of the documentation: docs.css sets it apart and gives it an arrow.
+  { label: "Simulation page", link: "/simulation.html", attrs: { "data-leaves-docs": "" } },
 ];

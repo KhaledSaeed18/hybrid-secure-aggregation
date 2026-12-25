@@ -76,6 +76,20 @@
 .menu-end { margin: 0; padding: 1rem 0.5rem; border-top: 1px solid var(--hair); }
 .menu-end a { color: var(--good); }
 
+/* On a wide screen both side columns have a fixed width and the text fills all the room between. */
+[data-has-sidebar] .main-pane .sl-container { max-width: none; }
+@media (min-width: 72rem) {
+  :root { --contents: 16rem; }
+  .right-sidebar-container { flex: none; width: var(--contents); }
+  .right-sidebar { right: 0; width: var(--contents); }
+  .right-sidebar-panel .sl-container { width: auto; max-width: none; }
+  [data-has-sidebar][data-has-toc] .main-pane { flex: 1; width: auto; min-width: 0; }
+}
+
+/* A table is as wide as the text. If it needs more, it scrolls in its frame (table-frames.mjs). */
+.table-frame { overflow-x: auto; }
+.sl-markdown-content .table-frame table:not(.not-content *) { display: table; width: 100%; }
+
 /* Headings, the chosen page and the frames follow the other pages. */
 .sl-markdown-content :is(h2, h3, h4), h1#_top {
   font-weight: 600;
@@ -84,6 +98,20 @@
 .sidebar-content a[aria-current="page"], .sidebar-content a[aria-current="page"]:is(:hover, :focus) {
   color: var(--good-strong);
   background: var(--chosen);
+}
+/* The last link leads out of the documentation. The arrow shows it. */
+.top-level > li:has(> [data-leaves-docs]) {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--hair);
+}
+.sidebar-content [data-leaves-docs] { display: flex; align-items: center; justify-content: space-between; }
+.sidebar-content [data-leaves-docs]::after {
+  content: "";
+  width: 1.1rem;
+  height: 1.1rem;
+  background: currentColor;
+  mask: url("/arrow-up-right.svg") center / contain no-repeat;
 }
 .sidebar-content a, .pagination-links a, starlight-toc a { border-radius: var(--radius); }
 .closing { margin-top: 3rem; }
@@ -98,9 +126,8 @@
 
 .sl-markdown-content figure img {
   width: 100%;
-  max-width: 44rem;
-  height: auto;
-  margin-inline: auto;
+  max-height: 44rem;         /* a tall drawing stands in the middle of its frame */
+  object-fit: contain;
   padding: 1rem;
   border: 1px solid var(--hair);
   border-radius: var(--radius);
@@ -113,12 +140,12 @@
 }
 
 .sl-markdown-content figure img[src$=".jpg"] {
+  max-height: none;
   padding: 0;
 }
 
 .sl-markdown-content figcaption {
-  max-width: 44rem;
-  margin: 0.6rem auto 0;
+  margin: 0.6rem 0 0;
   color: var(--sl-color-gray-3);
   font-size: var(--sl-text-sm);
   text-align: center;
@@ -131,7 +158,7 @@
 }
 
 /* A formula has a hidden copy for screen readers. It must scroll with its table or formula. */
-.sl-markdown-content :is(table, .katex-display) {
+.sl-markdown-content :is(.table-frame, .katex-display) {
   position: relative;
 }
 
