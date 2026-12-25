@@ -147,6 +147,7 @@
         <li>A server that sends the same rigged model to every client is not noticed, and it can still <a href="simulation.html#scenario=same-model&amp;target=2">read some images out of the correct sum</a>. Nor is one that announces a false sum.</li>
         <li>The sum itself says something about the values in it, and seven clients at most are a small crowd. Two runs with different numbers of clients reveal the updates of the extra ones.</li>
         <li>With recovery from lost clients switched on, a server can <a href="simulation.html#scenario=recovery-difference&amp;target=3">learn one update from two rounds</a>. That is why it is off unless asked for.</li>
+        <li>Every client is assumed to follow the protocol. With recovery switched on, one client that helps the server is enough to expose the update of another client with five or seven clients, and two with four or six.</li>
       </ul>
       <p>It is a project for learning, not a product. Every byte format, choice and limit is written down in the <a href="https://github.com/KhaledSaeed18/hybrid-secure-aggregation/blob/main/docs/design-spec.md">design</a> and the <a href="https://github.com/KhaledSaeed18/hybrid-secure-aggregation/blob/main/docs/security.md">security properties</a>.</p>
     </section>

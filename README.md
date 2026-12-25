@@ -50,6 +50,8 @@ An attacked round with defence B: the server sends different round messages, the
 
 The defences mitigate model inconsistency only. The authors of the paper call them heuristic and say they do not stop all attacks; this project claims the same. The system does not protect against a server that sends the same malicious model to every client (the scenario `same-model` shows this), returns a false sum, or stops the protocol, or against what the sum itself reveals. A round stops if any client is missing, unless dropout recovery is switched on.
 
+All clients are assumed to be honest. With dropout recovery on, one client that works with the server is enough to expose a single update with five or seven clients, and two with four or six ([security properties](docs/security.md), C1).
+
 ## Install
 
 Needs Python 3 and the libraries in `requirements.txt` (exact versions are pinned).
