@@ -3,7 +3,7 @@
 # Hybrid Secure Aggregation for Federated Learning with a Guard Against Model Inconsistency
 
 [![Web site](https://img.shields.io/website?url=https%3A%2F%2Fsecagg.khaledsaeed.tech&label=web%20site&up_message=online&down_message=offline&style=flat-square&labelColor=041E13&up_color=2F7550)](https://secagg.khaledsaeed.tech/)
-[![Tests: 3,769](https://img.shields.io/badge/tests-3%2C769-2F7550?style=flat-square&labelColor=041E13)](#run-the-tests)
+[![Tests: 3,777](https://img.shields.io/badge/tests-3%2C777-2F7550?style=flat-square&labelColor=041E13)](#run-the-tests)
 [![Python 3.15](https://img.shields.io/badge/python-3.15-2F7550?style=flat-square&labelColor=041E13&logo=python&logoColor=9FDDB8)](#install)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-2F7550?style=flat-square&labelColor=041E13)](LICENSE)
 [![Paper: arXiv 2111.07380](https://img.shields.io/badge/paper-arXiv%3A2111.07380-2F7550?style=flat-square&labelColor=041E13)](https://arxiv.org/abs/2111.07380)
@@ -232,7 +232,7 @@ Eight clients could reach a sum of exactly 2^31, which would decode wrongly. Wit
 
 ```
 src/secagg/    the protocol code
-tests/         3,769 tests, about one file per module, plus fuzz, hostile-peer and property suites
+tests/         3,777 tests, about one file per module, plus fuzz, hostile-peer and property suites
 web/           the pages of the web site and the documentation (Astro)
 scripts/       key setup, the server, the client, the demonstration, training,
                the evidence check, the round view, the web site

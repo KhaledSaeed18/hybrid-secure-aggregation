@@ -1,5 +1,7 @@
 ---
 import Page from "../layouts/Page.astro";
+import Closing from "../components/Closing.astro";
+import "../styles/shared.css";
 import "../styles/style.css";
 import "../styles/simulation.css";
 ---
@@ -14,9 +16,11 @@ import "../styles/simulation.css";
     description: "Follow every message of a secure aggregation round, honest or attacked, and see what the server can read in the end.",
   }}
 >
-  <p id="source" slot="bar"></p>
   <header>
-    <h1>What can the server read?</h1>
+    <div>
+      <h1>What can the server read?</h1>
+      <p id="source"></p>
+    </div>
     <form id="setup">
       <label for="scenario">Scenario</label>
       <select id="scenario"></select>
@@ -69,6 +73,7 @@ import "../styles/simulation.css";
       <dl id="facts"></dl>
     </section>
   </main>
+  <Closing />
 </Page>
 
 <script src="../scripts/simulation.js"></script>

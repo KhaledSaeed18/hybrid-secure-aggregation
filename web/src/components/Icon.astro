@@ -1,0 +1,9 @@
+---
+// An icon of icons.svg, drawn into the page during the build, so it is there without a script.
+import { readFileSync } from "node:fs";
+
+const { name, ...attributes } = Astro.props;
+const [, drawing] = readFileSync("public/icons.svg", "utf-8").match(
+  new RegExp(`<symbol id="icon-${name}"[^>]*>(.*?)</symbol>`));
+---
+<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" {...attributes} set:html={drawing} />

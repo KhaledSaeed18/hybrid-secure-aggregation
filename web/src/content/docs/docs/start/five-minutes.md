@@ -41,7 +41,7 @@ Every step above can work perfectly and still protect nothing. A malicious serve
 | Attack, defence A | Noise |
 | Attack, defence B | Nothing: no client uploads |
 
-The results come from real rounds with real processes, for three to seven clients, and 3,769 automated tests hold them in place. [All results](/docs/testing/scenarios.html).
+The results come from real rounds with real processes, for three to seven clients, and 3,777 automated tests hold them in place. [All results](/docs/testing/scenarios.html).
 
 ## The limits
 

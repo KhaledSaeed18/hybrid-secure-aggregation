@@ -1,9 +1,9 @@
 ---
 title: "The test suite"
-description: "3,769 tests by area, and how they grew with the project."
+description: "3,777 tests by area, and how they grew with the project."
 ---
 
-The suite has 3,769 automated tests, written with pytest ([pytest](/docs/project/references.html#pytest)). All of them pass. The last full run took 293 seconds on a laptop. Many tests run the same check with different inputs, and each input counts as one test.
+The suite has 3,777 automated tests, written with pytest ([pytest](/docs/project/references.html#pytest)). All of them pass. The last full run took 304 seconds on a laptop. Many tests run the same check with different inputs, and each input counts as one test.
 
 | Area | Tests | What is checked |
 |---|---|---|
@@ -16,7 +16,7 @@ The suite has 3,769 automated tests, written with pytest ([pytest](/docs/project
 | Server and attack | 165 | Relaying, summing, late messages, reconstruction |
 | Complete rounds in one process | 37 | Every scenario, exact sums |
 | TCP, scripts and real processes | 174 | Lost and silent peers, scripts, exit status, no password in output |
-| Web site and its server | 261 | Data equals the round, no key in an answer, foreign hosts and paths refused, a wrong round is never published, every link and figure of these pages exists |
+| Web site and its server | 269 | Data equals the round, no key in an answer, foreign hosts and paths refused, a wrong round is never published, every link and figure of these pages exists |
 | Training and round view | 93 | Agreement with plain averaging, message table |
 | Several training steps | 141 | One step as before, no overflow, attacks and defences with up to ten steps |
 | Dropout recovery and secret sharing | 466 | Every choice of one or two lost clients, forged and moved shares and signatures, late uploads |
@@ -28,7 +28,7 @@ The suite has 3,769 automated tests, written with pytest ([pytest](/docs/project
 
 ## How it grew
 
-<figure><img src="/figures/test-growth.svg" width="400" height="192" alt="Bars for the number of passing tests after each stage, from 486 for the basic modules to 3,769 with the documentation site." loading="lazy"><figcaption>Number of passing tests after each stage of the project.</figcaption></figure>
+<figure><img src="/figures/test-growth.svg" width="400" height="192" alt="Bars for the number of passing tests after each stage, from 486 for the basic modules to 3,777 with the documentation site." loading="lazy"><figcaption>Number of passing tests after each stage of the project.</figcaption></figure>
 
 The largest steps came with the round and its defences, the evidence extension, dropout recovery, and the free number of clients. "First review" and "Hardening" contain tests that exist because somebody examined the code critically. "Robust" adds fuzzing and hostile byte streams, "Prop." the property tests.
 

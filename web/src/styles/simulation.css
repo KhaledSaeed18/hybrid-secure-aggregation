@@ -1,4 +1,4 @@
-/* The simulation page. style.css comes first. */
+/* The simulation page. shared.css and style.css come first. */
 
 header {
   display: flex;
@@ -6,10 +6,10 @@ header {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem 1.25rem;
-  padding: 0.7rem 1.5rem;
+  padding: 0.7rem var(--gutter);
 }
 
-h1 { margin: 0; font-size: 1.45rem; font-weight: 700; letter-spacing: -0.01em; }
+h1 { margin: 0; font-size: 1.6rem; font-weight: 600; letter-spacing: -0.025em; line-height: 1.15; }
 h2 { margin: 0; font-size: 1rem; font-weight: 600; }
 
 /* The controls */
@@ -46,7 +46,7 @@ select { width: 22rem; padding-right: 0.25rem; max-width: 100%; }
   min-width: 2rem;
   padding: 0.4rem 0.6rem;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--radius);
   text-align: center;
   cursor: pointer;
   transition: background-color 0.15s, border-color 0.15s;
@@ -65,11 +65,11 @@ select { width: 22rem; padding-right: 0.25rem; max-width: 100%; }
 main {
   display: grid;
   /* The drawing is as wide as its height allows, and the messages take the rest. */
-  --stage-height: max(20rem, 100vh - 15.75rem);
+  --stage-height: max(20rem, 100vh - 16.5rem);
   grid-template: "stage messages" auto "reading reading" auto
     / minmax(0, calc(var(--stage-height) * 960 / 590)) minmax(20.5rem, 1fr);
   gap: 0.75rem 1.5rem;
-  padding: 0 1.5rem 1rem;
+  padding: 0 var(--gutter) 1rem;
 }
 #stage-area { grid-area: stage; }
 #messages { grid-area: messages; display: flex; flex-direction: column; }
@@ -99,11 +99,11 @@ main {
   text-align: left;
 }
 #steps .done { border-left-color: var(--good); color: var(--ink); }
-#steps .current { background: var(--client-side); font-weight: 600; }
+#steps .current { background: var(--chosen); font-weight: 600; }
 #steps .different { border-left-color: var(--bad); }
 #steps .different .icon { color: var(--bad); }
-#steps button:hover { background: var(--server-side); }
-#steps .current:hover { background: var(--client-side); }
+#steps button:hover { background: var(--hover); }
+#steps .current:hover { background: var(--chosen); }
 #steps .name { flex: 1; }
 #steps .size { font-variant-numeric: tabular-nums; }
 
@@ -122,8 +122,8 @@ main {
 #note.verdict { font-weight: 600; }
 #note.warning .icon, #note.error .icon { color: var(--bad); }
 
-#source + .github { margin-left: 0; }
-#source { margin: 0 0.5rem 0 auto; color: var(--quiet); font-size: 0.9rem; }
+#source { min-height: 1.45em; margin: 0; color: var(--quiet); font-size: 0.9rem; }
+.closing { margin-inline: var(--gutter); }
 
 #facts {
   display: flex;
@@ -144,9 +144,7 @@ main {
     padding: 0 env(safe-area-inset-right) calc(4.25rem + env(safe-area-inset-bottom))
       env(safe-area-inset-left);
   }
-  nav { position: static; flex-wrap: wrap; }
-  #source + .github { margin-left: auto; }
-  #source { order: 1; width: 100%; margin: 0; }
+  .bar { position: static; }  /* the drawing needs the height */
 
   form { width: 100%; }
   select { flex: 1 1 calc(100% - 5rem); min-width: 0; }
@@ -168,7 +166,7 @@ main {
     inset: auto env(safe-area-inset-right) 0 env(safe-area-inset-left);
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 0.5rem;
-    padding: 0.5rem 1.5rem calc(0.5rem + env(safe-area-inset-bottom));
+    padding: 0.5rem var(--gutter) calc(0.5rem + env(safe-area-inset-bottom));
     background: var(--paper);
     border-top: 1px solid var(--line);
   }
@@ -177,7 +175,6 @@ main {
 }
 
 @media (max-width: 34rem) {
-  nav, header, main, .transport { padding-inline: 1rem; }
   form { display: grid; grid-template-columns: minmax(0, 1fr); }
   select { width: 100%; }
   #targets { justify-content: space-between; }
@@ -186,7 +183,7 @@ main {
   /* The two coloured bands reach the edges of the screen. The drawing leaves room for the words
      below it and for the buttons. */
   main { --stage-height: max(25rem, 100svh - 12rem); }
-  #stage-area { margin-inline: -1rem; }
+  #stage-area { margin-inline: calc(-1 * var(--gutter)); }
   .transport button { flex-direction: column; gap: 0.1rem; font-size: 0.85rem; }
   .transport .icon { width: 1.4rem; height: 1.4rem; }
 

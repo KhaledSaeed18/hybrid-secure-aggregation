@@ -1,6 +1,7 @@
 ---
 import Page from "../layouts/Page.astro";
 import Footer from "../components/Footer.astro";
+import "../styles/shared.css";
 import "../styles/style.css";
 import "../styles/home.css";
 ---
@@ -24,7 +25,8 @@ import "../styles/home.css";
           <a class="button" href="https://github.com/KhaledSaeed18/hybrid-secure-aggregation"><svg class="icon filled" viewBox="0 0 16 16" aria-hidden="true"><use href="#github-mark"/></svg>See the code</a>
         </p>
       </div>
-      <img src="sum.webp" width="1000" height="1000" alt="Five separate bars of green glass, one above the other. Together they read as a sum sign.">
+      <img class="by-day" loading="lazy" src="sum.webp" width="1000" height="1000" alt="Five separate bars of green glass, one above the other. Together they read as a sum sign.">
+      <img class="by-night" loading="lazy" src="sum-dark.webp" width="1000" height="1000" alt="Five separate bars of green glass, one above the other. Together they read as a sum sign.">
     </header>
 
     <figure id="round">

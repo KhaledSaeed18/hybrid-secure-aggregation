@@ -30,10 +30,11 @@ WEB = REPOSITORY / "web"
 PAGES = ("index.html", "simulation.html")
 DOCS = ("docs.html", "docs/reference/design-spec.html", "docs/reference/interfaces.html",
         "docs/reference/security.html")
+THEME_SCRIPT = '<script src="/theme.js"></script>'
 GITHUB = "https://github.com/KhaledSaeed18"
 ADDRESS = "https://secagg.khaledsaeed.tech/"
 SCRIPTS = sorted(path.name for path in (WEB / "src/scripts").iterdir())
-STYLES = ("style.css", "home.css", "simulation.css")
+STYLES = ("shared.css", "style.css", "home.css", "simulation.css")
 
 needs_build = pytest.mark.skipif(not (PAGE_DIRECTORY / "index.html").is_file(),
                                  reason="the web pages are not built")
@@ -161,7 +162,8 @@ def test_the_addresses_of_the_pages_stay():
 
 
 def test_the_sources_load_nothing_from_another_origin():
-    for text in (*map(script, SCRIPTS), *map(style, (*STYLES, "docs.css")), public("icons.svg")):
+    for text in (*map(script, SCRIPTS), *map(style, (*STYLES, "docs.css")), public("icons.svg"),
+                 public("theme.js")):
         addresses = re.findall(r"(?:https?:)?//[\w.-]+\.\w+[\w./-]*", text)
         assert set(addresses) <= {"http://www.w3.org/2000/svg"}
         assert "@import" not in text
@@ -210,8 +212,10 @@ def test_a_page_of_the_documentation_allows_only_its_own_scripts(page):
 def test_a_page_has_no_inline_code(page):
     """The content security policy would block it."""
     text = built(page)
-    assert len(re.findall(r"<script", text)) == len(re.findall(
-        r'<script type="module" src="/_astro/[^"]+"></script>', text)) == 1
+    # The first script sets the theme before anything is drawn, the other one is the page's own.
+    assert len(re.findall(r"<script", text)) == 2
+    assert text.index(THEME_SCRIPT) < text.index("</head>")
+    assert len(re.findall(r'<script type="module" src="/_astro/[^"]+"></script>', text)) == 1
     assert "<style" not in text and " style=" not in text and not re.search(r"\son\w+=", text)
     assert "innerHTML" not in all_scripts() and "eval(" not in all_scripts()
 
@@ -281,9 +285,55 @@ def test_the_logo_has_five_bars_and_its_masks_cancel(page):
     logo = re.search(r'<a class="logo".*?</a>', built(page), re.DOTALL)[0]
     assert len(re.findall(r'<path d="', logo)) == len(CLIENT_IDS)
     masks = re.findall(r"\.logo:hover path:nth-child\((\d)\) .*?\((-?\d+)px\)",
-                       style("style.css"))
+                       style("shared.css"))
     assert [int(bar) for bar, _ in masks] == list(CLIENT_IDS)
     assert sum(int(mask) for _, mask in masks) == 0
+
+
+@needs_build
+@pytest.mark.parametrize("page", (*PAGES, *DOCS, "404.html"))
+def test_every_page_has_the_same_bar_and_one_switch_for_the_theme(page):
+    text = built(page)
+    assert THEME_SCRIPT in text and "<starlight-theme-select" not in text
+    [switch] = re.findall(r'<button[^>]* id="theme"[^>]*>', text)
+    assert 'role="switch"' in switch and 'aria-label="Dark mode"' in switch
+    bar = re.search(r'<nav class="bar".*?</nav>', text, re.DOTALL)[0]
+    assert switch in bar
+    assert [address for address in re.findall(r'<a [^>]*href="([^"]+)"', bar)
+            if address.startswith("/")] == ["/", "/simulation.html", "/docs.html"]
+
+
+def test_the_dark_theme_is_neutral_and_easy_to_read():
+    """No green ground, and 5.5 to 1 or more between the words and every ground, in both themes."""
+    shared = style("shared.css")
+    light, dark = (dict(re.findall(r"--([\w-]+): (#[0-9a-f]{6});", block)) for block in (
+        re.search(r"^:root \{(.*?)^\}", shared, re.M | re.S)[1],
+        re.search(r'^:root\[data-theme="dark"\] \{(.*?)^\}', shared, re.M | re.S)[1]))
+    grounds = ("paper", "hover", "chosen", "client-side", "server-side")
+
+    def channels(colour):
+        return [int(colour[i:i + 2], 16) for i in (1, 3, 5)]
+
+    def luminance(colour):
+        parts = [c / 255 / 12.92 if c <= 10 else ((c / 255 + 0.055) / 1.055) ** 2.4
+                 for c in channels(colour)]
+        return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+
+    def contrast(one, two):
+        low, high = sorted((luminance(one), luminance(two)))
+        return (high + 0.05) / (low + 0.05)
+
+    for ground in (*grounds, "night"):
+        assert max(channels(dark[ground])) - min(channels(dark[ground])) <= 5, ground
+        assert luminance(dark[ground]) < 0.03
+    for theme in (light, {**light, **dark}):
+        for ground in grounds:
+            for words in ("ink", "text", "good-strong"):
+                assert contrast(theme[words], theme[ground]) >= 5.5, (words, ground)
+        for words in ("quiet", "good", "bad"):
+            assert contrast(theme[words], theme["paper"]) >= 5.5, words
+        for fill in ("fill", "fill-hover"):
+            assert contrast(theme["on-fill"], theme[fill]) >= 5.5
 
 
 @needs_build
@@ -363,6 +413,9 @@ def test_the_icons_are_exactly_those_that_the_site_uses():
     icons = re.findall(r'<symbol id="icon-([\w-]+)"', public("icons.svg"))
     pages = "".join(built(page) for page in PAGES)
     used = set(re.findall(r'href="#icon-([\w-]+)"', pages))
+    # The bar has its icons drawn in during the build, by Icon.astro.
+    used |= set(re.findall(r'<Icon name="([\w-]+)"', "".join(
+        path.read_text(encoding="utf-8") for path in (WEB / "src").rglob("*.astro"))))
     words = set(re.findall(r'"([\w-]+)"', all_scripts()))
     assert len(icons) == len(set(icons)) and used <= set(icons)
     assert set(icons) <= used | words

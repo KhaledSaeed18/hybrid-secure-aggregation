@@ -1,0 +1,161 @@
+/* What every page of the site shares: the home page, the simulation and the documentation.
+   The colours of both themes, the typeface, the bar at the top and the line of links at the end.
+   The colours and the logo are explained in docs/brand/README.md. */
+
+@font-face {
+  font-family: "Familjen Grotesk";
+  src: url("/familjen-grotesk.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  --ink: #17261e;
+  --text: #2d3d34;           /* long text in the documentation */
+  --quiet: #55665c;
+  --paper: #ffffff;
+  --hover: #eceef3;
+  --chosen: #e0f0e6;
+  --client-side: #e0f0e6;
+  --server-side: #eceef3;
+  --line: #a9bdb1;           /* around controls and pictures */
+  --hair: #d3dfd8;           /* between the parts of a page */
+  --good: #2f7550;
+  --good-strong: #235c3e;
+  --bad: #a3246a;            /* also told by words and by the dashes, never by the colour alone */
+  --fill: #2f7550;           /* the main button, with --on-fill for its words */
+  --fill-hover: #235c3e;
+  --on-fill: #ffffff;
+  --night: #041e13;          /* the end of the home page */
+  --mint: #9fddb8;
+
+  --bar: 3.5rem;
+  --gutter: 1.5rem;
+  --radius: 4px;
+  --font: "Familjen Grotesk", "Avenir Next", "Segoe UI", sans-serif;
+}
+
+/* Dark: neutral, almost black. Green is only for what is chosen, a link or a result. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: #ececee;
+  --text: #c9c9cf;
+  --quiet: #a6a6ae;
+  --paper: #0d0d0f;
+  --hover: #222226;
+  --chosen: #222226;
+  --client-side: #18181b;
+  --server-side: #27272b;
+  --line: #4a4a52;
+  --hair: #29292e;
+  --good: #9fddb8;
+  --good-strong: #c9ecd7;
+  --bad: #f58ac0;
+  --night: #18181b;
+}
+
+@media (max-width: 34rem) {
+  :root { --gutter: 1rem; }
+}
+
+/* The bar */
+
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: var(--bar);
+  padding-inline: var(--gutter);
+  background: var(--paper);
+  border-bottom: 1px solid var(--hair);
+  font: 1rem/1.45 var(--font);
+}
+.bar .icon { width: 1.1em; height: 1.1em; }
+.bar .page, .bar .tool {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  height: 2.5rem;
+  padding: 0 0.75rem;
+  color: var(--quiet);
+  background: none;
+  border: 0;
+  border-radius: var(--radius);
+  font-weight: 500;          /* the same for the chosen one, so that nothing moves */
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+.bar .page:hover, .bar .tool:hover { color: var(--ink); background: var(--hover); }
+.bar .page[aria-current] { color: var(--good-strong); background: var(--chosen); }
+.bar .tools { display: flex; align-items: center; gap: 0.25rem; margin: 0 -0.5rem 0 auto; }
+.bar .tool { justify-content: center; width: 2.5rem; padding: 0; color: var(--ink); }
+.bar .tool svg { display: block; width: 1.35rem; height: 1.35rem; }
+.bar .github svg { fill: currentColor; }
+.bar :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+
+.icon {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* The switch shows where it leads: the moon by day, the sun by night. */
+.bar #theme svg:last-child { display: none; }
+:root[data-theme="dark"] .bar #theme svg:first-child { display: none; }
+:root[data-theme="dark"] .bar #theme svg:last-child { display: block; }
+:root:not([data-theme]) .bar #theme { display: none; }  /* without a script it could do nothing */
+
+/* The logo: five bars, one for each client. Each bar is slid by a mask, and the masks add up to
+   zero. When they cancel, the bars read as a sum sign. */
+
+.logo { display: block; margin-right: 1rem; color: var(--good); border-radius: var(--radius); }
+.logo svg { display: block; width: auto; height: 1.9rem; overflow: visible; fill: currentColor; }
+.logo .word { fill: var(--ink); }
+.logo path { transition: transform 0.45s cubic-bezier(0.3, 0, 0.1, 1); }
+.logo:hover path:nth-child(1) { transform: translateX(-5px); }
+.logo:hover path:nth-child(2) { transform: translateX(8px); }
+.logo:hover path:nth-child(3) { transform: translateX(-6px); }
+.logo:hover path:nth-child(4) { transform: translateX(7px); }
+.logo:hover path:nth-child(5) { transform: translateX(-4px); }
+
+@media (max-width: 34rem) {
+  .bar .page > .icon { display: none; }  /* the words are enough */
+  .bar .page { padding-inline: 0.6rem; }
+  .bar .tools { gap: 0; }
+  /* Only the sum sign, so that the bar is the same line on every page */
+  .logo { width: 1.75rem; margin-right: 0.5rem; }
+  .logo .word { display: none; }
+}
+
+@media (max-width: 22rem) {
+  .bar { gap: 0.1rem; }
+  .bar .page { padding-inline: 0.3rem; }
+}
+
+/* The line of links at the end of the simulation and of the documentation */
+
+.closing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 1.5rem;
+  padding-block: 1rem;
+  color: var(--quiet);
+  border-top: 1px solid var(--hair);
+  font: 0.95rem/1.45 var(--font);
+}
+.closing span { margin-right: auto; }
+.closing a { padding-block: 0.2rem; color: var(--quiet); text-decoration: none; }
+.closing a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 0.2em; }
+
+@media (prefers-reduced-motion: reduce) {
+  .bar *, .logo path { transition: none !important; }
+}

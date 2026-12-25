@@ -10,7 +10,7 @@ description: "The goals of the project, what came of each, and where to find it.
 | Protocol | One process for the server and one for each client, over TCP. In an honest round the server's result equals the true sum exactly, on all 25,450 numbers | [One round](/docs/protocol/round.html), [results](/docs/testing/scenarios.html) |
 | Attack | The server's result equals the target's update at the attacked positions, and the target's picture is rebuilt without an error | [Suppression](/docs/attack/suppression.html) |
 | Defences | Defence A alone: the result is noise. Defence B alone: no client uploads. Both together: no client uploads | [A](/docs/attack/defence-a.html), [B](/docs/attack/defence-b.html) |
-| Tests | 3,769 automated tests, with each defence alone in every scenario, and invalid inputs of every kind | [The suite](/docs/testing/suite.html) |
+| Tests | 3,777 automated tests, with each defence alone in every scenario, and invalid inputs of every kind | [The suite](/docs/testing/suite.html) |
 | Limits | Assumptions, residual risks and limitations stated | [Limits](/docs/security/limits.html) |
 
 ## The extensions

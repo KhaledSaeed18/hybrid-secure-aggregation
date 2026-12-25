@@ -1,50 +1,97 @@
-/* The documentation in the colours and the typeface of the project (docs/brand/README.md). */
+/* The documentation in the look of the other pages. shared.css has the colours and the bar. The
+   theme names its colours by their place between text (white) and ground (black) in the dark. */
 
-@font-face {
-  font-family: "Familjen Grotesk";
-  src: url("/familjen-grotesk.woff2") format("woff2");
-  font-weight: 400 700;
-  font-display: swap;
-}
-
-:root {
+:root, :root[data-theme="light"] {
   --sl-font: "Familjen Grotesk", "Avenir Next", "Segoe UI";
-  --sl-color-accent-low: #17352a;
-  --sl-color-accent: #2f7550;
-  --sl-color-accent-high: #bfddcb;
-  --sl-color-white: #ffffff;
-  --sl-color-gray-1: #e0f0e6;
-  --sl-color-gray-2: #c3d1c9;
-  --sl-color-gray-3: #94a89c;
-  --sl-color-gray-4: #55665c;
-  --sl-color-gray-5: #2b4337;
-  --sl-color-gray-6: #0f2b1f;
-  --sl-color-black: #041e13;
-  /* The notes, which are blue otherwise */
-  --sl-color-blue-low: #17352a;
-  --sl-color-blue: #3f8562;
-  --sl-color-blue-high: #bfddcb;
-}
-
-:root[data-theme="light"] {
-  --sl-color-accent-low: #e0f0e6;
-  --sl-color-accent: #2f7550;
-  --sl-color-accent-high: #235c3e;
-  --sl-color-white: #17261e;
-  --sl-color-gray-1: #17261e;
-  --sl-color-gray-2: #2d3d34;
-  --sl-color-gray-3: #55665c;
+  --sl-nav-height: var(--bar);
+  --sl-content-pad-x: var(--gutter);
+  --sl-color-white: var(--ink);
+  --sl-color-gray-1: var(--ink);
+  --sl-color-gray-2: var(--text);
+  --sl-color-gray-3: var(--quiet);
   --sl-color-gray-4: #6f8076;
-  --sl-color-gray-5: #a9bdb1;
-  --sl-color-gray-6: #e0f0e6;
+  --sl-color-gray-5: var(--line);
+  --sl-color-gray-6: #e8f1ec;
   --sl-color-gray-7: #f1f8f4;
-  --sl-color-black: #ffffff;
+  --sl-color-black: var(--paper);
+  --sl-color-accent-low: #e0f0e6;
+  --sl-color-accent: var(--good);
+  --sl-color-accent-high: var(--good-strong);
+  --sl-color-text-accent: var(--good);
+  --sl-color-bg-nav: var(--paper);
+  --sl-color-bg-sidebar: var(--paper);
+  --sl-color-hairline-light: var(--hair);
+  --sl-color-hairline: var(--hair);
+  --sl-color-hairline-shade: var(--hair);
+  /* The notes, which are blue otherwise */
   --sl-color-blue-low: #f1f8f4;
-  --sl-color-blue: #2f7550;
-  --sl-color-blue-high: #235c3e;
+  --sl-color-blue: var(--good);
+  --sl-color-blue-high: var(--good-strong);
 }
 
-/* The figures are drawn in dark ink on white, so they keep a white ground in the dark theme. */
+:root[data-theme="dark"] {
+  --sl-color-gray-4: #7b7b85;
+  --sl-color-gray-6: #1d1d21;
+  --sl-color-accent-low: #222226;
+  --sl-color-bg-inline-code: #222226;
+  --sl-color-blue-low: #18181b;
+}
+
+/* The bar stands in the header of the theme, which stays in its place by itself. */
+.page > .header, [data-has-sidebar] .page > .header { padding: 0; border: 0; }
+.header > .bar { position: static; }
+
+.bar button[data-open-modal] {
+  height: 2.25rem;
+  color: var(--quiet);
+  background: none;
+  border-radius: var(--radius);
+}
+.bar button[data-open-modal]:hover { color: var(--ink); }
+
+@media (min-width: 50rem) {
+  .bar button[data-open-modal] { width: 15rem; margin-right: 0.5rem; border-color: var(--line); }
+}
+@media (max-width: 49.99rem) {
+  /* The button of the menu is the last one in the bar, and it looks like the others. */
+  [data-has-sidebar] .bar { padding-right: calc(var(--gutter) + 2.5rem); }
+  [data-has-sidebar] .bar .github { display: none; }  /* it stands at the end of the menu */
+  .bar button[data-open-modal] { justify-content: center; width: 2.5rem; height: 2.5rem; padding: 0; color: var(--ink); }
+  .sidebar .sl-menu-button, [data-theme="light"] .sidebar .sl-menu-button {
+    top: calc((var(--bar) - 2.5rem) / 2);
+    right: calc(var(--gutter) - 0.5rem);
+    width: 2.5rem;
+    height: 2.5rem;
+    color: var(--ink);
+    background: none;
+    border-radius: var(--radius);
+    box-shadow: none;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+  .sidebar .sl-menu-button svg { width: 1.35rem; height: 1.35rem; }
+}
+.sidebar-pane { scrollbar-width: thin; }
+.menu-end { margin: 0; padding: 1rem 0.5rem; border-top: 1px solid var(--hair); }
+.menu-end a { color: var(--good); }
+
+/* Headings, the chosen page and the frames follow the other pages. */
+.sl-markdown-content :is(h2, h3, h4), h1#_top {
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.sidebar-content a[aria-current="page"], .sidebar-content a[aria-current="page"]:is(:hover, :focus) {
+  color: var(--good-strong);
+  background: var(--chosen);
+}
+.sidebar-content a, .pagination-links a, starlight-toc a { border-radius: var(--radius); }
+.closing { margin-top: 3rem; }
+.closing span { display: none; }  /* the column has room for the links only */
+#starlight__on-this-page--mobile { padding-inline: var(--gutter); }
+
+/* The figures are drawn in dark ink on white. In the dark theme they are turned around: white
+   becomes dark, dark becomes light, and the green stays green. */
 .sl-markdown-content figure {
   margin-block: 1.75rem;
 }
@@ -55,9 +102,14 @@
   height: auto;
   margin-inline: auto;
   padding: 1rem;
-  border: 1px solid var(--sl-color-gray-5);
-  border-radius: 0.5rem;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius);
   background: #ffffff;
+}
+
+:root[data-theme="dark"] .sl-markdown-content figure img[src$=".svg"] {
+  border-color: #dddddd;     /* turned around as well */
+  filter: invert(0.93) hue-rotate(180deg);
 }
 
 .sl-markdown-content figure img[src$=".jpg"] {

@@ -27,7 +27,11 @@ On your own computer, every run is a new round.
 
 ## The local web server does little
 
-It listens on the loopback address, answers only GET requests for a fixed list of files, and refuses a foreign `Host` field, which stops a trick called DNS rebinding. The pages load nothing from the internet: no fonts, no scripts, no counters. A *content security policy* in every page makes the browser enforce this.
+It listens on the loopback address, answers only GET requests for a fixed list of files, and refuses a foreign `Host` field, which stops a trick called DNS rebinding. The pages load nothing from the internet: no fonts, no scripts, no counters. The only thing the site stores is your choice between light and dark, in your own browser. A *content security policy* in every page makes the browser enforce this.
+
+## One look for all pages
+
+The home page, the simulation and the documentation share one style file with the colours, the typeface and the bar at the top. One button in the bar switches between light and dark on the whole site. Until you press it, the site follows the setting of your system.
 
 ## How it is built
 

@@ -5,7 +5,7 @@ import rehypeKatex from "rehype-katex";
 import remarkMath from "remark-math";
 import { docsPolicy } from "./scripts/docs-policy.mjs";
 import { sidebar } from "./src/sidebar.mjs";
-import { ADDRESS, REPOSITORY } from "./src/site.mjs";
+import { ADDRESS } from "./src/site.mjs";
 
 export default defineConfig({
   site: ADDRESS,
@@ -31,14 +31,15 @@ export default defineConfig({
     starlight({
       title: "secagg",
       description: "Documentation of secagg, a hybrid secure aggregation for federated learning.",
-      logo: {
-        light: "../docs/brand/logo-colour.svg",
-        dark: "../docs/brand/logo-on-dark.svg",
-        replacesTitle: true,
+      // The bar, the switch for light and dark and the last line are those of the other pages.
+      components: {
+        Header: "./src/components/docs/Header.astro",
+        ThemeProvider: "./src/components/docs/ThemeProvider.astro",
+        MobileMenuFooter: "./src/components/docs/MobileMenuFooter.astro",
+        Footer: "./src/components/docs/Footer.astro",
       },
       favicon: "/favicon.svg",
-      customCss: ["katex/dist/katex.min.css", "./src/styles/docs.css"],
-      social: [{ icon: "github", label: "Source code on GitHub", href: REPOSITORY }],
+      customCss: ["katex/dist/katex.min.css", "./src/styles/shared.css", "./src/styles/docs.css"],
       sidebar,
     }),
     docsPolicy(),

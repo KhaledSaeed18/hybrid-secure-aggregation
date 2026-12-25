@@ -1,15 +1,14 @@
-/* The first page. style.css comes first. */
+/* The first page. shared.css and style.css come first. */
 
-main, footer div { max-width: 73rem; margin-inline: auto; padding-inline: 1.5rem; }
-nav { padding-inline: max(1.5rem, (100% - 70rem) / 2); }  /* its line crosses the whole page */
+main, footer div { max-width: 73rem; margin-inline: auto; padding-inline: var(--gutter); }
 main { padding-top: 1.5rem; }
 p, li, dd { font-size: 1.125rem; line-height: 1.55; }
 p, ul, dl { margin: 0 0 1rem; }
-a { color: var(--good); text-underline-offset: 0.2em; }
-a:hover { color: var(--good-dark); }
-a.button { font-size: 1.125rem; text-decoration: none; }
-a.button:not(.strong) { color: var(--ink); }
-a.strong, a.strong:hover { color: var(--paper); }
+main a { color: var(--good); text-underline-offset: 0.2em; }
+main a:hover { color: var(--good-strong); }
+main a.button { font-size: 1.125rem; text-decoration: none; }
+main a.button:not(.strong) { color: var(--ink); }
+main a.strong { color: var(--on-fill); }
 
 h1 {
   margin: 0 0 1.5rem;
@@ -41,6 +40,8 @@ header {
   gap: 2rem;
 }
 header img { display: block; width: 100%; height: auto; }
+header img.by-night, :root[data-theme="dark"] header img.by-day { display: none; }
+:root[data-theme="dark"] header img.by-night { display: block; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1.75rem; }
 .quiet, figcaption { color: var(--quiet); font-size: 1rem; }
 
@@ -68,7 +69,7 @@ figcaption { margin-top: 0.75rem; }
   color: inherit;
   background: var(--paper);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--radius);
   font: inherit;
   text-align: right;
 }
@@ -81,7 +82,7 @@ figcaption { margin-top: 0.75rem; }
   gap: 0 2.5rem;
   margin: 2rem 0;
   padding: 2rem;
-  border-radius: 4px;
+  border-radius: var(--radius);
   background: var(--server-side);
 }
 #outcomes article { display: grid; grid-template-rows: subgrid; grid-row: span 4; }
@@ -124,9 +125,10 @@ li + li { margin-top: 0.5rem; }
 
 footer {
   margin-top: 7rem;
-  color: var(--paper);
+  color: #ffffff;
   background: var(--night) url("/masked.webp") right center / auto 100% no-repeat;
 }
+:root[data-theme="dark"] footer { background-image: url("/masked-dark.webp"); }
 footer div { display: grid; align-content: space-between; min-height: 24rem; padding-block: 3rem 2rem; }
 footer .claim {
   max-width: 17ch;
@@ -144,8 +146,8 @@ footer li + li { margin-top: 0; }
 .links > li { font-weight: 600; }
 .links ul { margin-top: 0.4rem; font-weight: 400; }
 footer a { display: inline-block; padding-block: 0.15rem; color: var(--mint); text-decoration: none; }
-footer a:hover { color: var(--paper); text-decoration: underline; }
-footer :focus-visible { outline-color: var(--paper); }
+footer a:hover { color: #ffffff; text-decoration: underline; }
+footer :focus-visible { outline-color: #ffffff; }
 
 @media (max-width: 60rem) {
   .halves { grid-template-columns: minmax(0, 1fr); }
@@ -178,6 +180,5 @@ footer :focus-visible { outline-color: var(--paper); }
   dl div { grid-template-columns: 1fr; gap: 0; }
 }
 @media (max-width: 22rem) {
-  nav, main, footer div { padding-inline: 1rem; }
   #masks th, #masks td { padding-inline: 0.45rem; }
 }

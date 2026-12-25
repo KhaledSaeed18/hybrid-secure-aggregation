@@ -47,7 +47,7 @@ These are the serious ones, because they work with both defences on.
 
 ## What is not claimed
 
-The two defences are proposals of Pasquini et al. ([Pasquini et al., 2022](/docs/project/references.html#pasquini2022)), who call them heuristic and say that they do not stop all attacks. The project implements them with one change, a fingerprint in the key derivation, and shows that they stop three forms of one attack. **This is not a proof of security, and 3,769 passing tests are not one either.** Recovery follows a published protocol, but parameters and message formats were changed, and no proof is claimed for this version.
+The two defences are proposals of Pasquini et al. ([Pasquini et al., 2022](/docs/project/references.html#pasquini2022)), who call them heuristic and say that they do not stop all attacks. The project implements them with one change, a fingerprint in the key derivation, and shows that they stop three forms of one attack. **This is not a proof of security, and 3,777 passing tests are not one either.** Recovery follows a published protocol, but parameters and message formats were changed, and no proof is claimed for this version.
 
 We do not claim to be the first to implement these defences. And the program is not ready for real data. It makes an attack, its cause and two countermeasures visible and testable.
 

@@ -1,26 +1,5 @@
-/* What both pages share: colours, type, icons, buttons, the bar at the top, the drawing.
-   The colours and the logo are explained in docs/brand/README.md. */
-
-@font-face {
-  font-family: "Familjen Grotesk";
-  src: url("/familjen-grotesk.woff2") format("woff2");
-  font-weight: 400 700;
-  font-display: swap;
-}
-
-:root {
-  --ink: #17261e;
-  --quiet: #55665c;
-  --paper: #ffffff;
-  --client-side: #e0f0e6;
-  --server-side: #eceef3;
-  --line: #a9bdb1;
-  --good: #2f7550;
-  --good-dark: #235c3e;
-  --bad: #a3246a;   /* also told by words and by the dashes, never by the colour alone */
-  --night: #041e13;
-  --mint: #9fddb8;
-}
+/* What the home page and the simulation share: icons, buttons, the drawing. shared.css, with the
+   colours, the bar and the logo, comes first. */
 
 * { box-sizing: border-box; }
 
@@ -28,23 +7,16 @@ body {
   margin: 0;
   color: var(--ink);
   background: var(--paper);
-  font: 1rem/1.45 "Familjen Grotesk", "Avenir Next", "Segoe UI", sans-serif;
+  font: 1rem/1.45 var(--font);
 }
 
 /* The icons. They take the colour and the size of the words next to them. */
 
 #icons { display: none; }
 .icon {
-  flex: none;
   width: 1.1em;
   height: 1.1em;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
-
 .icon.filled { fill: currentColor; stroke: none; }
 
 /* Buttons, and links that look like one */
@@ -54,7 +26,7 @@ select, button, .button {
   color: inherit;
   background: var(--paper);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--radius);
   font: inherit;
 }
 button, .button {
@@ -65,75 +37,18 @@ button, .button {
   cursor: pointer;
   transition: background-color 0.15s, border-color 0.15s, color 0.15s;
 }
-button:active:enabled { background: var(--client-side); }
+button:active:enabled { background: var(--hover); }
 [hidden] { display: none; }
 button:hover:enabled, .button:hover { border-color: var(--ink); }
 button:disabled { cursor: default; opacity: 0.4; }
 .strong {
-  color: var(--paper);
-  background: var(--good);
-  border-color: var(--good);
+  color: var(--on-fill);
+  background: var(--fill);
+  border-color: var(--fill);
   font-weight: 600;
 }
-.strong:hover:enabled, a.strong:hover { background: var(--good-dark); border-color: var(--good); }
+.strong:hover:enabled, a.strong:hover { background: var(--fill-hover); border-color: var(--fill-hover); }
 :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
-
-/* The bar at the top of both pages */
-
-nav {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  min-height: 3.4rem;
-  padding: 0.5rem 1.5rem;
-  background: var(--paper);
-  border-bottom: 1px solid var(--line);
-}
-nav a {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  min-height: 2.5rem;
-  padding: 0.35rem 0.75rem;
-  color: var(--quiet);
-  border-radius: 4px;
-  text-decoration: none;
-  transition: background-color 0.15s, color 0.15s;
-}
-nav a:hover { color: var(--ink); background: var(--server-side); }
-nav a[aria-current]:not(.logo) { color: var(--good-dark); background: var(--client-side); font-weight: 600; }
-nav .github { margin: 0 -0.5rem 0 auto; padding: 0.5rem; color: var(--ink); }
-.github svg { display: block; width: 1.5rem; height: 1.5rem; fill: currentColor; }
-
-/* The logo: five bars, one for each client. Each bar is slid by a mask, and the masks add up to
-   zero. When they cancel, the bars read as a sum sign. */
-
-nav .logo, nav .logo:hover { margin-right: 1rem; padding: 0; color: var(--good); background: none; }
-.logo svg { display: block; width: auto; height: 1.9rem; overflow: visible; fill: currentColor; }
-.logo .word { fill: var(--ink); }
-.logo path { transition: transform 0.45s cubic-bezier(0.3, 0, 0.1, 1); }
-.logo:hover path:nth-child(1) { transform: translateX(-5px); }
-.logo:hover path:nth-child(2) { transform: translateX(8px); }
-.logo:hover path:nth-child(3) { transform: translateX(-6px); }
-.logo:hover path:nth-child(4) { transform: translateX(7px); }
-.logo:hover path:nth-child(5) { transform: translateX(-4px); }
-
-@media (max-width: 30rem) {
-  nav a > .icon { display: none; }  /* the words are enough, and the bar stays one line */
-}
-@media (max-width: 24rem) {
-  nav a { padding-inline: 0.5rem; }
-  nav .logo, nav .logo:hover { margin-right: 0.25rem; }
-  .logo svg { height: 1.5rem; }
-}
-@media (max-width: 22rem) {
-  nav { padding-inline: 1rem; }
-  nav a { padding-inline: 0.35rem; }
-  .logo svg { height: 1.35rem; }
-}
 
 /* The drawing. Its sizes are in the units of the viewBox. */
 

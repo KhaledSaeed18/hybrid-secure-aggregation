@@ -1,0 +1,8 @@
+---
+// The documentation has the same bar as the other pages, with its search in it.
+import Search from "virtual:starlight/components/Search";
+import TopBar from "../TopBar.astro";
+
+const current = Astro.locals.starlightRoute.id === "404" ? "" : "docs";
+---
+<TopBar current={current}><Search /></TopBar>

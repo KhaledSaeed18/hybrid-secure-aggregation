@@ -1,0 +1,11 @@
+---
+// The line of links at the end of a page that has no large footer.
+import { REPOSITORY } from "../site.mjs";
+---
+<nav class="closing" aria-label="The project">
+  <span>Five parts. Only their sum can be read.</span>
+  <a href={REPOSITORY}>Source code</a>
+  <a href={`${REPOSITORY}/issues/new?template=bug.yml`}>Report a problem</a>
+  <a href={`${REPOSITORY}/blob/main/ACCESSIBILITY.md`}>Accessibility</a>
+  <a href={`${REPOSITORY}/blob/main/LICENSE`}>Licence</a>
+</nav>

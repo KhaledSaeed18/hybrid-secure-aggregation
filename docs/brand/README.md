@@ -36,8 +36,20 @@ Each colour has one meaning on the web site and in the figures.
 | Pale slate | `#ECEEF3` | The server's side |
 | Magenta | `#A3246A` | An attack, or something exposed. Never decoration |
 | Ink | `#17261E` | Text |
-| Night | `#041E13` | Dark grounds |
+| Night | `#041E13` | The ground of the banner and of the pictures |
 | Mint | `#9FDDB8` | The mark and links on dark grounds |
+
+The dark theme of the web site is neutral, almost black. Green is an accent there, never the ground.
+
+| Role | Value |
+|---|---|
+| Page | `#0D0D0F` |
+| The clients' side, the end of the home page | `#18181B` |
+| The server's side | `#27272B` |
+| Text, quiet text | `#ECECEE`, `#A6A6AE` |
+| Links and everything that works as it should | Mint `#9FDDB8` |
+| An attack, or something exposed | `#F58AC0` |
+| Main button | Green `#2F7550` with white words, as in the light theme |
 
 White on green has a contrast of 5.5 to 1, and white on magenta 7.0 to 1. Colour never stands alone: words, an icon or a dashed line say the same.
 
